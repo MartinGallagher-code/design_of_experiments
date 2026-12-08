@@ -48,11 +48,50 @@ short form (`["name", "lo", "hi", ...]`).
 }
 ```
 
-`dtype: "int"` rounds *recommended* setpoints (from `optimize_surface`,
-the stationary-point decoder, `model_guided` / `bayesian`,
-`steepest_ascent`) to the nearest integer and clamps to the level
-range — your generated runs were already integer-stringy if you typed
-them as such; this affects what the optimiser hands back.
+### Whole-number factors (`dtype`)
+
+A factor that counts things (threads, queue depth, jobs) must be given
+whole numbers: a tool handed `--numjobs=4.5` refuses it or truncates it.
+doe decides once, for every factor, whether it is whole-number:
+
+- `"dtype": "int"`: whole-number.
+- `"dtype": "float"`: continuous, whatever its levels.
+- no `dtype` (`""`, auto): whole-number when every level is a whole
+  number and at least one whole number lies strictly between the lowest
+  and highest level. `["1", "8"]` and `["100", "200"]` are whole-number.
+  `["0.5", "2.5"]` is not, and neither is `["0", "1"]`, whose middle (0.5)
+  has no whole number to round to that is not one of its ends.
+
+Wherever doe computes a value for a whole-number factor, rather than
+copying one of the levels you listed, it writes the nearest whole number
+and keeps it inside the levels. A half goes to the even neighbour, as
+Python's `round` does: 16.5 becomes 16 and 4.5 becomes 4.
+
+| Where | What a whole-number factor gets |
+|---|---|
+| `central_composite`, `box_behnken`, `definitive_screening` | a rounded middle level: 1..32 gives 1, 16 and 32 |
+| `latin_hypercube` | rounded samples; two can share a value when the range holds fewer whole numbers than there are samples |
+| `linear_sweep` | with `"dtype": "int"`, every whole number from low to high; with auto, the `sweep_points` points rounded, a repeat dropped |
+| `log_sweep` | the points rounded, a repeat dropped |
+| `d_optimal`, centre points (`replicate_center`) | a rounded midpoint |
+| `doe optimize` | a rounded surface optimum, and the value predicted there rather than at the unrounded point; with several responses, a desirability grid of whole numbers |
+| `doe next-batch`, every strategy | rounded new points |
+| `doe augment` | rounded centre points; star points rounded but left outside the range, where a rotatable star point belongs |
+| `doe optimize --steepest`, the stationary point in `doe analyze` | rounded, but not moved inside the range: the path is meant to leave it, and a stationary point can lie outside it |
+| `mixture_simplex_lattice`, `mixture_simplex_centroid` | never rounded: the values are proportions, and rounding one would break their sum |
+
+**To keep a factor continuous, say `"dtype": "float"`.** It matters for a
+factor written in coded units (`["-1", "1"]`), or for any quantity on a
+continuous scale whose ends happen to be whole numbers (a temperature of
+`["20", "25"]`). Without it, that factor's middle is 22, not 22.5, and every
+point `next-batch` proposes for it is a whole number.
+
+A middle that falls on a half moves off the exact centre when it is
+rounded (16.5 to 16), so a Box-Behnken or central composite design is
+slightly less balanced in that factor than the textbook one. The analysis
+fits the values that were run, so it stays correct. A design already
+generated keeps its values: `analyze`, `optimize` and `next-batch` read
+`design_matrix.json` back rather than generating the design again.
 
 ## `fixed_factors`
 

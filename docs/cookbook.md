@@ -235,9 +235,15 @@ boolean logic / membership only — no attribute access or imports).
   "levels": ["1", "64"], "dtype": "int" }
 ```
 
-Recommended setpoints from `optimize_surface`, `steepest_ascent`, the
-stationary-point decoder, and the `model_guided` / `bayesian` adaptive
-strategies are rounded and clamped to the level range.
+`"dtype": "int"` makes the factor whole-number. Levels that are all whole
+numbers do too when no `dtype` is given, so here it only says so outright.
+Every value doe computes for it is then
+a whole number inside the levels: the middle of a central composite or
+Box-Behnken design, a Latin hypercube sample, the optimum `doe optimize`
+prints and every point `doe next-batch` proposes. Steepest ascent and
+`augment`'s star points are rounded but may leave the range. To keep a
+factor with whole-number levels continuous, give it `"dtype": "float"`. See
+[Whole-number factors](config.md#whole-number-factors-dtype).
 
 ---
 

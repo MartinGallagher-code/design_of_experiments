@@ -32,8 +32,12 @@ from doe.models import DesignMatrix, DOEConfig, ExperimentRun, Factor, ResponseV
 from doe.optimize import multi_objective, recommend
 from doe.rsm import SURFACE_PGTOL, RSMModel, optimize_surface
 
-FACTORS = [Factor(name="iodepth", levels=["1", "32"], type="continuous"),
-           Factor(name="numjobs", levels=["1", "8"], type="continuous")]
+# Continuous on purpose (``dtype="float"``): these tests measure the solver
+# against the surface's true maximum. With no dtype, 1..32 and 1..8 are
+# whole-number factors (DOE-005), and the optimum is rounded; that has its
+# own tests in test_whole_numbers.py.
+FACTORS = [Factor(name="iodepth", levels=["1", "32"], type="continuous", dtype="float"),
+           Factor(name="numjobs", levels=["1", "8"], type="continuous", dtype="float")]
 NAMES = ["iodepth", "numjobs"]
 
 # The reproduction (QD-077): f = S(1 - a(x-cx)^2 - b(y-cy)^2 + cxy) in coded

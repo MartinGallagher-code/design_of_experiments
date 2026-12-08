@@ -6,6 +6,7 @@ import itertools
 import random
 from typing import TYPE_CHECKING
 
+from .levels import format_level, is_whole_number
 from .models import DOEConfig, DesignMatrix, ExperimentRun, Factor
 
 if TYPE_CHECKING:
@@ -189,13 +190,18 @@ def _latin_hypercube(cfg: DOEConfig, seed: int | None = None) -> list[Experiment
 
 
 def _decode_lhs_value(x: float, factor: Factor) -> str:
-    """Map a [0, 1] LHS sample to a factor level string."""
+    """Map a [0, 1] LHS sample to a factor level string.
+
+    A whole-number factor's sample is rounded (``format_level``), so two
+    samples can share a value when the range holds fewer whole numbers than
+    there are samples.
+    """
     n = len(factor.levels)
     if factor.type == "continuous" and n == 2:
         try:
             low = float(factor.levels[0])
             high = float(factor.levels[1])
-            return f"{low + x * (high - low):.6g}"
+            return format_level(factor, low + x * (high - low))
         except ValueError:
             pass
     # categorical / ordinal / non-numeric: bin into levels
@@ -228,17 +234,17 @@ def _central_composite(cfg: DOEConfig) -> list[ExperimentRun]:
 
 
 def _decode_coded_value(code: float, factor: Factor) -> str:
-    """Map a coded CCD value (-1 / 0 / +1) to a string level.
+    """Map a coded value (-1 / 0 / +1) to a string level.
 
-    Uses the user-supplied middle level when 3 levels are given; otherwise
-    the center is (low + high) / 2. Integer factors (``dtype='int'``, or
-    both endpoints parse as integers) are rounded to the nearest integer
-    and clamped to [low, high] so the design never leaves the user's range
-    and never invents a non-integer middle.
+    Used by the central composite, Box-Behnken and definitive screening
+    designs. Uses the user-supplied middle level when 3 levels are given;
+    otherwise the center is (low + high) / 2. A whole-number factor
+    (``levels.is_whole_number``) is rounded to the nearest whole number and
+    clamped to [low, high], so the design never leaves the user's range and
+    never invents a non-integer middle.
     """
     levels = [float(lv) for lv in factor.levels]
     low, high = levels[0], levels[-1]
-    lo, hi = (low, high) if low <= high else (high, low)
     if len(levels) == 3:
         center = levels[1]
     else:
@@ -247,17 +253,7 @@ def _decode_coded_value(code: float, factor: Factor) -> str:
         decoded = center + code * (high - center)
     else:
         decoded = center + code * (center - low)
-
-    dtype = (getattr(factor, "dtype", "") or "").lower()
-    if not dtype:
-        # Infer integer dtype when every supplied level is an integer.
-        if all(float(lv).is_integer() for lv in factor.levels):
-            dtype = "int"
-    if dtype == "int":
-        rounded = int(round(decoded))
-        rounded = max(int(round(lo)), min(int(round(hi)), rounded))
-        return str(rounded)
-    return f"{decoded:.6g}"
+    return format_level(factor, decoded)
 
 
 def _best_generator_choice(
@@ -468,18 +464,15 @@ def _box_behnken(cfg: DOEConfig) -> list[ExperimentRun]:
 
     n_factors = len(cfg.factors)
     matrix = pyDOE3.bbdesign(n_factors, center=3)
-    factor_names = [f.name for f in cfg.factors]
 
+    # Every coded value is -1, 0 or +1, decoded as the central composite
+    # decodes them: a whole-number factor's middle is rounded, as 16.5 to 16.
     runs = []
     for i, row in enumerate(matrix):
-        factor_values = {}
-        for j, code in enumerate(row):
-            factor = cfg.factors[j]
-            low = float(factor.levels[0])
-            high = float(factor.levels[1])
-            center = (low + high) / 2.0
-            half_range = (high - low) / 2.0
-            factor_values[factor_names[j]] = f"{center + code * half_range:.6g}"
+        factor_values = {
+            cfg.factors[j].name: _decode_coded_value(code, cfg.factors[j])
+            for j, code in enumerate(row)
+        }
         runs.append(ExperimentRun(run_id=i + 1, block_id=1, factor_values=factor_values))
     return runs
 
@@ -557,8 +550,9 @@ def _add_center_point_replicates(
                 low = float(f.levels[0])
                 high = float(f.levels[1])
                 mid = (low + high) / 2.0
-                # Format without trailing zeros / scientific notation noise.
-                centre_values[f.name] = f"{mid:g}"
+                # %g (no trailing zeros), or a whole number for a
+                # whole-number factor.
+                centre_values[f.name] = format_level(f, mid)
                 has_numeric_range = True
                 continue
             except (TypeError, ValueError):
@@ -729,7 +723,7 @@ def _d_optimal(cfg: DOEConfig) -> list[ExperimentRun]:
                 high = float(f.levels[1])
                 mid = (low + high) / 2.0
                 enriched_levels.append([
-                    f"{low:g}", f"{mid:g}", f"{high:g}",
+                    format_level(f, v) for v in (low, mid, high)
                 ])
                 continue
             except (TypeError, ValueError):
@@ -828,7 +822,7 @@ def _d_optimal_augment(
                 low = float(f.levels[0])
                 high = float(f.levels[1])
                 mid = (low + high) / 2.0
-                enriched_levels.append([f"{low:g}", f"{mid:g}", f"{high:g}"])
+                enriched_levels.append([format_level(f, v) for v in (low, mid, high)])
                 continue
             except (TypeError, ValueError):
                 pass
@@ -959,13 +953,17 @@ def augment_design(
                 vals = {}
                 for fname in factor_names:
                     if fname == factor.name:
-                        vals[fname] = f"{center + sign * alpha * half_range:.6g}"
+                        # A star point lies outside [low, high] by design:
+                        # rounded for a whole-number factor, never clamped.
+                        vals[fname] = format_level(
+                            factor, center + sign * alpha * half_range, clamp=False,
+                        )
                     else:
                         # Other factors at center
                         f2 = next(f for f in cfg.factors if f.name == fname)
                         try:
                             c2 = (float(f2.levels[0]) + float(f2.levels[1])) / 2.0
-                            vals[fname] = f"{c2:.6g}"
+                            vals[fname] = format_level(f2, c2)
                         except (ValueError, IndexError):
                             vals[fname] = f2.levels[0]
                 new_runs.append(ExperimentRun(
@@ -982,7 +980,7 @@ def augment_design(
             for factor in cfg.factors:
                 try:
                     center = (float(factor.levels[0]) + float(factor.levels[1])) / 2.0
-                    vals[factor.name] = f"{center:.6g}"
+                    vals[factor.name] = format_level(factor, center)
                 except (ValueError, IndexError):
                     vals[factor.name] = factor.levels[0]
             new_runs.append(ExperimentRun(
@@ -1023,12 +1021,23 @@ def augment_design(
     )
 
 
+def _sweep_levels(factor: Factor, points: np.ndarray) -> list[str]:
+    """Write a sweep's points for *factor*, dropping a whole-number repeat."""
+    levels = [format_level(factor, float(v)) for v in points]
+    if is_whole_number(factor):
+        levels = list(dict.fromkeys(levels))
+    return levels
+
+
 def _linear_sweep(cfg: DOEConfig) -> list[ExperimentRun]:
     """Generate a full factorial design using linearly-spaced levels.
 
     Factors with exactly 2 numeric levels are expanded:
       - dtype="int": every integer between low and high inclusive.
-      - otherwise: *sweep_points* evenly-spaced points.
+      - otherwise: *sweep_points* evenly-spaced points. A factor taken as
+        whole-number without ``dtype="int"`` (``levels.is_whole_number``)
+        has each point rounded, and a point that rounds onto another is
+        dropped.
 
     Factors with >2 levels or non-numeric levels are kept as-is and
     crossed with the expanded factors (full factorial).
@@ -1046,13 +1055,13 @@ def _linear_sweep(cfg: DOEConfig) -> list[ExperimentRun]:
             continue
         low = float(factor.levels[0])
         high = float(factor.levels[1])
-        if factor.dtype == "int":
+        if (factor.dtype or "").strip().lower() == "int":
             int_low = int(round(low))
             int_high = int(round(high))
             expanded_levels.append([str(v) for v in range(int_low, int_high + 1)])
         else:
             pts = np.linspace(low, high, n_points)
-            expanded_levels.append([f"{v:.6g}" for v in pts])
+            expanded_levels.append(_sweep_levels(factor, pts))
 
     factor_names = [f.name for f in cfg.factors]
     runs = []
@@ -1066,8 +1075,10 @@ def _log_sweep(cfg: DOEConfig) -> list[ExperimentRun]:
     """Generate a full factorial design using logarithmically-spaced levels.
 
     Factors with exactly 2 numeric levels are expanded to *n* log-spaced
-    points.  Factors with >2 levels or non-numeric levels are kept as-is
-    and crossed with the expanded factors (full factorial).
+    points; a whole-number factor's points are rounded, and a point that
+    rounds onto another is dropped.  Factors with >2 levels or non-numeric
+    levels are kept as-is and crossed with the expanded factors (full
+    factorial).
     """
     import numpy as np
 
@@ -1083,8 +1094,8 @@ def _log_sweep(cfg: DOEConfig) -> list[ExperimentRun]:
         low = float(factor.levels[0])
         high = float(factor.levels[1])
         log_levels = np.logspace(np.log10(low), np.log10(high), n_points)
-        if factor.dtype == "int":
-            int_levels = sorted(set(int(round(v)) for v in log_levels))
+        if is_whole_number(factor):
+            int_levels = sorted(set(int(format_level(factor, v)) for v in log_levels))
             expanded_levels.append([str(v) for v in int_levels])
         else:
             expanded_levels.append([f"{v:.6g}" for v in log_levels])
@@ -1103,6 +1114,9 @@ def _mixture_simplex_lattice(cfg: DOEConfig) -> list[ExperimentRun]:
     For q components with degree m, generates all points where each
     component takes values 0, 1/m, 2/m, ..., 1 subject to sum = 1.
     Uses degree 2 (quadratic) by default.
+
+    Values are never rounded to whole numbers, here or in the simplex
+    centroid: they are proportions, and rounding one would break the sum.
     """
     from itertools import combinations_with_replacement
 
