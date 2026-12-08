@@ -5,6 +5,65 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] — 2026-12-08
+
+`doe optimize` no longer withholds a good surface optimum, and no longer
+prints a wrong one for a response measured in very small or very large
+units. A patch release: the commands and their options are unchanged.
+
+### Fixed
+
+- **A good optimum withheld as "not converged"** (shared_tools ticket
+  DOE-003). On some machines, scipy's L-BFGS-B ended a run on a surface with
+  values in the hundreds of thousands (IOPS, for instance) with
+  `ABNORMAL_TERMINATION_IN_LNSRCH` at the right point, and `doe optimize`
+  printed no surface optimum at all. Of 50 random concave surfaces at
+  10^5, 2 were withheld, with maxima that a grid search agreed with to
+  0.0003%. Two causes, both fixed:
+  - The restart kept was the one with the lowest value, and when several
+    reached the same optimum which one was lowest was rounding, so a restart
+    that had not converged could be kept over one that had. Among restarts
+    that reach the same value, a converged one is now kept.
+  - The solver's tolerances are absolute, so on the raw surface they meant
+    something different for every response's units. It now minimises the
+    surface without its intercept, divided by its largest coefficient, with
+    the exact gradient. The same surface at 1, 10^3, 10^5 and 10^6 now gives
+    the same settings.
+- **A wrong optimum printed as converged for a response in very small or
+  very large units.** The same absolute tolerances had two more effects on
+  `main`. A response of about 10^-6 (a latency in seconds) has a gradient
+  below the tolerance everywhere, so the solver stopped where it started and
+  called it converged: of 50 surfaces at 10^-6, every optimum printed was
+  wrong, the worst at about 2% of the true maximum. And on a small effect
+  on a large baseline (values of 10^7 that the factors move by about 1),
+  2 of 40 optima were withheld and 3 more were printed up to 0.002 below the
+  maximum. Both now give the same settings as the surface at scale 1.
+
+### Changed
+
+- A run the solver did not finish cleanly is no longer discarded out of
+  hand. Its point is accepted when it passes the solver's own convergence
+  test computed exactly: its largest projected gradient (the gradient
+  without the parts that push against a bound it is on) is within 10^-5 of
+  the surface's scale, and it is not a saddle. `doe optimize` then prints the
+  optimum as before, with a line of its own after the predicted value:
+  `Note: L-BFGS-B stopped early (...), but the point passes the optimality
+  check: ...`. The lines other tools read (`Surface optimum (via ...)`, the
+  settings and `Predicted value:`) are unchanged.
+- A point that fails the check is reported, where before nothing was
+  printed: `Surface optimum not found (L-BFGS-B, <model> model):` and, on
+  the next line, the reason.
+- `optimize_surface` returns two more keys: `accepted` (the point is an
+  optimum to report) and `reason` (why, in one sentence). `converged` is
+  still the solver's own flag. The adaptive `model_guided` strategy now
+  proposes the model's optimum only when it is accepted, as `doe optimize`
+  prints it only then.
+- `optimize_surface` is nearly three times as fast: with the exact gradient
+  it needs about a quarter of the surface evaluations (48 against 199, for
+  two factors).
+- `doe optimize --steepest` and `--multi` use no solver and were already
+  independent of the response's units; tests now hold them to that.
+
 ## [0.5.1] — 2026-11-25
 
 The documentation build's requirements only; the package, its dependencies

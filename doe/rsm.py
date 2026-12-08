@@ -230,6 +230,65 @@ def fit_rsm(
     )
 
 
+# L-BFGS-B's projected-gradient tolerance: scipy's own default, made
+# explicit. ``optimize_surface`` gives the solver the surface divided by its
+# largest coefficient, so this is relative to the surface's own scale, and the
+# same test decides whether a point the solver did not finish cleanly is an
+# optimum all the same (``_check_surface_optimum``).
+SURFACE_PGTOL = 1e-5
+
+# Restarts whose scaled objective is within this of the best one found the
+# same optimum: what separates them is rounding, not a better point.
+_SURFACE_TIE = 1e-9
+
+
+def _surface_terms(
+    coefs: dict[str, float], factor_names: list[str],
+) -> tuple[np.ndarray, np.ndarray]:
+    """The surface's linear terms ``b`` and Hessian ``H`` in coded units.
+
+    ``y(x) = intercept + b·x + ½ xᵀHx``, read with the same coefficient
+    names ``optimize_surface`` predicts with (``A``, ``A*B`` in factor order,
+    ``A^2``).
+    """
+    n = len(factor_names)
+    b = np.array([float(coefs.get(f, 0.0)) for f in factor_names], dtype=float)
+    H = np.zeros((n, n), dtype=float)
+    for i, fi in enumerate(factor_names):
+        H[i, i] = 2.0 * float(coefs.get(f"{fi}^2", 0.0))
+        for j in range(i + 1, n):
+            H[i, j] = H[j, i] = float(coefs.get(f"{fi}*{factor_names[j]}", 0.0))
+    return b, H
+
+
+def _check_surface_optimum(
+    x: np.ndarray, b: np.ndarray, H: np.ndarray,
+) -> tuple[bool, str]:
+    """Whether ``x`` minimises ``b·x + ½ xᵀHx`` on [-1, 1]ⁿ, to the solver's tolerance.
+
+    ``b`` and ``H`` are the scaled objective's, so the test does not depend on
+    the response's units. It is L-BFGS-B's own convergence test, computed from
+    the exact gradient: the largest projected gradient (the gradient without
+    the parts that push against a bound the point is on) must be within
+    ``SURFACE_PGTOL``. A point that passes it must also not be a saddle: along
+    the factors that are not at a bound, the objective may not curve downward
+    by more than the same tolerance.
+
+    Returns whether it passes, and the reason in words.
+    """
+    gradient = b + H @ x
+    projected = np.clip(x - gradient, -1.0, 1.0) - x
+    largest = float(np.max(np.abs(projected), initial=0.0))
+    if not largest <= SURFACE_PGTOL:  # NaN fails too
+        return False, (f"its largest projected gradient is {largest:.2g}, above "
+                       f"the limit of {SURFACE_PGTOL:g} of the surface's scale")
+    free = np.abs(x) < 1.0 - 1e-9
+    if free.any() and float(np.linalg.eigvalsh(H[np.ix_(free, free)])[0]) < -SURFACE_PGTOL:
+        return False, "it is a saddle point of the surface, not an optimum"
+    return True, (f"its largest projected gradient is {largest:.1e}, within the "
+                  f"limit of {SURFACE_PGTOL:g} of the surface's scale")
+
+
 def optimize_surface(
     model: RSMModel,
     factor_names: list[str],
@@ -240,9 +299,21 @@ def optimize_surface(
     """Find the true optimum of a fitted RSM surface using scipy.optimize.
 
     Uses L-BFGS-B with multiple random restarts to avoid local optima.
-    Operates in coded space [-1, 1] then decodes to natural units.
+    Operates in coded space [-1, 1] then decodes to natural units. The solver
+    minimises the surface less its intercept, divided by its largest
+    coefficient, with the exact gradient, so its tolerances are relative to
+    the surface and the answer does not depend on the response's units.
 
-    Returns dict with 'optimal_settings', 'predicted_value', 'converged'.
+    Returns a dict:
+
+    - ``optimal_settings``: {factor: setting}, empty if no restart returned
+      a point;
+    - ``predicted_value``: the surface's value there, in the response's units;
+    - ``converged``: the solver's own flag, for the restart kept;
+    - ``accepted``: whether the point is an optimum to report: the solver
+      converged, or it stopped early at a point that passes the same test
+      computed exactly (``_check_surface_optimum``);
+    - ``reason``: one sentence saying which, and why.
     """
     from scipy.optimize import minimize as scipy_minimize
 
@@ -262,28 +333,65 @@ def optimize_surface(
             val += coefs.get(key, 0.0) * x_coded[i] ** 2
         return val
 
+    # The objective the solver sees: the surface without its intercept (a
+    # constant, which only costs precision), over its largest coefficient,
+    # negated to maximise. L-BFGS-B's tolerances are absolute, so on the raw
+    # surface they meant something different for every response's units.
+    b, H = _surface_terms(coefs, factor_names)
+    scale = float(np.max(np.abs(np.concatenate([b, H.ravel()])), initial=0.0))
+    if not np.isfinite(scale) or scale == 0.0:
+        scale = 1.0
+    sign = -1.0 if direction == "maximize" else 1.0
+    b_obj, H_obj = sign * b / scale, sign * H / scale
+
     def objective(x_coded: np.ndarray) -> float:
-        val = predict_coded(x_coded)
-        return -val if direction == "maximize" else val
+        return float(b_obj @ x_coded + 0.5 * x_coded @ H_obj @ x_coded)
+
+    def gradient(x_coded: np.ndarray) -> np.ndarray:
+        return b_obj + H_obj @ x_coded
 
     bounds = [(-1.0, 1.0)] * n_factors
     rng = np.random.default_rng(42)
 
-    best_result = None
-    best_obj = float('inf')
-
+    results = []
+    last_error: Exception | None = None
     for _ in range(n_restarts):
         x0 = rng.uniform(-1, 1, size=n_factors)
         try:
-            result = scipy_minimize(objective, x0, method="L-BFGS-B", bounds=bounds)
-            if result.fun < best_obj:
-                best_obj = result.fun
-                best_result = result
-        except Exception:
+            result = scipy_minimize(
+                objective, x0, jac=gradient, method="L-BFGS-B", bounds=bounds,
+                options={"gtol": SURFACE_PGTOL},
+            )
+        except Exception as exc:
+            last_error = exc
             continue
+        if np.isfinite(result.fun):
+            results.append(result)
 
-    if best_result is None:
-        return {"optimal_settings": {}, "predicted_value": 0.0, "converged": False}
+    if not results:
+        reason = "No L-BFGS-B restart returned a finite optimum"
+        if last_error is not None:
+            reason += f" (the last one raised {type(last_error).__name__}: {last_error})"
+        return {"optimal_settings": {}, "predicted_value": 0.0, "converged": False,
+                "accepted": False, "reason": reason}
+
+    # The best restart, preferring one the solver converged on among those
+    # that reached the same value: which of them is lowest is rounding.
+    best_fun = min(float(r.fun) for r in results)
+    tied = [r for r in results if float(r.fun) <= best_fun + _SURFACE_TIE]
+    best_result = min([r for r in tied if r.success] or tied, key=lambda r: float(r.fun))
+    message = str(best_result.message)
+    if best_result.success:
+        accepted, reason = True, f"L-BFGS-B converged ({message})"
+    else:
+        accepted, detail = _check_surface_optimum(np.asarray(best_result.x, dtype=float),
+                                                  b_obj, H_obj)
+        if accepted:
+            reason = (f"L-BFGS-B stopped early ({message}), but the point passes "
+                      f"the optimality check: {detail}")
+        else:
+            reason = (f"L-BFGS-B did not converge ({message}), and the point fails "
+                      f"the optimality check: {detail}")
 
     # Decode coded values back to natural units
     factor_map = {f.name: f for f in factors}
@@ -311,6 +419,8 @@ def optimize_surface(
         "optimal_settings": optimal_settings,
         "predicted_value": float(predicted_value),
         "converged": bool(best_result.success),
+        "accepted": accepted,
+        "reason": reason,
     }
 
 

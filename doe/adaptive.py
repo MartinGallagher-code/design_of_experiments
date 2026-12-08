@@ -671,7 +671,9 @@ def _model_guided_strategy(
         opt = optimize_surface(model, factor_names, cfg.factors,
                                direction=resp.optimize)
         optimal_settings = opt.get("optimal_settings")
-        if optimal_settings:
+        # The same rule as `doe optimize`: a point is the model's optimum
+        # only if optimize_surface accepted it.
+        if opt.get("accepted") and optimal_settings:
             run_id += 1
             opt_runs.append(ExperimentRun(
                 run_id=run_id, block_id=1,

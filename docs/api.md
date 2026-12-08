@@ -111,8 +111,13 @@ optimum = optimize_surface(
     factors=cfg.factors,
     direction="maximize"
 )
-print(optimum["optimal_settings"])
-print(optimum["predicted_value"])
+# "accepted": the solver converged, or stopped early at a point that passes
+# the same optimality test computed exactly; "converged" is the solver's own
+# flag, and "reason" says which, in one sentence.
+if optimum["accepted"]:
+    print(optimum["optimal_settings"])
+    print(optimum["predicted_value"])
+print(optimum["reason"])
 
 # Generate steepest ascent path
 path = steepest_ascent(
