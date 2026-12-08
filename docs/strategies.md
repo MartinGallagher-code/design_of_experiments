@@ -42,6 +42,15 @@ multiple responses?
 
 ## Practical tips
 
+- **"Best" follows the response's direction.** `refine`, the refine half
+  of `balanced`, and `model_guided` when its fit fails and it falls back
+  to `refine`, centre on the lowest value measured for a response with
+  `"optimize": "minimize"` and on the highest for `"maximize"`. A response
+  that gives no `optimize` is maximised. With several responses, the
+  direction is that of the response `next-batch` works on:
+  `adaptive.response_name`, or the first response when it is not set.
+  (Before 0.5.3 `refine` always took the highest value, so for a response
+  to minimise it sampled beside the worst run.)
 - **Seed matters.** GP-based strategies need ≥ 5 well-spaced points to
   fit a meaningful length scale. A 2-level full / fractional factorial
   + a few centre points is a good seed.

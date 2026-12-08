@@ -81,6 +81,11 @@ varied factor twice.
 }
 ```
 
+`optimize` is `maximize` when it is left out. It says which run is best:
+`doe next-batch`'s `refine` strategy (and `balanced`, and `model_guided`
+when it falls back to `refine`) samples near the lowest value measured for
+a response to minimise, and near the highest for one to maximise.
+
 ## `constraints`
 
 List of Python-syntax expression strings; runs that fail any constraint

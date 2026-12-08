@@ -199,6 +199,12 @@ proposes the next batch. Strategy via `cfg.adaptive.strategy`:
 | `bayesian`         | GP + Expected Improvement (q-EI w/ constant-liar). Single response. |
 | `multi_objective`  | One GP per response + random-Tchebycheff EI. ≥2 responses. |
 
+The best run is the best for the response's direction: the lowest value for
+a response with `"optimize": "minimize"`, and the highest for one with
+`"optimize": "maximize"` or no `optimize` at all. `refine`, `balanced`'s
+refine half and `model_guided` (when its model cannot be fitted, it falls
+back to `refine`) all centre on it.
+
 The GP backend (`bayesian` / `multi_objective`) handles numeric **and
 categorical** factors via a one-hot + RBF mixed encoder and uses
 heteroscedastic noise from replicate scatter when present.
