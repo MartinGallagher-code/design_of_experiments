@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.3] — 2026-12-08
+
+A fix to `doe next-batch` for a response to minimise (shared_tools ticket
+DOE-004).
+
+### Fixed
+
+- `refine` now centres the next batch on the best run for the response's
+  direction: the lowest value for a response with `"optimize": "minimize"`,
+  and the highest for `"maximize"`. It used to take the highest value
+  whatever the response said, so for a response to minimise (latency, cost,
+  retransmits) it sampled beside the worst run measured. In a two-factor
+  central composite design over 0..10 with `cost = (x-1)^2 + (y-1)^2` to
+  minimise, `doe next-batch --strategy refine --batch-size 4 --seed 3` put
+  all four new points near (10, 10), cost 162; it now puts them near (0, 0),
+  cost 2. The `balanced` strategy's refine half, and `model_guided` when its
+  fit fails and it falls back to `refine` (including the `bayesian` and
+  `multi_objective` fallbacks that reach it), are fixed with it. With several
+  responses the direction is that of the response `next-batch` works on
+  (`adaptive.response_name`, or the first).
+- A response that gives no `optimize` is maximised, as before; its batches
+  are unchanged. `docs/config.md`, `docs/strategies.md` and
+  `docs/user_guide.md` now say so.
+
 ## [0.5.2] — 2026-12-08
 
 `doe optimize` no longer withholds a good surface optimum, and no longer

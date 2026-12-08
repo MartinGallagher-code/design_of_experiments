@@ -134,6 +134,7 @@ def plan_next_batch(
     if adaptive_cfg.strategy == "refine":
         new_runs = _refine_strategy(
             valid_runs, responses, cfg, matrix, adaptive_cfg.batch_size, rng, max_run_id,
+            direction=resp.optimize,
         )
     elif adaptive_cfg.strategy == "explore":
         new_runs = _explore_strategy(
@@ -160,6 +161,7 @@ def plan_next_batch(
         explore_n = max(1, adaptive_cfg.batch_size - refine_n)
         new_runs = _refine_strategy(
             valid_runs, responses, cfg, matrix, refine_n, rng, max_run_id,
+            direction=resp.optimize,
         )
         max_id_after = max((r.run_id for r in new_runs), default=max_run_id)
         new_runs.extend(_explore_strategy(
@@ -663,6 +665,7 @@ def _model_guided_strategy(
         # Fall back to refine if the fit fails outright.
         return _refine_strategy(
             valid_runs, responses, cfg, matrix, batch_size, rng, start_run_id,
+            direction=resp.optimize,
         )
 
     # 1) Model-predicted optimum
@@ -820,10 +823,16 @@ def _refine_strategy(
     batch_size: int,
     rng: np.random.Generator,
     start_run_id: int,
+    direction: str = "maximize",
 ) -> list[ExperimentRun]:
-    """Generate new runs near the current best observed region."""
-    # Find best run
-    best_run_id = max(responses, key=lambda rid: responses[rid])
+    """Generate new runs near the current best observed region.
+
+    The best run is the one with the largest response when ``direction``
+    is ``"maximize"`` (the default, as for a response that gives no
+    ``optimize``) and the smallest when it is ``"minimize"``.
+    """
+    pick = min if direction == "minimize" else max
+    best_run_id = pick(responses, key=lambda rid: responses[rid])
     best_run = next(r for r in valid_runs if r.run_id == best_run_id)
 
     factor_names = matrix.factor_names
