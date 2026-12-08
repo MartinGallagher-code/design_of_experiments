@@ -263,5 +263,7 @@ Archives include a `manifest.json` with SHA-256 sums for every entry.
 | Significant main effect that flips on retest  | Resolution III aliasing — check the alias structure section. |
 | `MS_error` is tiny / ~0                       | Fewer params + perfect-fit residuals; pure error needs replicates. |
 | Predicted optimum is outside the design region | The response is increasing toward the boundary. Run an `--executor` follow-up to extend. |
+| `doe optimize` prints `Surface optimum not found` | The optimiser did not converge and the point it stopped at fails doe's optimality check; the line under it says why. The best observed run and the optimum at the observed points are still printed. |
+| A `Note:` line under `doe optimize`'s surface optimum | The optimiser stopped early, but the point passes the same optimality test computed exactly (its projected gradient, relative to the surface's scale), so it is reported. |
 | Cook's distance flags too many runs           | Pre-PR #14 the threshold was `4/n`; upgrade to current main where it's `F(0.5, p, n-p)`. |
 | `latest` symlink points at a stale session    | Re-run with `--session` to repoint, or pass `--results-dir` explicitly. |

@@ -145,13 +145,22 @@ def recommend(
                 best_model, matrix.factor_names, cfg.factors,
                 direction=direction,
             )
-            if opt_result["converged"] and opt_result["optimal_settings"]:
+            if opt_result["accepted"] and opt_result["optimal_settings"]:
                 print(f"  Surface optimum (via L-BFGS-B, {model_label} model):")
                 optimal_settings = opt_result["optimal_settings"]
                 assert isinstance(optimal_settings, dict)
                 for fname, val in optimal_settings.items():
                     print(f"    {fname} = {val}")
                 print(f"    Predicted value: {opt_result['predicted_value']:.4f}")
+                if not opt_result["converged"]:
+                    # A line of its own, after the value and with no " = " in
+                    # it: other tools (quarterdeck) read the lines above it.
+                    print(f"    Note: {opt_result['reason']}.")
+                print()
+            else:
+                # Worded so that it cannot be read as an optimum.
+                print(f"  Surface optimum not found (L-BFGS-B, {model_label} model):")
+                print(f"    {opt_result['reason']}.")
                 print()
         except ImportError:
             pass  # scipy not available
