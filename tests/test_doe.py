@@ -4172,11 +4172,13 @@ class TestModelGuidedStrategy:
     """Tests for the new 'model_guided' adaptive strategy."""
 
     def _setup(self, tmp_path):
+        # Coded units, continuous: with no dtype, -1..1 would be a
+        # whole-number factor (DOE-005) and every point -1, 0 or 1.
         cfg_dict = _make_config_dict(
             factors=[
-                {"name": "x", "levels": ["-1", "1"], "type": "continuous"},
-                {"name": "y", "levels": ["-1", "1"], "type": "continuous"},
-                {"name": "z", "levels": ["-1", "1"], "type": "continuous"},
+                {"name": "x", "levels": ["-1", "1"], "type": "continuous", "dtype": "float"},
+                {"name": "y", "levels": ["-1", "1"], "type": "continuous", "dtype": "float"},
+                {"name": "z", "levels": ["-1", "1"], "type": "continuous", "dtype": "float"},
             ],
             responses=[{"name": "r", "optimize": "maximize"}],
             operation="central_composite",
@@ -4354,9 +4356,21 @@ class TestIntegerFactors:
     def test_format_factor_value_keeps_float(self):
         from doe.models import Factor
         from doe.rsm import _format_factor_value
-        f = Factor(name="temp", levels=["100", "200"], type="continuous")
-        # Default dtype="" → continues to use %.6g formatting
+        # dtype="float", or levels that are not all whole numbers, keep
+        # %.6g formatting.
+        f = Factor(name="temp", levels=["100", "200"], type="continuous",
+                   dtype="float")
         assert _format_factor_value(f, 123.45678) == "123.457"
+        g = Factor(name="ratio", levels=["0.5", "2.5"], type="continuous")
+        assert _format_factor_value(g, 1.23456789) == "1.23457"
+
+    def test_format_factor_value_auto_whole_number(self):
+        from doe.models import Factor
+        from doe.rsm import _format_factor_value
+        # No dtype, whole-number levels: rounded and clamped (DOE-005).
+        f = Factor(name="temp", levels=["100", "200"], type="continuous")
+        assert _format_factor_value(f, 123.45678) == "123"
+        assert _format_factor_value(f, 250.0) == "200"
 
     def test_optimize_surface_returns_integers_for_int_factor(self, tmp_path):
         """Fit a quadratic and ask for the optimum; the int-typed factor

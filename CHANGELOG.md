@@ -5,6 +5,63 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.4] — 2026-12-08
+
+Whole-number factors stay whole wherever doe computes a value for them
+(shared_tools ticket DOE-005).
+
+### Fixed
+
+- `box_behnken` rounds a whole-number factor's middle level, as
+  `central_composite` already did. With iodepth 1..32, numjobs 1..8 and bs
+  4..128 (no `dtype`), it gave iodepth {1, 16.5, 32} and numjobs {1, 4.5, 8};
+  it now gives {1, 16, 32} and {1, 4, 8}, the same levels as the central
+  composite design. A tool given `--numjobs=4.5` refuses it or truncates it.
+- `doe optimize` prints a whole number for a whole-number factor, inside
+  its levels: the same reproduction's surface optimum was
+  `numjobs = 3.14201`. The predicted value is now the surface's at the
+  settings printed, not at the unrounded point. With several responses, the
+  desirability grid is whole numbers too, and a whole number from 10,000 up
+  is printed in full rather than as `3.686e+04`.
+- `doe next-batch` proposes whole numbers for a whole-number factor in
+  every strategy (`refine`, `explore`, `balanced`, `model_guided`,
+  `bayesian`, `multi_objective`). They used to round only a factor with
+  `"dtype": "int"`.
+- `latin_hypercube`, `log_sweep`, `d_optimal`'s midpoints, centre points
+  (`replicate_center`) and `doe augment`'s centre and star points round a
+  whole-number factor too. `linear_sweep` rounds its points for a factor
+  that is whole-number without `"dtype": "int"`, dropping a point that
+  rounds onto another; with `"dtype": "int"` it still sweeps every whole
+  number.
+
+### Changed
+
+- One rule, `doe.levels.is_whole_number`, decides which factors are
+  whole-number, and every place above uses it: `"dtype": "int"`; or no
+  `dtype` and every level a whole number, with a whole number strictly
+  between the lowest and highest. That was the central composite design's
+  rule, with one difference: a factor such as 0..1, whose only middle is
+  0.5, is no longer whole-number. The central composite design used to put
+  its middle on 0.
+- **A factor whose levels are all whole numbers now gets whole numbers
+  everywhere unless it says `"dtype": "float"`.** That includes a factor
+  written in coded units (`["-1", "1"]`) and a continuous quantity whose
+  ends happen to be whole (a temperature of `["20", "25"]` now has the
+  middle 22, not 22.5). Before, only the central composite and definitive
+  screening designs rounded such a factor.
+- Steepest ascent (`doe optimize --steepest`) and the stationary point in
+  `doe analyze` round a whole-number factor but no longer clamp it to its
+  levels, even with `"dtype": "int"`: the path is meant to leave the
+  region, and the stationary point can lie outside it. `augment`'s star
+  points stay outside the range too.
+- With `"dtype": "int"` and fractional levels, a value is kept to the whole
+  numbers inside them (0.5..2.5 gives 1 or 2), where it used to round the
+  ends first and could give 0.
+- The mixture designs never round: their values are proportions.
+- `docs/config.md` has a section, *Whole-number factors*, saying how a
+  factor is taken to be whole-number, where it is rounded, and how to keep
+  one continuous. `docs/cookbook.md` and the README say the same.
+
 ## [0.5.3] — 2026-12-08
 
 A fix to `doe next-batch` for a response to minimise (shared_tools ticket

@@ -9,6 +9,7 @@ from itertools import combinations
 
 import numpy as np
 
+from .levels import format_level, is_whole_number
 from .models import (
     CrossValidation, CrossValidationFold,
     ExperimentRun, Factor, ModelAdequacy, StationaryPoint,
@@ -39,24 +40,13 @@ class RSMModel:
 def _format_factor_value(factor: Factor, decoded_value: float) -> str:
     """Format a decoded numeric value for the factor.
 
-    Honors ``factor.dtype == 'int'`` by rounding to the nearest integer
-    and clamping to the original level range (or whatever min/max the
-    user supplied). Continuous factors fall back to ``%.6g`` formatting,
-    matching the long-standing behaviour for non-integer factors.
+    A whole-number factor (``levels.is_whole_number``: ``dtype: "int"``, or
+    no ``dtype`` and whole-number levels) is rounded to the nearest whole
+    number and clamped to its level range. Any other factor gets ``%.6g``.
+    Used for every recommended setting: ``optimize_surface`` and the
+    ``next-batch`` strategies.
     """
-    dtype = (getattr(factor, "dtype", "") or "").lower()
-    if dtype == "int":
-        try:
-            low = int(round(float(factor.levels[0])))
-            high = int(round(float(factor.levels[-1])))
-        except (TypeError, ValueError, IndexError):
-            low, high = None, None
-        rounded = int(round(decoded_value))
-        if low is not None and high is not None:
-            lo, hi = (low, high) if low <= high else (high, low)
-            rounded = max(lo, min(hi, rounded))
-        return str(rounded)
-    return f"{decoded_value:.6g}"
+    return format_level(factor, decoded_value)
 
 
 def _encode_factor_value(value: str, factor: Factor) -> float:
@@ -308,7 +298,8 @@ def optimize_surface(
 
     - ``optimal_settings``: {factor: setting}, empty if no restart returned
       a point;
-    - ``predicted_value``: the surface's value there, in the response's units;
+    - ``predicted_value``: the surface's value at those settings, in the
+      response's units (at the rounded point for a whole-number factor);
     - ``converged``: the solver's own flag, for the restart kept;
     - ``accepted``: whether the point is an optimum to report: the solver
       converged, or it stopped early at a point that passes the same test
@@ -393,9 +384,12 @@ def optimize_surface(
             reason = (f"L-BFGS-B did not converge ({message}), and the point fails "
                       f"the optimality check: {detail}")
 
-    # Decode coded values back to natural units
+    # Decode coded values back to natural units. A whole-number factor's
+    # setting is rounded, so the value predicted is the surface's at the
+    # rounded point: the settings returned are the ones it predicts for.
     factor_map = {f.name: f for f in factors}
     optimal_settings = {}
+    x_reported = np.array(best_result.x, dtype=float)
     for i, fname in enumerate(factor_names):
         factor = factor_map[fname]
         coded_val = best_result.x[i]
@@ -405,15 +399,16 @@ def optimize_surface(
                 high = float(factor.levels[1])
                 center = (low + high) / 2.0
                 half_range = (high - low) / 2.0
-                optimal_settings[fname] = _format_factor_value(
-                    factor, center + coded_val * half_range,
-                )
+                setting = _format_factor_value(factor, center + coded_val * half_range)
+                optimal_settings[fname] = setting
+                if is_whole_number(factor) and half_range != 0:
+                    x_reported[i] = (float(setting) - center) / half_range
             except ValueError:
                 optimal_settings[fname] = f"{coded_val:.4f}"
         else:
             optimal_settings[fname] = factor.levels[1] if coded_val > 0 else factor.levels[0]
 
-    predicted_value = predict_coded(best_result.x)
+    predicted_value = predict_coded(x_reported)
 
     return {
         "optimal_settings": optimal_settings,
@@ -828,7 +823,11 @@ def _decode_settings(
     factor_names: list[str],
     factors: list[Factor],
 ) -> dict[str, str]:
-    """Convert coded-space coordinates [-1, 1] back to natural factor units."""
+    """Convert coded-space coordinates back to natural factor units.
+
+    A whole-number factor is rounded but not clamped: a stationary point
+    can lie outside the design region, and ``inside_design_region`` says so.
+    """
     factor_map = {f.name: f for f in factors}
     out: dict[str, str] = {}
     for fname in factor_names:
@@ -843,8 +842,8 @@ def _decode_settings(
                 high = float(factor.levels[1])
                 center = (low + high) / 2.0
                 half_range = (high - low) / 2.0
-                out[fname] = _format_factor_value(
-                    factor, center + coded_val * half_range,
+                out[fname] = format_level(
+                    factor, center + coded_val * half_range, clamp=False,
                 )
             except (ValueError, IndexError):
                 out[fname] = f"{coded_val:.4f}"
@@ -875,7 +874,9 @@ def steepest_ascent(
     """Generate a steepest ascent/descent pathway from a linear RSM model.
 
     The gradient in coded space is the vector of linear coefficients.
-    Returns a list of dicts, each with factor settings at that step.
+    Returns a list of dicts, each with factor settings at that step. The
+    path is meant to leave the design region, so a whole-number factor's
+    setting is rounded but not clamped to its levels.
     """
     coefs = model.coefficients
     factor_map = {f.name: f for f in factors}
@@ -908,8 +909,8 @@ def steepest_ascent(
                     high = float(factor.levels[1])
                     center = (low + high) / 2.0
                     half_range = (high - low) / 2.0
-                    settings[fname] = _format_factor_value(
-                        factor, center + coded_val * half_range,
+                    settings[fname] = format_level(
+                        factor, center + coded_val * half_range, clamp=False,
                     )
                 except ValueError:
                     settings[fname] = f"{coded_val:.4f}"

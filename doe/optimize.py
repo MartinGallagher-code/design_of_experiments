@@ -7,6 +7,7 @@ from __future__ import annotations
 from itertools import combinations
 from typing import Any, cast
 
+from .levels import format_level, is_whole_number
 from .models import DesignMatrix, DOEConfig
 from .analysis import _load_all_results, _compute_main_effects
 from .rsm import fit_rsm
@@ -345,14 +346,24 @@ def multi_objective(
     # Generate a grid of candidate points in coded space
     factor_map = {f.name: f for f in cfg.factors}
 
+    def _whole(values: Any, factor: Any) -> Any:
+        """A whole-number factor's grid values, rounded into its range."""
+        if not is_whole_number(factor):
+            return values
+        return np.array([float(format_level(factor, float(v))) for v in values])
+
     # Build grid: for each factor, sample 11 points between its levels
+    # (a whole-number factor's rounded, with repeats dropped).
     grid_points_per_factor = []
     for fname in matrix.factor_names:
         factor = factor_map[fname]
         if factor.type == "continuous":
             try:
                 lo, hi = float(factor.levels[0]), float(factor.levels[-1])
-                grid_points_per_factor.append(np.linspace(lo, hi, 11))
+                pts = np.linspace(lo, hi, 11)
+                if is_whole_number(factor):
+                    pts = np.unique(_whole(pts, factor))
+                grid_points_per_factor.append(pts)
             except ValueError:
                 grid_points_per_factor.append(np.array([float(l) for l in factor.levels]))
         else:
@@ -368,8 +379,9 @@ def multi_objective(
         n_samples = 5000
         grid = np.column_stack([
             np.random.choice(pts, size=n_samples) if pts.dtype.kind in ('U', 'S', 'O')
-            else np.random.uniform(pts.min(), pts.max(), size=n_samples)
-            for pts in grid_points_per_factor
+            else _whole(np.random.uniform(pts.min(), pts.max(), size=n_samples),
+                        factor_map[fname])
+            for fname, pts in zip(matrix.factor_names, grid_points_per_factor)
         ])
 
     # Evaluate RSM predictions at each grid point
@@ -482,7 +494,9 @@ def multi_objective(
             factor = factor_map[fname]
             val = best_grid_point[j]
             unit_str = f" {factor.unit}" if factor.unit else ""
-            if factor.type == "continuous":
+            if factor.type == "continuous" and is_whole_number(factor):
+                print(f"  {fname} = {format_level(factor, float(val))}{unit_str}")
+            elif factor.type == "continuous":
                 print(f"  {fname} = {float(val):.4g}{unit_str}")
             else:
                 print(f"  {fname} = {val}{unit_str}")
