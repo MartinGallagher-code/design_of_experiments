@@ -1244,8 +1244,10 @@ class TestDesignReproducibility:
         matrix1 = generate_design(config, seed=42)
         matrix2 = generate_design(config, seed=42)
 
-        # Runs should match
+        # Runs should match, value for value (DOE-007)
         assert len(matrix1.runs) == len(matrix2.runs)
+        for r1, r2 in zip(matrix1.runs, matrix2.runs):
+            assert r1.factor_values == r2.factor_values
 
 
 # ============================================================================

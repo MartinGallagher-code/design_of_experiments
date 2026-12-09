@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] — 2026-12-09
+
+`doe generate --seed N` reproduces a Latin hypercube design (shared_tools
+ticket DOE-007).
+
+### Fixed
+
+- `latin_hypercube` ignored `--seed`: every run drew a new design. With
+  iodepth 1..32 and numjobs 1..8 (`"dtype": "float"`) and `lhs_samples` 4,
+  `doe generate --seed 1` gave iodepth 10.8, 29.1, 23.9, 4.6 one time and
+  29.9, 20.1, 3.3, 15.2 the next. The seed was set on numpy's global
+  random state, which pyDOE3 never reads; it now goes to pyDOE3 through
+  `lhs`'s own `seed` argument. The same seed gives the same design in one
+  process or many, different seeds give different designs, and no
+  `--seed` still gives a fresh design each time. Every other design is
+  unchanged for a given seed.
+- Generating a Latin hypercube design no longer reseeds numpy's global
+  random state as a side effect.
+
+### Changed
+
+- pyDOE3 1.5.0 or later is required (was 1.0.0): it is the first release
+  whose `lhs` takes `seed`. A seed gives the same design on every pyDOE3
+  from 1.5.0 to 1.6.2.
+- A Latin hypercube design generated before this release cannot be
+  generated again, because it was never reproducible. `design_matrix.json`
+  keeps the design that was run, and `analyze`, `optimize`, `predict` and
+  `next-batch` read it from there.
+
 ## [0.6.0] — 2026-12-09
 
 `doe predict`: what the fitted model says at given settings, and how sure

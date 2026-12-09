@@ -104,10 +104,14 @@ def test_pydoe3_import_guard(monkeypatch, func, operation):
 # ---------------------------------------------------------------------------
 
 def test_latin_hypercube_criterion_typeerror_fallback(monkeypatch):
-    """Lines 176-177: pyDOE3.lhs without maximin criterion support."""
+    """pyDOE3.lhs without maximin criterion support: the fallback call
+    still gets the seed (DOE-007)."""
     import pyDOE3
 
+    calls = []
+
     def fake_lhs(n, samples=None, **kwargs):
+        calls.append(kwargs)
         if "criterion" in kwargs:
             raise TypeError("criterion unsupported in this pyDOE3 build")
         return np.linspace(0.0, 1.0, samples * n).reshape(samples, n)
@@ -117,6 +121,7 @@ def test_latin_hypercube_criterion_typeerror_fallback(monkeypatch):
                "latin_hypercube", lhs_samples=6)
     runs = _latin_hypercube(cfg, seed=7)
     assert len(runs) == 6
+    assert calls == [{"criterion": "maximin", "seed": 7}, {"seed": 7}]
 
 
 # ---------------------------------------------------------------------------

@@ -26,7 +26,7 @@ for the canonical, always-up-to-date list.
 
 | Flag | Effect |
 |------|--------|
-| `--seed N` | Deterministic randomisation. |
+| `--seed N` | Deterministic randomisation: the same seed gives the same run order, and for `latin_hypercube` the same sample points. |
 | `--session [PREFIX]` | Each invocation writes results into a fresh `<out>/<PREFIX>-<TIMESTAMP>/` and updates `<out>/latest`. |
 | `--parallel N` | `ThreadPoolExecutor` runner with N concurrent workers. |
 | `--executor slurm` | Emit `sbatch --array` script. Plus `--slurm-partition`, `--slurm-time`, `--slurm-cpus-per-task`, `--slurm-mem`, `--slurm-max-concurrent`. |

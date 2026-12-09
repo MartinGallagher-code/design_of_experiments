@@ -451,9 +451,8 @@ class TestDesignGeneration:
         assert len(matrix.runs) == expected_samples
 
     def test_latin_hypercube_seed_produces_valid_range(self):
-        """LHS with seed produces values within the factor level range.
-        Note: numpy global seed reproducibility is fragile within the same
-        process due to internal state; we verify structure and range instead."""
+        """LHS with a seed stays inside each factor's range, and the same
+        seed gives the same design again (DOE-007)."""
         cfg = _make_doe_config(
             factors=[
                 Factor(name="A", levels=["0", "100"], type="continuous"),
@@ -463,12 +462,63 @@ class TestDesignGeneration:
             lhs_samples=10,
         )
         matrix = generate_design(cfg, seed=42)
+        again = generate_design(cfg, seed=42)
         assert len(matrix.runs) == 10
+        assert [r.factor_values for r in again.runs] == [r.factor_values for r in matrix.runs]
         for run in matrix.runs:
             a_val = float(run.factor_values["A"])
             b_val = float(run.factor_values["B"])
             assert 0.0 <= a_val <= 100.0
             assert 0.0 <= b_val <= 100.0
+
+    @staticmethod
+    def _lhs_reproduction_config():
+        """DOE-007's reproduction: two float factors, four LHS samples."""
+        return _make_doe_config(
+            factors=[
+                Factor(name="iodepth", levels=["1", "32"], type="continuous", dtype="float"),
+                Factor(name="numjobs", levels=["1", "8"], type="continuous", dtype="float"),
+            ],
+            operation="latin_hypercube",
+            lhs_samples=4,
+        )
+
+    def test_latin_hypercube_same_seed_same_design(self):
+        """The same seed gives the same LHS design, whatever numpy's global
+        random state is between the two calls (DOE-007)."""
+        cfg = self._lhs_reproduction_config()
+        first = generate_design(cfg, seed=1)
+        np.random.seed(12345)
+        np.random.random(100)
+        second = generate_design(cfg, seed=1)
+        assert [r.factor_values for r in second.runs] == [r.factor_values for r in first.runs]
+        assert first.metadata["seed"] == 1
+
+    def test_latin_hypercube_different_seeds_differ(self):
+        cfg = self._lhs_reproduction_config()
+        one = generate_design(cfg, seed=1)
+        two = generate_design(cfg, seed=2)
+        assert [r.factor_values for r in one.runs] != [r.factor_values for r in two.runs]
+
+    def test_latin_hypercube_without_seed_is_fresh_each_time(self):
+        """No seed draws a new design each time, even when numpy's global
+        state is seeded identically before each call."""
+        cfg = self._lhs_reproduction_config()
+        np.random.seed(1)
+        first = generate_design(cfg)
+        np.random.seed(1)
+        second = generate_design(cfg)
+        assert [r.factor_values for r in first.runs] != [r.factor_values for r in second.runs]
+
+    def test_latin_hypercube_leaves_numpy_global_state_alone(self):
+        """Generating a seeded LHS design does not reseed numpy's global
+        random state, which belongs to the caller."""
+        cfg = self._lhs_reproduction_config()
+        np.random.seed(7)
+        expected = np.random.random(5)
+        np.random.seed(7)
+        generate_design(cfg, seed=1)
+        assert np.array_equal(np.random.random(5), expected)
 
     def test_central_composite_structure(self):
         cfg = _make_doe_config(
@@ -1102,6 +1152,37 @@ class TestCLI:
         # Should list factor names
         assert "A" in result.stdout
         assert "B" in result.stdout
+
+    def test_generate_latin_hypercube_seed_same_across_processes(self, tmp_path):
+        """DOE-007: two `doe generate --seed 1` processes save the same Latin
+        hypercube design, and `--seed 2` saves a different one."""
+        config = _write_config(tmp_path, _make_config_dict(
+            factors=[
+                {"name": "iodepth", "levels": ["1", "32"],
+                 "type": "continuous", "dtype": "float"},
+                {"name": "numjobs", "levels": ["1", "8"],
+                 "type": "continuous", "dtype": "float"},
+            ],
+            responses=[{"name": "iops", "optimize": "maximize"}],
+            operation="latin_hypercube",
+            lhs_samples=4,
+        ))
+
+        def saved_design(name, seed):
+            cwd = tmp_path / name
+            cwd.mkdir()
+            result = self._run_cli([
+                "generate", "--config", config, "--seed", str(seed),
+                "--output", str(cwd / "run.sh"),
+            ], cwd=str(cwd))
+            assert result.returncode == 0, result.stderr
+            saved = json.loads((cwd / "results" / "design_matrix.json").read_text())
+            return [run["factor_values"] for run in saved["runs"]]
+
+        first = saved_design("first", 1)
+        assert len(first) == 4
+        assert saved_design("second", 1) == first
+        assert saved_design("third", 2) != first
 
     def test_generate_creates_output_file_sh(self, tmp_path, cli_config):
         output = str(tmp_path / "experiment_runner.sh")
