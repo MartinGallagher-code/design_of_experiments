@@ -49,20 +49,39 @@ def _format_factor_value(factor: Factor, decoded_value: float) -> str:
     return format_level(factor, decoded_value)
 
 
+def _factor_range(factor: Factor) -> tuple[float, float]:
+    """The lowest and the highest of *factor*'s levels, as numbers.
+
+    This is the range the fit codes a numeric factor over: coded -1 at the
+    lowest level and +1 at the highest, however many levels there are and
+    in whatever order they are written. So ``["1", "4", "16", "32"]`` is
+    1..32, and ``["8", "1", "4"]`` is 1..8. Raises ``ValueError`` when a
+    level is not a number, or there are no levels.
+    """
+    values = [float(lv) for lv in factor.levels]
+    if not values:
+        raise ValueError(f"factor '{factor.name}' has no levels")
+    return min(values), max(values)
+
+
 def _encode_factor_value(value: str, factor: Factor) -> float:
     """Encode a factor value as a numeric value for regression.
 
-    - For continuous/ordinal factors: normalize as (value - center) / half_range
+    - For continuous/ordinal factors: normalize as (value - center) / half_range,
+      over the factor's whole range (``_factor_range``)
     - For categorical factors with 2 levels: encode as -1/+1
     - For categorical factors with >2 levels: encode as index (fallback)
+
+    ``_decode_factor_value`` and ``_decode_categorical`` are its inverses:
+    every setting doe hands back from a fitted model is decoded by them.
     """
     levels = factor.levels
     if factor.type in ("continuous", "ordinal"):
         try:
-            numeric_vals = [float(lv) for lv in levels]
+            low, high = _factor_range(factor)
             val = float(value)
-            center = (max(numeric_vals) + min(numeric_vals)) / 2.0
-            half_range = (max(numeric_vals) - min(numeric_vals)) / 2.0
+            center = (high + low) / 2.0
+            half_range = (high - low) / 2.0
             if half_range == 0:
                 return 0.0
             return (val - center) / half_range
@@ -81,6 +100,40 @@ def _encode_factor_value(value: str, factor: Factor) -> float:
         if half_range == 0:
             return 0.0
         return (idx - center) / half_range
+
+
+def _decode_factor_value(coded: float, factor: Factor) -> float:
+    """The natural value of a numeric factor at *coded*: the inverse of
+    ``_encode_factor_value``.
+
+    Coded -1 is the factor's lowest level and +1 its highest
+    (``_factor_range``), and 0 is the midpoint between them. A factor with
+    more than two levels is decoded over all of them, not over its first
+    two. Raises ``ValueError`` when the factor's levels are not numbers.
+    """
+    low, high = _factor_range(factor)
+    center = (low + high) / 2.0
+    half_range = (high - low) / 2.0
+    return center + coded * half_range
+
+
+def _decode_categorical(coded: float, factor: Factor) -> str:
+    """The level nearest *coded* for a factor the fit codes by its levels:
+    the inverse of ``_encode_factor_value``'s categorical coding.
+
+    The levels are taken in sorted order, as the fit takes them: with two,
+    a positive value is the second of them sorted, and anything else the
+    first; with more, the level whose index is nearest.
+    """
+    sorted_levels = sorted(factor.levels)
+    if len(sorted_levels) == 2:
+        return sorted_levels[1] if coded > 0 else sorted_levels[0]
+    center = (len(sorted_levels) - 1) / 2.0
+    half_range = (len(sorted_levels) - 1) / 2.0
+    if half_range == 0:
+        return sorted_levels[0]
+    idx = int(round(center + coded * half_range))
+    return sorted_levels[max(0, min(len(sorted_levels) - 1, idx))]
 
 
 def _build_design_matrix(
@@ -384,9 +437,10 @@ def optimize_surface(
             reason = (f"L-BFGS-B did not converge ({message}), and the point fails "
                       f"the optimality check: {detail}")
 
-    # Decode coded values back to natural units. A whole-number factor's
-    # setting is rounded, so the value predicted is the surface's at the
-    # rounded point: the settings returned are the ones it predicts for.
+    # Decode coded values back to natural units, over each factor's whole
+    # range as the fit coded it. A whole-number factor's setting is rounded,
+    # so the value predicted is the surface's at the rounded point: the
+    # settings returned are the ones it predicts for.
     factor_map = {f.name: f for f in factors}
     optimal_settings = {}
     x_reported = np.array(best_result.x, dtype=float)
@@ -395,18 +449,15 @@ def optimize_surface(
         coded_val = best_result.x[i]
         if factor.type in ("continuous", "ordinal"):
             try:
-                low = float(factor.levels[0])
-                high = float(factor.levels[1])
-                center = (low + high) / 2.0
-                half_range = (high - low) / 2.0
-                setting = _format_factor_value(factor, center + coded_val * half_range)
+                setting = _format_factor_value(
+                    factor, _decode_factor_value(coded_val, factor))
                 optimal_settings[fname] = setting
-                if is_whole_number(factor) and half_range != 0:
-                    x_reported[i] = (float(setting) - center) / half_range
+                if is_whole_number(factor):
+                    x_reported[i] = _encode_factor_value(setting, factor)
             except ValueError:
                 optimal_settings[fname] = f"{coded_val:.4f}"
         else:
-            optimal_settings[fname] = factor.levels[1] if coded_val > 0 else factor.levels[0]
+            optimal_settings[fname] = _decode_categorical(coded_val, factor)
 
     predicted_value = predict_coded(x_reported)
 
@@ -838,29 +889,13 @@ def _decode_settings(
             continue
         if factor.type in ("continuous", "ordinal"):
             try:
-                low = float(factor.levels[0])
-                high = float(factor.levels[1])
-                center = (low + high) / 2.0
-                half_range = (high - low) / 2.0
                 out[fname] = format_level(
-                    factor, center + coded_val * half_range, clamp=False,
+                    factor, _decode_factor_value(coded_val, factor), clamp=False,
                 )
-            except (ValueError, IndexError):
+            except ValueError:
                 out[fname] = f"{coded_val:.4f}"
         else:
-            sorted_levels = sorted(factor.levels)
-            if len(sorted_levels) == 2:
-                out[fname] = sorted_levels[1] if coded_val > 0 else sorted_levels[0]
-            else:
-                # Multi-level categorical: snap to nearest index
-                center = (len(sorted_levels) - 1) / 2.0
-                half_range = (len(sorted_levels) - 1) / 2.0
-                if half_range == 0:
-                    out[fname] = sorted_levels[0]
-                else:
-                    idx = int(round(center + coded_val * half_range))
-                    idx = max(0, min(len(sorted_levels) - 1, idx))
-                    out[fname] = sorted_levels[idx]
+            out[fname] = _decode_categorical(coded_val, factor)
     return out
 
 
@@ -902,20 +937,16 @@ def steepest_ascent(
             coded_val = coded_point[i]
             predicted += coefs.get(fname, 0.0) * coded_val
 
-            # Decode to natural units
+            # Decode to natural units, over the factor's whole range
             if factor.type in ("continuous", "ordinal"):
                 try:
-                    low = float(factor.levels[0])
-                    high = float(factor.levels[1])
-                    center = (low + high) / 2.0
-                    half_range = (high - low) / 2.0
                     settings[fname] = format_level(
-                        factor, center + coded_val * half_range, clamp=False,
+                        factor, _decode_factor_value(coded_val, factor), clamp=False,
                     )
                 except ValueError:
                     settings[fname] = f"{coded_val:.4f}"
             else:
-                settings[fname] = factor.levels[1] if coded_val > 0 else factor.levels[0]
+                settings[fname] = _decode_categorical(coded_val, factor)
 
         pathway.append({
             "step": step,

@@ -5,6 +5,52 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.2] — 2026-12-09
+
+Settings are decoded over a factor's whole range, as the fit coded them
+(shared_tools ticket DOE-008).
+
+### Fixed
+
+- `doe optimize`, `next-batch` and `augment` turned a coded value back into
+  a setting with the factor's first two levels as its low and high end. The
+  fit codes a factor from its lowest level to its highest, so for a factor
+  with more than two levels every setting handed back was wrong, though the
+  value predicted was right. On a full factorial over iodepth
+  `["1", "4", "16", "32"]` and numjobs `["1", "2", "4", "8"]` whose surface
+  peaks at iodepth 24, numjobs 6, `doe optimize` printed the peak's value at
+  iodepth 3.22581, numjobs 1.71429; it now prints 24 and 6. A central
+  composite factor `["100", "400", "1000"]` was decoded as if its high end
+  were 400.
+- `next-batch`: every strategy proposed points only between the first two
+  levels (1..4 x 1..2 above), and `refine` proposed four copies of the best
+  run, because its window came out upside down. They now cover the whole
+  range. This covers `refine`, `explore`, `balanced`, `model_guided` and the
+  Gaussian-process bounds of `bayesian` and `multi_objective`.
+- `augment`: star and centre points sit on the factor's whole range (a
+  `["100", "400", "1000"]` factor's centre is 550, not 250).
+- `doe optimize --steepest`, the stationary point `doe analyze` reports,
+  and the ranges `doe sensitivity` samples, the same.
+- A two-level factor written high level first (`["32", "1"]`) was decoded
+  mirrored: `doe optimize` printed iodepth 10.3 for an optimum at 22.7, and
+  `refine` copied the best run. It is now decoded like `["1", "32"]`.
+- A categorical factor whose levels are not written in sorted order
+  (`["seqread", "randread"]`): `doe optimize` and `--steepest` printed the
+  level the fit did not favour. They now take it in the sorted order the
+  fit codes it by, as the stationary point and `next-batch` already did.
+- `doe optimize --multi` searches a factor whose levels are written out of
+  order (`["8", "1", "4"]`) over all of 1..8, not 8..4.
+
+### Changed
+
+- One place works out a numeric factor's range and coding:
+  `rsm._factor_range` (its lowest and highest level), `_encode_factor_value`
+  and its inverses `_decode_factor_value` and `_decode_categorical`. Every
+  decoder above uses them.
+- A two-level factor written low level first, and a categorical factor
+  whose levels are written in sorted order, give byte-identical output to
+  0.6.1 in every command above.
+
 ## [0.6.1] — 2026-12-09
 
 `doe generate --seed N` reproduces a Latin hypercube design (shared_tools
