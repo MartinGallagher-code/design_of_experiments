@@ -34,7 +34,7 @@ pip install -e ".[dev]"
 
 | Package | Purpose |
 |---------|---------|
-| `pyDOE3` | Plackett-Burman, Latin Hypercube, Central Composite, Taguchi, fractional factorial designs |
+| `pyDOE3` (1.5.0 or later) | Plackett-Burman, Latin Hypercube, Central Composite, Taguchi, fractional factorial designs |
 | `numpy` | Array operations for design generation and RSM |
 | `matplotlib` | Pareto, main effects, diagnostic, and response surface plots |
 | `scipy` | Confidence intervals, ANOVA F-tests, surface optimization, power analysis |
@@ -301,7 +301,7 @@ doe generate --config FILE [--output FILE] [--format sh|py] [--seed N] [--dry-ru
 | `--config` | Path to JSON config file (required) |
 | `--output` | Output script path (default: `run_experiments.sh`) |
 | `--format` | Script format: `sh` or `py` (default: `sh`) |
-| `--seed` | Random seed for reproducible run order |
+| `--seed` | Random seed: the same seed gives the same design and run order, a Latin hypercube's sample points included |
 | `--dry-run` | Print design matrix without writing files |
 
 ### `analyze` — Analyze experiment results

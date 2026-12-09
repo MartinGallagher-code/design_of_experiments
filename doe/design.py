@@ -170,14 +170,13 @@ def _latin_hypercube(cfg: DOEConfig, seed: int | None = None) -> list[Experiment
     n_factors = len(cfg.factors)
     n_samples = cfg.lhs_samples if cfg.lhs_samples > 0 else max(10, 2 * n_factors)
 
-    if seed is not None:
-        import numpy as np
-        np.random.seed(seed)
-
+    # The seed reaches pyDOE3 through its own ``seed`` argument (pyDOE3 1.5.0
+    # and later). pyDOE3 never reads numpy's global random state, so seeding
+    # that had no effect. With seed=None each call draws a fresh design.
     try:
-        matrix = pyDOE3.lhs(n_factors, samples=n_samples, criterion="maximin")
+        matrix = pyDOE3.lhs(n_factors, samples=n_samples, criterion="maximin", seed=seed)
     except TypeError:
-        matrix = pyDOE3.lhs(n_factors, samples=n_samples)
+        matrix = pyDOE3.lhs(n_factors, samples=n_samples, seed=seed)
 
     runs = []
     for i, row in enumerate(matrix):
