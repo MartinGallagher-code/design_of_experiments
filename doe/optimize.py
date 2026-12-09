@@ -10,7 +10,7 @@ from typing import Any, cast
 from .levels import format_level, is_whole_number
 from .models import DesignMatrix, DOEConfig, ExperimentRun, Factor
 from .analysis import _load_all_results, _compute_main_effects
-from .rsm import RSMModel, fit_rsm
+from .rsm import RSMModel, _factor_range, fit_rsm
 
 
 def quadratic_term_count(n_factors: int) -> int:
@@ -235,6 +235,23 @@ def recommend(
         print()
 
 
+def _grid_ends(factor: Factor) -> tuple[float, float]:
+    """The two ends of the ``--multi`` grid for a numeric factor.
+
+    Its lowest and highest level (``rsm._factor_range``, the range the fit
+    codes it over), taken in the direction its levels are written: from
+    highest to lowest when the first level is above the last. So a factor
+    whose levels rise or fall steadily gets the grid it always had, and one
+    written out of order, such as ``["8", "1", "4"]``, is searched over all
+    of 1..8 rather than 8..4. Raises ``ValueError`` for levels that are not
+    numbers.
+    """
+    low, high = _factor_range(factor)
+    if float(factor.levels[0]) > float(factor.levels[-1]):
+        return high, low
+    return low, high
+
+
 def multi_objective(
     matrix: DesignMatrix,
     cfg: DOEConfig,
@@ -394,14 +411,15 @@ def multi_objective(
             return values
         return np.array([float(format_level(factor, float(v))) for v in values])
 
-    # Build grid: for each factor, sample 11 points between its levels
+    # Build grid: for each factor, sample 11 points over its whole range,
+    # lowest level to highest, in the direction its levels are written
     # (a whole-number factor's rounded, with repeats dropped).
     grid_points_per_factor = []
     for fname in matrix.factor_names:
         factor = factor_map[fname]
         if factor.type == "continuous":
             try:
-                lo, hi = float(factor.levels[0]), float(factor.levels[-1])
+                lo, hi = _grid_ends(factor)
                 pts = np.linspace(lo, hi, 11)
                 if is_whole_number(factor):
                     pts = np.unique(_whole(pts, factor))

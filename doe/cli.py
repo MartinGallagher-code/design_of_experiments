@@ -1698,14 +1698,15 @@ def _handle_sensitivity(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
                        args: argparse.Namespace) -> None:
     """Sobol sensitivity on the fitted RSM, per requested response."""
     from doe.analysis import _load_all_results, _coerce_response_value
-    from doe.rsm import fit_rsm
+    from doe.rsm import _factor_range, fit_rsm
     from doe.sensitivity import sobol_indices, make_rsm_predictor, SensitivityResult
     import csv
 
     factor_names = matrix.factor_names
     factor_map = {f.name: f for f in cfg.factors}
 
-    # Numeric factors with a 2-element numeric range
+    # Numeric factors with a numeric range: their lowest level to their
+    # highest, the range the fit codes them over.
     numeric_names: list[str] = []
     bounds: list[tuple[float, float]] = []
     for fname in factor_names:
@@ -1713,14 +1714,13 @@ def _handle_sensitivity(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
         if f.type not in ("continuous", "ordinal"):
             continue
         try:
-            low = float(f.levels[0])
-            high = float(f.levels[1])
-        except (TypeError, ValueError, IndexError):
+            low, high = _factor_range(f)
+        except (TypeError, ValueError):
             continue
         if low == high:
             continue
         numeric_names.append(fname)
-        bounds.append((min(low, high), max(low, high)))
+        bounds.append((low, high))
     if not numeric_names:
         print("No numeric factors with a usable range; nothing to analyse.")
         return

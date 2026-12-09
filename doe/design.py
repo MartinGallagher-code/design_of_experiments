@@ -255,6 +255,24 @@ def _decode_coded_value(code: float, factor: Factor) -> str:
     return format_level(factor, decoded)
 
 
+def _centre_setting(factor: Factor) -> str:
+    """The setting ``augment`` puts a factor at for a centre point.
+
+    For a factor with numeric levels, the midpoint of its lowest and highest
+    level: the point the fit codes as 0 (``rsm._decode_factor_value``), so a
+    factor with more than two levels is centred on its whole range, not on
+    its first two. A factor whose levels are not numbers, or that has only
+    one, keeps its first level.
+    """
+    from .rsm import _decode_factor_value
+    if len(factor.levels) >= 2:
+        try:
+            return format_level(factor, _decode_factor_value(0.0, factor))
+        except ValueError:
+            pass
+    return factor.levels[0]
+
+
 def _best_generator_choice(
     base_letters: list[str],
     interactions: list[str],
@@ -933,18 +951,18 @@ def augment_design(
             ))
 
     elif augment_type == "star_points":
-        # Add axial (star) points for continuous factors
+        # Add axial (star) points for continuous factors, at coded
+        # ±alpha on the scale the fit codes each factor over: its whole
+        # range, lowest level to highest (rsm._factor_range).
+        from .rsm import _decode_factor_value, _factor_range
         for j, factor in enumerate(cfg.factors):
             if factor.type not in ("continuous", "ordinal"):
                 continue
             try:
-                low = float(factor.levels[0])
-                high = float(factor.levels[1])
+                _factor_range(factor)
             except ValueError:
                 continue
 
-            center = (low + high) / 2.0
-            half_range = (high - low) / 2.0
             alpha = np.sqrt(len(cfg.factors))  # rotatable alpha
 
             for sign in [-1, 1]:
@@ -955,16 +973,13 @@ def augment_design(
                         # A star point lies outside [low, high] by design:
                         # rounded for a whole-number factor, never clamped.
                         vals[fname] = format_level(
-                            factor, center + sign * alpha * half_range, clamp=False,
+                            factor, _decode_factor_value(sign * alpha, factor),
+                            clamp=False,
                         )
                     else:
                         # Other factors at center
                         f2 = next(f for f in cfg.factors if f.name == fname)
-                        try:
-                            c2 = (float(f2.levels[0]) + float(f2.levels[1])) / 2.0
-                            vals[fname] = format_level(f2, c2)
-                        except (ValueError, IndexError):
-                            vals[fname] = f2.levels[0]
+                        vals[fname] = _centre_setting(f2)
                 new_runs.append(ExperimentRun(
                     run_id=max_run_id,
                     block_id=max_block_id + 1,
@@ -977,11 +992,7 @@ def augment_design(
             max_run_id += 1
             vals = {}
             for factor in cfg.factors:
-                try:
-                    center = (float(factor.levels[0]) + float(factor.levels[1])) / 2.0
-                    vals[factor.name] = format_level(factor, center)
-                except (ValueError, IndexError):
-                    vals[factor.name] = factor.levels[0]
+                vals[factor.name] = _centre_setting(factor)
             new_runs.append(ExperimentRun(
                 run_id=max_run_id,
                 block_id=max_block_id + 1,

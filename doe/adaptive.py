@@ -446,8 +446,10 @@ def _bayesian_strategy(
 class _FactorEncoder:
     """Numeric-RBF + one-hot-categorical encoder for the GP surrogate.
 
-    Numeric factors with a 2-element numeric range become one column in
-    coded ``[-1, 1]`` space. Categorical factors with k levels become a
+    Numeric factors with a numeric range become one column in coded
+    ``[-1, 1]`` space, from their lowest level to their highest
+    (``rsm._factor_range``, the range the fit codes them over, however many
+    levels they have). Categorical factors with k levels become a
     block of k columns whose values are 1 / k-1 (one-hot scaled to keep
     Euclidean distances comparable across blocks). A factor with neither
     a numeric range nor categorical levels is ignored — the user can
@@ -467,6 +469,7 @@ class _FactorEncoder:
     def _build(
         cls, factor_names: list[str], factors: list[Factor],
     ) -> _FactorEncoder | None:
+        from .rsm import _factor_range
         factor_map = {f.name: f for f in factors}
         numeric_names: list[str] = []
         numeric_bounds: list[tuple[float, float]] = []
@@ -477,14 +480,13 @@ class _FactorEncoder:
             f = factor_map[fname]
             if f.type in ("continuous", "ordinal"):
                 try:
-                    low = float(f.levels[0])
-                    high = float(f.levels[1])
-                except (TypeError, ValueError, IndexError):
+                    low, high = _factor_range(f)
+                except (TypeError, ValueError):
                     continue
                 if low == high:
                     continue
                 numeric_names.append(fname)
-                numeric_bounds.append((min(low, high), max(low, high)))
+                numeric_bounds.append((low, high))
             else:
                 lvls = list(dict.fromkeys(f.levels))  # preserve order, dedup
                 if len(lvls) >= 2:
@@ -784,6 +786,7 @@ def _decoded_run(
     factor_names: list[str],
     factors: list[Factor],
 ) -> ExperimentRun:
+    from .rsm import _decode_categorical, _decode_factor_value, _format_factor_value
     factor_map = {f.name: f for f in factors}
     factor_values: dict[str, str] = {}
     for i, fname in enumerate(factor_names):
@@ -791,27 +794,12 @@ def _decoded_run(
         cv = float(coded[i])
         if f.type in ("continuous", "ordinal"):
             try:
-                low = float(f.levels[0])
-                high = float(f.levels[1])
-                center = (low + high) / 2.0
-                half_range = (high - low) / 2.0
-                from .rsm import _format_factor_value
-                factor_values[fname] = _format_factor_value(
-                    f, center + cv * half_range,
-                )
+                factor_values[fname] = _format_factor_value(f, _decode_factor_value(cv, f))
                 continue
-            except (ValueError, IndexError):
+            except ValueError:
                 pass
         # Categorical: snap to nearest level
-        sorted_levels = sorted(f.levels)
-        if len(sorted_levels) == 2:
-            factor_values[fname] = sorted_levels[1] if cv > 0 else sorted_levels[0]
-        else:
-            half_range = (len(sorted_levels) - 1) / 2.0
-            center = (len(sorted_levels) - 1) / 2.0
-            idx = int(round(center + cv * half_range))
-            idx = max(0, min(len(sorted_levels) - 1, idx))
-            factor_values[fname] = sorted_levels[idx]
+        factor_values[fname] = _decode_categorical(cv, f)
     return ExperimentRun(run_id=run_id, block_id=1, factor_values=factor_values)
 
 
@@ -831,6 +819,7 @@ def _refine_strategy(
     is ``"maximize"`` (the default, as for a response that gives no
     ``optimize``) and the smallest when it is ``"minimize"``.
     """
+    from .rsm import _factor_range, _format_factor_value
     pick = min if direction == "minimize" else max
     best_run_id = pick(responses, key=lambda rid: responses[rid])
     best_run = next(r for r in valid_runs if r.run_id == best_run_id)
@@ -848,15 +837,14 @@ def _refine_strategy(
 
             if factor.type in ("continuous", "ordinal"):
                 try:
-                    low = float(factor.levels[0])
-                    high = float(factor.levels[1])
+                    # The factor's whole range, lowest level to highest.
+                    low, high = _factor_range(factor)
                     best_val = float(best_val_str)
                     # Perturb within ±25% of original range, centered on best
                     half_range = (high - low) * 0.25
                     new_low = max(low, best_val - half_range)
                     new_high = min(high, best_val + half_range)
                     new_val = rng.uniform(new_low, new_high)
-                    from .rsm import _format_factor_value
                     factor_values[fname] = _format_factor_value(factor, new_val)
                     continue
                 except ValueError:
@@ -878,7 +866,13 @@ def _explore_strategy(
     rng: np.random.Generator,
     start_run_id: int,
 ) -> list[ExperimentRun]:
-    """Generate space-filling runs that are distant from existing points."""
+    """Generate space-filling runs that are distant from existing points.
+
+    A numeric factor is scaled to 0..1 over its whole range, lowest level
+    to highest (``rsm._factor_range``), both for the runs it has and for
+    the runs it proposes.
+    """
+    from .rsm import _factor_range, _format_factor_value
     factor_names = matrix.factor_names
 
     # Encode existing runs to numeric space for distance calculations
@@ -888,8 +882,7 @@ def _explore_strategy(
         for fname in factor_names:
             factor = next(f for f in cfg.factors if f.name == fname)
             try:
-                low = float(factor.levels[0])
-                high = float(factor.levels[1])
+                low, high = _factor_range(factor)
                 val = float(run.factor_values[fname])
                 point.append((val - low) / (high - low) if high > low else 0.5)
             except ValueError:
@@ -925,10 +918,8 @@ def _explore_strategy(
         for j, fname in enumerate(factor_names):
             factor = next(f for f in cfg.factors if f.name == fname)
             try:
-                low = float(factor.levels[0])
-                high = float(factor.levels[1])
+                low, high = _factor_range(factor)
                 val = low + best_candidate[j] * (high - low)
-                from .rsm import _format_factor_value
                 factor_values[fname] = _format_factor_value(factor, val)
             except ValueError:
                 idx = int(best_candidate[j] * len(factor.levels))

@@ -156,6 +156,11 @@ at full precision):
 
 The coefficients are in coded units: a numeric factor's value `v` is coded
 `(v − (low + high)/2) / ((high − low)/2)`, so `low` is −1 and `high` is +1.
+`low` and `high` are the lowest and highest of the factor's `levels`, however
+many it lists and in whatever order: `["1", "4", "16", "32"]` is coded over
+1..32. Every setting doe hands back from a fitted surface (`optimize`, the
+stationary point, `--steepest`, `next-batch`, `augment`, `sensitivity`) is
+decoded on that same scale.
 A two-level categorical factor is −1 for the first of its `levels` (sorted)
 and +1 for the second; one with more levels is coded by its place in that
 sorted list, spread from −1 to +1. `prediction_interval` and
