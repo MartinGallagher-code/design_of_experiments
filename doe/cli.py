@@ -238,6 +238,42 @@ def main() -> None:
     opt.add_argument("--multi", action="store_true", help="Multi-objective optimization using desirability functions")
     opt.add_argument("--steepest", action="store_true", help="Show steepest ascent/descent pathway")
 
+    # --- predict ---
+    pre = subparsers.add_parser(
+        "predict",
+        help="Print the fitted model's value, with an interval, at given settings or over a grid",
+        description="Print the value of the model doe optimize uses for a response, "
+                    "with a prediction or confidence interval, at the settings named "
+                    "with --at, or over a grid of two factors with --grid. A factor a "
+                    "point does not name is held at its --hold value, or the middle "
+                    "of its range. Errors go to stderr with exit status 1.",
+    )
+    pre.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
+    pre.add_argument("--results-dir", default=None, help="Override out_directory from config")
+    pre.add_argument("--response", default=None, metavar="NAME",
+                     help="The response to predict (needed when the config has more than one)")
+    where = pre.add_mutually_exclusive_group(required=True)
+    where.add_argument("--at", action="append", metavar="F=V[,F=V...]",
+                       help="A point to predict at; repeat for more points")
+    where.add_argument("--grid", metavar="F1,F2",
+                       help="Predict over a grid of two factors' ranges")
+    pre.add_argument("--steps", type=int, default=11, metavar="N",
+                     help="Values along each numeric grid axis (default: 11; a "
+                          "whole-number factor can have fewer)")
+    pre.add_argument("--hold", action="append", default=[], metavar="F=V[,F=V...]",
+                     help="Hold a factor the points do not name at this value "
+                          "(default: the middle of its range)")
+    pre.add_argument("--interval", type=float, default=0.95, metavar="LEVEL",
+                     help="The intervals' level, between 0 and 1 (default: 0.95)")
+    pre.add_argument("--kind", choices=["prediction", "confidence", "both"],
+                     default="prediction",
+                     help="prediction: where one new run should land (default); "
+                          "confidence: the mean response; both")
+    pre.add_argument("--json", action="store_true",
+                     help="Print JSON, at full precision, instead of a table")
+    pre.add_argument("--partial", action="store_true",
+                     help="Use only the completed runs, skipping missing results")
+
     # --- report ---
     rep = subparsers.add_parser("report", help="Generate an interactive HTML report")
     rep.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
@@ -603,6 +639,11 @@ def _dispatch(args: argparse.Namespace) -> None:
             _no_results_message(cfg, matrix)
             return
 
+    elif args.command == "predict":
+        status = _run_predict(args)
+        if status:
+            raise SystemExit(status)
+
     elif args.command == "report":
         cfg = load_config(args.config)
         results_dir = _resolve_results_dir(cfg, args.results_dir)
@@ -929,6 +970,73 @@ def _run_optimize(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
         from doe.optimize import recommend
         results_dir = _resolve_results_dir(cfg, args.results_dir)
         recommend(matrix, cfg, results_dir=results_dir, response_name=args.response, partial=args.partial)
+
+
+def _run_predict(args: argparse.Namespace) -> int:
+    """Run ``doe predict``: print the predictions, or an error on stderr.
+
+    Returns the exit status. Only the predictions go to stdout: what loading
+    the results prints (the session in use, a partial run's missing files)
+    goes to stderr, so ``--json`` output is JSON alone.
+    """
+    import contextlib
+    import math
+    import sys
+    from doe.analysis import _coerce_response_value, _load_all_results
+    from doe.predict import PredictError, Predictor, plan_points, render_json, render_text
+
+    try:
+        if not 0.0 < args.interval < 1.0:
+            raise PredictError(f"--interval must be between 0 and 1 (such as 0.95), "
+                               f"not {args.interval:g}")
+        with contextlib.redirect_stdout(sys.stderr):
+            cfg = load_config(args.config)
+            results_dir = _resolve_results_dir(cfg, args.results_dir)
+            matrix = _load_or_generate(cfg, results_dir=results_dir)
+            names = [r.name for r in cfg.responses]
+            if args.response is not None and args.response not in names:
+                raise PredictError(f"there is no response '{args.response}' in the "
+                                   f"config (its responses: {', '.join(names)})")
+            if args.response is None and len(names) != 1:
+                raise PredictError(f"the config has {len(names)} responses "
+                                   f"({', '.join(names)}): name one with --response")
+            response = args.response or names[0]
+            request = plan_points(matrix.factor_names, cfg.factors, args.at, args.grid,
+                                  args.steps, args.hold)
+            try:
+                all_data = _load_all_results(matrix.runs, results_dir, partial=args.partial)
+            except FileNotFoundError as e:
+                if args.partial:
+                    raise
+                raise PredictError(f"{e}. With --partial, doe predict uses the runs "
+                                   f"that have finished") from None
+        values: dict[int, float] = {}
+        for run in matrix.runs:
+            value = _coerce_response_value(all_data.get(run.run_id, {}), response,
+                                           run.run_id, results_dir)
+            if value is not None:
+                if not math.isfinite(value):
+                    raise PredictError(f"run {run.run_id}'s value for '{response}' is "
+                                       f"{value}, not a finite number")
+                values[run.run_id] = value
+        if not values:
+            raise PredictError(f"no run in '{results_dir}' has a value for '{response}'")
+        valid_runs = [r for r in matrix.runs if r.run_id in values]
+        predictor = Predictor(valid_runs, values, matrix.factor_names, cfg.factors)
+        predictions = [predictor.predict(point, args.interval) for point in request.points]
+    except json.JSONDecodeError as e:
+        print(f"Error: invalid JSON in config file: {e}", file=sys.stderr)
+        return 1
+    except (ValueError, OSError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(render_json(response, predictor, request, predictions,
+                                     args.interval, args.kind), indent=2))
+    else:
+        print(render_text(response, predictor, request, predictions,
+                          args.interval, args.kind))
+    return 0
 
 
 def _handle_init_bootstrap(args: argparse.Namespace) -> None:

@@ -152,6 +152,7 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 
 ### Optimisation & iteration
 - **`doe optimize`** — true surface optimum (L-BFGS-B with multi-start), multi-objective desirability, steepest ascent / descent.
+- **`doe predict`** — the fitted model's value at settings you name or over a two-factor grid, with a prediction or confidence interval and an extrapolation flag, as a table or full-precision JSON.
 - **`doe next-batch`** — six adaptive strategies: `refine`, `explore`, `balanced`, `model_guided` (RSM optimum + max-leverage), `bayesian` (numpy-only Gaussian process + Expected Improvement, q-EI via constant-liar fantasising, mixed numeric + one-hot categorical encoder, heteroscedastic noise from replicate scatter), `multi_objective` (per-response GPs + random Tchebycheff scalarisation).
 - **`doe calibrate`** fits free parameters in a parametric simulator to observed data.
 
@@ -339,6 +340,32 @@ doe optimize --config FILE [--results-dir DIR] [--response NAME] [--multi] [--st
 | `--steepest` | Show steepest ascent/descent pathway for sequential experimentation |
 | `--partial` | Analyze only completed runs |
 
+### `predict` — The model's value at given settings, with an interval
+```
+doe predict --config FILE [--results-dir DIR] [--response NAME] (--at F=V[,F=V...] ... | --grid F1,F2 [--steps N]) [--hold F=V[,F=V...]] [--interval LEVEL] [--kind prediction|confidence|both] [--json] [--partial]
+```
+
+Predicts from the model `doe optimize` uses for the response, at each `--at`
+point or over a grid of two factors, with a 95% prediction interval (where one
+new run should land) by default. Factors a point does not name are held at
+`--hold` values or the middle of their range. Points outside the region the
+runs cover are flagged as extrapolation. See `docs/commands.md` for the JSON
+format.
+
+| Flag | Description |
+|------|-------------|
+| `--config` | Path to JSON config file (required) |
+| `--results-dir` | Override `out_directory` from config |
+| `--response` | The response to predict (needed when the config has more than one) |
+| `--at` | A point, `F=V,F=V`; repeat for more points |
+| `--grid` | Two factors to predict over, `F1,F2` |
+| `--steps` | Values along each numeric grid axis (default: 11) |
+| `--hold` | Hold a factor the points do not name at this value |
+| `--interval` | The intervals' level (default: 0.95) |
+| `--kind` | `prediction` (default), `confidence` or `both` |
+| `--json` | JSON at full precision instead of a table |
+| `--partial` | Use only completed runs |
+
 ### `power` — Compute statistical power
 ```
 doe power --config FILE [--sigma FLOAT] [--delta FLOAT] [--alpha FLOAT] [--results-dir DIR] [--partial]
@@ -470,6 +497,7 @@ design_of_experiments/
 │   ├── analysis.py         # Results analysis, ANOVA, plotting, CSV export
 │   ├── rsm.py              # Response surface modeling, surface optimization, steepest ascent
 │   ├── optimize.py         # Optimization recommendations
+│   ├── predict.py          # Predictions with intervals (doe predict)
 │   └── report.py           # Self-contained HTML report generation
 ├── templates/
 │   ├── runner_sh.j2        # Bash runner template (with error recovery)
