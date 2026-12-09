@@ -50,6 +50,7 @@ for the canonical, always-up-to-date list.
 | `doe analyze`  | Console summary + `report.html` (effects, ANOVA, interactions, model adequacy, stationary point, achieved power, cross-validation, alias structure). |
 | `doe report`   | Re-render the HTML report without the console summary. |
 | `doe optimize` | Recommend the optimum factor settings (single or multi-response). |
+| `doe predict` | The fitted model's value at settings you name, or over a grid of two factors, each with a prediction or confidence interval; as a table or JSON. |
 | `doe power`    | Prospective power analysis from `--sigma` and `--delta` (or post-hoc from results). |
 | `doe sensitivity` | Sobol first-order + total-order indices on the fitted RSM. |
 | `doe knee` | (Via `doe analyze --knee`.) Detect saturation / breakpoints in response curves. |
@@ -66,6 +67,100 @@ for the canonical, always-up-to-date list.
 | `--no-plots` | Skip writing PNG diagnostic plots. |
 | `--no-report` | Skip writing the HTML report. |
 | `--csv DIR` | Also export every analysis table as CSV. |
+
+### `doe predict`
+
+```
+doe predict --config FILE [--results-dir DIR] [--response NAME]
+            (--at F=V[,F=V...] [--at ...] | --grid F1,F2 [--steps N])
+            [--hold F=V[,F=V...]] [--interval LEVEL]
+            [--kind prediction|confidence|both] [--json] [--partial]
+```
+
+It predicts from the model `doe optimize` uses for the response: the
+quadratic one when there are enough runs for it and its adjusted R² is
+higher, otherwise the linear one. The output says which.
+
+| Flag | Effect |
+|------|--------|
+| `--response NAME` | The response to predict. Needed when the config has more than one. |
+| `--at F=V,...` | A point to predict at. Repeat it for more points. A factor a point does not name is held (below). |
+| `--grid F1,F2` | Predict over a grid of two factors' ranges, every value of the first with every value of the second. A categorical factor's axis is its levels. |
+| `--steps N` | Values along each numeric grid axis, ends included (default 11). A whole-number factor gets whole numbers only, so it can have fewer. |
+| `--hold F=V,...` | Where to hold a factor the points do not name. By default a numeric factor is held at the middle of its range (whole for a whole-number factor). A categorical factor has no middle, so it must be named. |
+| `--interval LEVEL` | The intervals' level, between 0 and 1 (default 0.95). |
+| `--kind` | `prediction` (default): where one new run at those settings should land, which is what a confirmation run is checked against. `confidence`: the mean response there. `both`. |
+| `--json` | Print one JSON object at full precision instead of a table. |
+| `--partial` | Use the runs that have finished, skipping missing result files. |
+
+For a fit to `n` runs with `r` independent terms and residual standard
+deviation `s` (on `n − r` degrees of freedom), the prediction interval at a
+point is `ŷ ± t · s · √(1 + h)` and the confidence interval `ŷ ± t · s · √h`,
+where `t` is the t distribution's quantile for the level and `h` is the
+point's leverage, `x0ᵀ(XᵀX)⁻¹x0`.
+
+Each point is flagged as an **extrapolation** when a numeric factor is
+outside the range the runs cover, a categorical factor is at a level no run
+used, or the point is further from the runs than any run is (its leverage
+is above every run's) although each factor is inside its range. It is still
+predicted. A point the runs cannot determine (a quadratic model on a
+two-level design with centre points cannot tell its squared terms apart) is
+given with no interval and a note saying why.
+
+It fails, with a message on stderr and exit status 1, when the response is
+not in the config or has no values, a factor or level is unknown, or there
+are no more runs than the model has independent terms, which leaves nothing
+to estimate the noise from. Only the predictions go to stdout.
+
+For example, on a central composite design over `iodepth` (1 to 32) and
+`numjobs` (1 to 8):
+
+```
+$ doe predict --config config.json --at iodepth=24 --at iodepth=40,numjobs=8
+Prediction: iops
+Model: quadratic (the model doe optimize uses), fitted to 16 runs; 10 residual degrees of freedom, residual SD 8.01057
+Interval: 95% prediction interval, where one new run should land
+Held: numjobs = 4 (the middle of its range)
+
+iodepth  numjobs  predicted  95% PI low  95% PI high
+     24        4    1049.22     1030.13      1068.31
+     40        8    1035.87     1003.74      1068.01  extrapolation [2]
+
+[2] iodepth = 40 is outside the runs' range, 1 to 32
+```
+
+and `--json` prints one object (its numbers are shortened here; they come
+at full precision):
+
+```json
+{
+  "response": "iops",
+  "model": "quadratic",
+  "terms": ["intercept", "iodepth", "numjobs", "iodepth*numjobs", "iodepth^2", "numjobs^2"],
+  "coefficients": {"intercept": 1001.9249, "iodepth": 204.1799, "numjobs": 83.6696,
+                   "iodepth*numjobs": 32.8271, "iodepth^2": -154.5329, "numjobs^2": -53.8372},
+  "coding": {"iodepth": {"type": "numeric", "low": 1, "high": 32},
+             "numjobs": {"type": "numeric", "low": 1, "high": 8}},
+  "runs": 16,
+  "residual_df": 10,
+  "residual_sd": 8.0106,
+  "interval": {"level": 0.95, "kind": "prediction", "t": 2.2281},
+  "held": {"numjobs": 4},
+  "grid": [],
+  "points": [
+    {"settings": {"iodepth": 24, "numjobs": 4}, "predicted": 1049.22, "leverage": 0.1441,
+     "prediction_interval": [1030.1288, 1068.3111], "extrapolation": false, "notes": []}
+  ]
+}
+```
+
+The coefficients are in coded units: a numeric factor's value `v` is coded
+`(v − (low + high)/2) / ((high − low)/2)`, so `low` is −1 and `high` is +1.
+A two-level categorical factor is −1 for the first of its `levels` (sorted)
+and +1 for the second; one with more levels is coded by its place in that
+sorted list, spread from −1 to +1. `prediction_interval` and
+`confidence_interval` are present as `--kind` asks, and `null` at a point
+the runs cannot determine.
 
 ## Iteration & comparison
 

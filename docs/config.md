@@ -76,6 +76,7 @@ Python's `round` does: 16.5 becomes 16 and 4.5 becomes 4.
 | `d_optimal`, centre points (`replicate_center`) | a rounded midpoint |
 | `doe optimize` | a rounded surface optimum, and the value predicted there rather than at the unrounded point; with several responses, a desirability grid of whole numbers |
 | `doe next-batch`, every strategy | rounded new points |
+| `doe predict` | whole numbers along a `--grid` axis (so it can have fewer than `--steps`), and a held factor at its rounded middle; a value you give with `--at` is used as given, with a note if it is not whole |
 | `doe augment` | rounded centre points; star points rounded but left outside the range, where a rotatable star point belongs |
 | `doe optimize --steepest`, the stationary point in `doe analyze` | rounded, but not moved inside the range: the path is meant to leave it, and a stationary point can lie outside it |
 | `mixture_simplex_lattice`, `mixture_simplex_centroid` | never rounded: the values are proportions, and rounding one would break their sum |

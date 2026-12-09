@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] — 2026-12-09
+
+`doe predict`: what the fitted model says at given settings, and how sure
+it is (shared_tools ticket DOE-006).
+
+### Added
+
+- `doe predict --config FILE --at 'iodepth=16,numjobs=4'` prints the value
+  of the model `doe optimize` uses for a response at each point, with a 95%
+  prediction interval: where one new run there should land, which is what a
+  confirmation run is checked against. `--grid F1,F2 [--steps N]` predicts
+  over a grid of two factors' ranges instead. A factor a point does not
+  name is held at `--hold F=V` or the middle of its range.
+- `--interval LEVEL` sets the level (default 0.95); `--kind confidence`
+  gives the confidence interval for the mean response instead, and
+  `--kind both` gives both. The intervals are the ordinary least-squares
+  ones, `ŷ ± t · s · √(1 + h)` and `ŷ ± t · s · √h`, with `h` the point's
+  leverage.
+- `--json` prints one object at full precision: the model, its terms and
+  coefficients in coded units, how each factor is coded, the residual
+  degrees of freedom and SD, and each point's settings, value, leverage,
+  intervals and flags. Before this, a tool that wanted the surface
+  (quarterdeck's contour plots) read `doe optimize`'s coefficients from
+  text rounded to four decimals.
+- A point outside the region the runs cover is predicted but flagged as an
+  extrapolation: a numeric factor outside the runs' range, a categorical
+  level no run used, or a point further from the runs than any run is
+  (higher leverage) although each factor is inside its range. A point the
+  runs cannot determine (a quadratic model on a two-level design with
+  centre points cannot tell its squared terms apart) is given with no
+  interval and a note.
+- Errors (an unknown response, factor or level, no values, or no more runs
+  than the model has independent terms) go to stderr with exit status 1,
+  and only the predictions go to stdout.
+
+### Changed
+
+- `doe optimize`'s choice between the linear and quadratic models is now
+  one function, `doe.optimize.choose_model` (with `better_model` and
+  `quadratic_term_count`), which `doe predict` uses too. Its output is
+  unchanged.
+
 ## [0.5.4] — 2026-12-08
 
 Whole-number factors stay whole wherever doe computes a value for them

@@ -8,9 +8,53 @@ from itertools import combinations
 from typing import Any, cast
 
 from .levels import format_level, is_whole_number
-from .models import DesignMatrix, DOEConfig
+from .models import DesignMatrix, DOEConfig, ExperimentRun, Factor
 from .analysis import _load_all_results, _compute_main_effects
-from .rsm import fit_rsm
+from .rsm import RSMModel, fit_rsm
+
+
+def quadratic_term_count(n_factors: int) -> int:
+    """The full quadratic model's terms: the intercept, one per factor, one per
+    pair of factors and one squared term per factor."""
+    return 1 + n_factors + n_factors * (n_factors - 1) // 2 + n_factors
+
+
+def better_model(
+    linear: RSMModel, quadratic: RSMModel | None,
+) -> tuple[RSMModel, str]:
+    """The model ``doe optimize`` reports from, and its name.
+
+    The quadratic one when it was fitted and its adjusted R² is higher than
+    the linear one's; otherwise the linear one.
+    """
+    if quadratic is not None and quadratic.adj_r_squared > linear.adj_r_squared:
+        return quadratic, "quadratic"
+    return linear, "linear"
+
+
+def choose_model(
+    valid_runs: list[ExperimentRun],
+    responses: dict[int, float],
+    factor_names: list[str],
+    factors: list[Factor],
+) -> tuple[RSMModel, str]:
+    """Fit the model ``doe optimize`` would use for one response.
+
+    The linear model always; the quadratic one too when there is at least
+    one run more than it has terms (``quadratic_term_count``) and its fit
+    does not fail; then ``better_model`` picks between them. ``recommend``
+    makes the same choice, so ``doe predict`` predicts from the surface
+    ``doe optimize`` reports.
+    """
+    linear = fit_rsm(valid_runs, responses, factor_names, factors, model_type="linear")
+    quadratic = None
+    if len(valid_runs) >= quadratic_term_count(len(factor_names)) + 1:
+        try:
+            quadratic = fit_rsm(valid_runs, responses, factor_names, factors,
+                                model_type="quadratic")
+        except Exception:
+            quadratic = None  # quadratic fit failed (e.g. singular matrix)
+    return better_model(linear, quadratic)
 
 
 def recommend(
@@ -82,8 +126,7 @@ def recommend(
         print()
 
         # 3. RSM prediction — quadratic (if enough data points)
-        n_factors = len(matrix.factor_names)
-        n_quad_terms = 1 + n_factors + n_factors * (n_factors - 1) // 2 + n_factors
+        n_quad_terms = quadratic_term_count(len(matrix.factor_names))
         rsm_quad = None
         if len(valid_runs) >= n_quad_terms + 1:
             try:
@@ -129,9 +172,8 @@ def recommend(
             except Exception:
                 pass  # quadratic fit failed (e.g. singular matrix)
 
-        # Pick best model for optimum prediction
-        best_model = rsm_quad if (rsm_quad and rsm_quad.adj_r_squared > rsm_linear.adj_r_squared) else rsm_linear
-        model_label = "quadratic" if best_model is rsm_quad else "linear"
+        # Pick best model for optimum prediction (the rule choose_model uses)
+        best_model, model_label = better_model(rsm_linear, rsm_quad)
 
         print(f"  Predicted optimum (from {model_label} model, at observed points):")
         for fname, val in best_model.predicted_optimum.items():
