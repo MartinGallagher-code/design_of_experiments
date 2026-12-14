@@ -185,11 +185,14 @@ def test_all_categorical_surface_over_budget_is_counted_not_built():
 
 @pytest.mark.parametrize("n_cat", ["5", "-1"])
 def test_suggest_refuses_categorical_outside_factor_count(monkeypatch, capsys, n_cat):
-    _run(monkeypatch, ["suggest", "--factors", "2", "--budget", "10",
-                       "--categorical", n_cat])
-    out = capsys.readouterr().out
-    assert f"Error: --categorical ({n_cat}) must be between 0 and --factors (2)." in out
-    assert "Suggestion" not in out
+    with pytest.raises(SystemExit) as exc:
+        _run(monkeypatch, ["suggest", "--factors", "2", "--budget", "10",
+                           "--categorical", n_cat])
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert (f"Error: --categorical ({n_cat}) must be between 0 and --factors (2)."
+            in captured.err)
+    assert "Suggestion" not in captured.out
 
 
 def test_suggest_checks_factor_kinds():
