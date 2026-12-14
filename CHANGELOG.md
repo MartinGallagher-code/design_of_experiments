@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] — 2026-12-14
+
+`--seed` reaches the design on every command that offers it (shared_tools
+ticket DOE-017).
+
+### Fixed
+
+- `doe record`, `status`, `export-worksheet`, `export-data`, `simulate` and
+  `calibrate` accepted `--seed` (help: "default: 42") and never used it: when
+  `design_matrix.json` was missing they rebuilt the design without a seed, so
+  its run IDs could differ on every call. They now rebuild it with the seed
+  given, which matches `doe generate --seed N` for the same N. The seed has
+  no default; when a saved matrix exists a seed given anyway is reported as
+  ignored on stderr (so a worksheet written to stdout stays clean).
+- `doe augment --seed` was ignored. The new runs now form one block whose run
+  order is randomised, as `generate` randomises each block: the same seed
+  gives the same order, no seed a fresh one. For `d_optimal` the seed also
+  picks the coordinate exchange's starting subset (still a fixed start
+  without one). `augment_design()` gains a `seed` argument and records it in
+  the matrix's metadata.
+
+### Added
+
+- `doe info --seed N`: without a seed its run order (and a Latin hypercube's
+  points) changed on every call; with one it shows the design
+  `doe generate --seed N` builds.
+
 ## [0.6.2] — 2026-12-09
 
 Settings are decoded over a factor's whole range, as the fit coded them

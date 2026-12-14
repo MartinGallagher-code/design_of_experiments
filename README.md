@@ -321,8 +321,10 @@ Computes main effects, interaction effects, ANOVA table, and generates plots inc
 
 ### `info` — Display design summary
 ```
-doe info --config FILE
+doe info --config FILE [--seed N]
 ```
+
+`--seed N` makes the run order (and a Latin hypercube's points) repeatable: it shows the design `doe generate --seed N` builds. Without it they change on every call.
 
 Shows design matrix, factor details, alias structure (for fractional factorials), and design evaluation metrics (D-efficiency, A-efficiency, G-efficiency).
 
@@ -391,6 +393,7 @@ doe augment --config FILE --type TYPE [--output FILE] [--format sh|py] [--seed N
 | `--type` | Augmentation type: `fold_over`, `star_points`, or `center_points` |
 | `--output` | Output script path (default: `run_experiments_augmented.sh`) |
 | `--format` | Script format: `sh` or `py` (default: `sh`) |
+| `--seed` | Random seed for the new runs' order, which is randomised as one new block (and, for `d_optimal`, the starting subset); without one the order changes on each call |
 
 ### `report` — Generate interactive HTML report
 ```
@@ -420,6 +423,8 @@ doe status --config FILE [--seed N]
 ```
 doe export-worksheet --config FILE [--format csv|markdown] [--output FILE] [--seed N]
 ```
+
+`record`, `status`, `export-worksheet`, `export-data`, `simulate` and `calibrate` read the design saved by `doe generate` (`design_matrix.json`). Their `--seed` is used only when that file is missing, to rebuild the design: give the seed you passed to `doe generate` and the run IDs match. With a saved design a seed is reported as ignored.
 
 ## Test Script Protocol
 

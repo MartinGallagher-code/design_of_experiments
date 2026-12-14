@@ -34,6 +34,17 @@ for the canonical, always-up-to-date list.
 | `--replicate-center N` | Append N centre-point runs per block. |
 | `--format py` | Emit a Python runner instead of bash. |
 
+`doe info --seed N` shows the design `doe generate --seed N` builds; without
+a seed its run order (and a Latin hypercube's points) changes on every call.
+`doe augment --seed N` randomises the new runs' order (they form one new
+block) repeatably.
+
+`record`, `status`, `export-worksheet`, `export-data`, `simulate` and
+`calibrate` read the design `doe generate` saved in `design_matrix.json`.
+Their `--seed` is used only when that file is missing, to rebuild the design:
+pass the seed you gave `doe generate` and the run IDs match. With a saved
+design, a seed given anyway is reported as ignored.
+
 ## Running
 
 | Command       | What it does |

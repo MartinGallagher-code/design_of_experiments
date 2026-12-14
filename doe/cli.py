@@ -12,6 +12,7 @@ import csv
 import io
 import json
 import os
+import sys
 
 from doe.config import load_config
 from doe.design import generate_design
@@ -127,18 +128,34 @@ def _resolve_results_dir(cfg: DOEConfig, results_dir_arg: str | None) -> str:
     return base
 
 
-def _load_or_generate(cfg: DOEConfig, results_dir: str | None = None) -> DesignMatrix:
-    """Load persisted design matrix, falling back to regeneration with a warning."""
+def _load_or_generate(
+    cfg: DOEConfig, results_dir: str | None = None, seed: int | None = None,
+) -> DesignMatrix:
+    """Load persisted design matrix, falling back to regeneration with a warning.
+
+    *seed* is the command's ``--seed``: it is used only when the matrix has to
+    be regenerated. A seed given while a saved matrix exists is reported as
+    ignored (on stderr, so a design exported to stdout stays clean).
+    """
     directory = results_dir or _results_dir_for(cfg)
     matrix = _load_matrix(directory)
     if matrix is not None:
+        if seed is not None:
+            print(
+                f"Note: --seed {seed} ignored: using the saved design in "
+                f"'{os.path.join(directory, _MATRIX_FILENAME)}'.",
+                file=sys.stderr,
+            )
         return matrix
-    print(
-        f"Warning: {_MATRIX_FILENAME} not found in '{directory}'. "
-        "Regenerating design without a seed — run-ID mapping may be wrong. "
-        "Re-run 'doe generate' to save the matrix."
-    )
-    return generate_design(cfg)
+    if seed is None:
+        how = ("Regenerating design without a seed — run-ID mapping may be wrong. "
+               "Pass the --seed given to 'doe generate', or re-run 'doe generate' "
+               "to save the matrix.")
+    else:
+        how = (f"Regenerating design with seed {seed} — run IDs match only if "
+               f"'doe generate' was given --seed {seed}.")
+    print(f"Warning: {_MATRIX_FILENAME} not found in '{directory}'. {how}")
+    return generate_design(cfg, seed=seed)
 
 
 def _print_version() -> None:
@@ -228,6 +245,9 @@ def main() -> None:
     # --- info ---
     info = subparsers.add_parser("info", help="Show design info without generating anything")
     info.add_argument("--config", required=True, metavar="FILE")
+    info.add_argument("--seed", type=int, default=None, metavar="N",
+                      help="Random seed for run order (and Latin hypercube points): "
+                           "the same seed shows the design 'doe generate --seed N' builds")
 
     # --- optimize ---
     opt = subparsers.add_parser("optimize", help="Recommend optimal factor settings from results")
@@ -289,12 +309,14 @@ def main() -> None:
     rec = subparsers.add_parser("record", help="Interactively record results for experiment runs")
     rec.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
     rec.add_argument("--run", required=True, help="Run number to record (or 'all' for pending runs)")
-    rec.add_argument("--seed", type=int, default=42, help="Random seed for run order (default: 42)")
+    rec.add_argument("--seed", type=int, default=None, metavar="N",
+                     help="Seed to regenerate the design if design_matrix.json is missing (give the one passed to 'doe generate'); ignored otherwise")
 
     # --- status ---
     sta = subparsers.add_parser("status", help="Show experiment progress")
     sta.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
-    sta.add_argument("--seed", type=int, default=42, help="Random seed for run order (default: 42)")
+    sta.add_argument("--seed", type=int, default=None, metavar="N",
+                     help="Seed to regenerate the design if design_matrix.json is missing (give the one passed to 'doe generate'); ignored otherwise")
 
     # --- power ---
     pwr = subparsers.add_parser("power", help="Compute statistical power for each factor")
@@ -312,7 +334,9 @@ def main() -> None:
                      help="Type of augmentation")
     aug.add_argument("--output", default="run_experiments_augmented.sh", help="Output script path")
     aug.add_argument("--format", choices=["sh", "py"], default="sh", help="Script format")
-    aug.add_argument("--seed", type=int, default=None, help="Random seed for run order")
+    aug.add_argument("--seed", type=int, default=None, metavar="N",
+                     help="Random seed for the new runs' order (and the d_optimal "
+                          "starting subset); without one the order changes each call")
     aug.add_argument("--session", nargs="?", const="", default=None, metavar="PREFIX",
                      help="Generate a session-aware runner (see 'doe generate --session').")
 
@@ -343,14 +367,16 @@ def main() -> None:
     ew.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
     ew.add_argument("--format", choices=["csv", "markdown"], default="csv", help="Output format (default: csv)")
     ew.add_argument("--output", default=None, metavar="FILE", help="Output file path (default: stdout)")
-    ew.add_argument("--seed", type=int, default=42, help="Random seed for run order (default: 42)")
+    ew.add_argument("--seed", type=int, default=None, metavar="N",
+                    help="Seed to regenerate the design if design_matrix.json is missing (give the one passed to 'doe generate'); ignored otherwise")
 
     # --- export-data ---
     ed = subparsers.add_parser("export-data", help="Export design matrix and response values as CSV/TSV")
     ed.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
     ed.add_argument("--format", choices=["csv", "tsv"], default="csv", help="Output format (default: csv)")
     ed.add_argument("--output", default=None, metavar="FILE", help="Output file path (default: stdout)")
-    ed.add_argument("--seed", type=int, default=42, help="Random seed for run order (default: 42)")
+    ed.add_argument("--seed", type=int, default=None, metavar="N",
+                    help="Seed to regenerate the design if design_matrix.json is missing (give the one passed to 'doe generate'); ignored otherwise")
     ed.add_argument("--partial", action="store_true", help="Include runs with missing results")
 
     # --- compare ---
@@ -447,8 +473,8 @@ def main() -> None:
                      help="Session directory holding the observed (real-world) results")
     cal.add_argument("--report", default=None, metavar="FILE",
                      help="Optional path to write the JSON calibration report")
-    cal.add_argument("--seed", type=int, default=42,
-                     help="Random seed for design generation (default: 42)")
+    cal.add_argument("--seed", type=int, default=None, metavar="N",
+                     help="Seed to regenerate the design if design_matrix.json is missing (give the one passed to 'doe generate'); ignored otherwise")
 
     # --- simulate ---
     sim = subparsers.add_parser(
@@ -467,8 +493,8 @@ def main() -> None:
                           "'doe generate --session').")
     sim.add_argument("--overwrite", action="store_true",
                      help="Re-evaluate runs whose result file already exists")
-    sim.add_argument("--seed", type=int, default=42,
-                     help="Random seed for design generation (default: 42)")
+    sim.add_argument("--seed", type=int, default=None, metavar="N",
+                     help="Seed to regenerate the design if design_matrix.json is missing (give the one passed to 'doe generate'); ignored otherwise")
 
     # --- serve ---
     srv = subparsers.add_parser(
@@ -616,7 +642,7 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "info":
         cfg = load_config(args.config, strict=False)
-        matrix = generate_design(cfg)
+        matrix = generate_design(cfg, seed=args.seed)
         _print_matrix(matrix, cfg)
         # Show design evaluation metrics
         try:
@@ -657,12 +683,12 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "record":
         cfg = load_config(args.config)
-        matrix = _load_or_generate(cfg)
+        matrix = _load_or_generate(cfg, seed=args.seed)
         _handle_record(matrix, cfg, args.run)
 
     elif args.command == "status":
         cfg = load_config(args.config)
-        matrix = _load_or_generate(cfg)
+        matrix = _load_or_generate(cfg, seed=args.seed)
         _handle_status(matrix, cfg)
 
     elif args.command == "power":
@@ -674,7 +700,7 @@ def _dispatch(args: argparse.Namespace) -> None:
         cfg = load_config(args.config)
         matrix = _load_or_generate(cfg)
         from doe.design import augment_design
-        augmented = augment_design(matrix, cfg, augment_type=args.type)
+        augmented = augment_design(matrix, cfg, augment_type=args.type, seed=args.seed)
         from doe.codegen import generate_script
         generate_script(augmented, cfg, args.output, format=args.format,
                         session_prefix=args.session)
@@ -689,12 +715,12 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "export-worksheet":
         cfg = load_config(args.config)
-        matrix = _load_or_generate(cfg)
+        matrix = _load_or_generate(cfg, seed=args.seed)
         _handle_export_worksheet(matrix, cfg, fmt=args.format, output_path=args.output)
 
     elif args.command == "export-data":
         cfg = load_config(args.config)
-        matrix = _load_or_generate(cfg)
+        matrix = _load_or_generate(cfg, seed=args.seed)
         _handle_export_data(matrix, cfg, fmt=args.format, output_path=args.output,
                             partial=args.partial)
 
@@ -750,7 +776,7 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "calibrate":
         cfg = load_config(args.config, strict=False)
-        matrix = _load_or_generate(cfg)
+        matrix = _load_or_generate(cfg, seed=args.seed)
         from doe.calibrate import (
             calibrate, parse_param_spec, load_observed,
             write_calibration_report,
@@ -779,7 +805,7 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "simulate":
         cfg = load_config(args.config, strict=False)
-        matrix = _load_or_generate(cfg, results_dir=args.results_dir)
+        matrix = _load_or_generate(cfg, results_dir=args.results_dir, seed=args.seed)
         from doe.simulate import simulate
         simulate(
             matrix, cfg, func=args.func,
