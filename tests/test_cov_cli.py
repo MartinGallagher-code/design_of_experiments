@@ -111,6 +111,13 @@ def _run(monkeypatch, argv):
     doe.cli.main()
 
 
+def _run_fails(monkeypatch, argv):
+    """Run doe; it must fail with exit status 1 (the message is on stderr)."""
+    with pytest.raises(SystemExit) as exc:
+        _run(monkeypatch, argv)
+    assert exc.value.code == 1
+
+
 # ---------------------------------------------------------------------------
 # _resolve_results_dir  (lines 121-122, 125)
 # ---------------------------------------------------------------------------
@@ -156,8 +163,8 @@ def test_main_permission_error(tmp_path, monkeypatch, capsys):
         raise PermissionError("permission denied")
 
     monkeypatch.setattr(doe.cli, "load_config", _raise)
-    _run(monkeypatch, ["info", "--config", cfg])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["info", "--config", cfg])
+    out = capsys.readouterr().err
     assert "Error" in out and "permission denied" in out
 
 
@@ -168,8 +175,8 @@ def test_main_oserror_no_such_file(tmp_path, monkeypatch, capsys):
         raise OSError("No such file or directory: 'x'")
 
     monkeypatch.setattr(doe.cli, "load_config", _raise)
-    _run(monkeypatch, ["info", "--config", cfg])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["info", "--config", cfg])
+    out = capsys.readouterr().err
     assert "Error" in out
 
 
@@ -235,8 +242,8 @@ def test_scaffold_test_exists_no_force(tmp_path, monkeypatch, capsys):
     cfg = _write_config(tmp_path, _config_dict())
     output = tmp_path / "test.py"
     output.write_text("# existing\n")
-    _run(monkeypatch, ["scaffold-test", "--config", cfg, "--output", str(output)])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["scaffold-test", "--config", cfg, "--output", str(output)])
+    out = capsys.readouterr().err
     assert "already exists" in out
 
 
@@ -272,9 +279,9 @@ def test_no_results_message_with_test_script(tmp_path, monkeypatch, capsys):
     cfg_obj = load_config(cfg, strict=False)
     matrix = generate_design(cfg_obj)
     doe.cli._save_matrix(matrix, out_dir)
-    _run(monkeypatch, ["analyze", "--config", cfg, "--results-dir", out_dir,
-                       "--no-plots", "--no-report"])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["analyze", "--config", cfg, "--results-dir", out_dir,
+                             "--no-plots", "--no-report"])
+    out = capsys.readouterr().err
     assert "No results found" in out
     assert "run.sh" in out
 
@@ -316,9 +323,9 @@ def test_optimize_steepest_response_no_data(tmp_path, monkeypatch, capsys):
 
 def test_init_bootstrap_nonpositive_factors(tmp_path, monkeypatch, capsys):
     out_dir = str(tmp_path / "boot")
-    _run(monkeypatch, ["init", "--factors", "0", "--budget", "8",
-                       "--output-dir", out_dir])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["init", "--factors", "0", "--budget", "8",
+                             "--output-dir", out_dir])
+    out = capsys.readouterr().err
     assert "must both be positive" in out
 
 
@@ -326,9 +333,9 @@ def test_init_bootstrap_test_exists(tmp_path, monkeypatch, capsys):
     out_dir = tmp_path / "boot"
     out_dir.mkdir()
     (out_dir / "test.py").write_text("# already here\n")
-    _run(monkeypatch, ["init", "--factors", "2", "--budget", "8",
-                       "--with-test", "--output-dir", str(out_dir)])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["init", "--factors", "2", "--budget", "8",
+                             "--with-test", "--output-dir", str(out_dir)])
+    out = capsys.readouterr().err
     assert "test.py" in out and "already exists" in out
 
 
@@ -372,17 +379,17 @@ def test_init_template_fuzzy_single(tmp_path, monkeypatch, capsys):
 
 
 def test_init_template_ambiguous(tmp_path, monkeypatch, capsys):
-    _run(monkeypatch, ["init", "--template", "wood", "--output-dir", str(tmp_path)])
-    out = capsys.readouterr().out
-    assert "Ambiguous template" in out
+    _run_fails(monkeypatch, ["init", "--template", "wood", "--output-dir", str(tmp_path)])
+    out = capsys.readouterr().err
+    assert "ambiguous template" in out
 
 
 def test_init_template_dir_exists(tmp_path, monkeypatch, capsys):
     out_dir = tmp_path / "out"
     (out_dir / "reactor_optimization").mkdir(parents=True)
-    _run(monkeypatch, ["init", "--template", "reactor_optimization",
-                       "--output-dir", str(out_dir)])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["init", "--template", "reactor_optimization",
+                             "--output-dir", str(out_dir)])
+    out = capsys.readouterr().err
     assert "already exists" in out
 
 
@@ -595,9 +602,9 @@ def test_sensitivity_response_not_found(tmp_path, monkeypatch, capsys):
     cfg_obj = load_config(cfg, strict=False)
     matrix = generate_design(cfg_obj)
     doe.cli._save_matrix(matrix, out_dir)
-    _run(monkeypatch, ["sensitivity", "--config", cfg, "--results-dir", out_dir,
-                       "--response", "does_not_exist"])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["sensitivity", "--config", cfg, "--results-dir", out_dir,
+                             "--response", "does_not_exist"])
+    out = capsys.readouterr().err
     assert "not found in config" in out
 
 
@@ -675,9 +682,9 @@ def test_power_returns_none(tmp_path, monkeypatch, capsys):
     matrix = generate_design(cfg_obj)
     doe.cli._save_matrix(matrix, out_dir)
     monkeypatch.setattr(doe.power, "achieved_power", lambda **kw: None)
-    _run(monkeypatch, ["power", "--config", cfg, "--sigma", "1.0", "--delta", "2.0"])
-    out = capsys.readouterr().out
-    assert "Cannot compute power" in out
+    _run_fails(monkeypatch, ["power", "--config", cfg, "--sigma", "1.0", "--delta", "2.0"])
+    out = capsys.readouterr().err
+    assert "cannot compute power" in out
 
 
 # ---------------------------------------------------------------------------

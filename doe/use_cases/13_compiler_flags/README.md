@@ -31,8 +31,11 @@ You are screening GCC 13 compiler optimization flags to determine which ones mos
 ## Running
 
 ```bash
-doe run config.json
-# or manually:
+doe generate --config config.json --output run.sh
+bash run.sh
+doe analyze --config config.json
+doe optimize --config config.json
+# or one run by hand:
 bash sim.sh --opt_level O3 --vectorize avx512 --lto on --march native \
             --unroll on --fast_math off --pgo on --out result.json
 ```

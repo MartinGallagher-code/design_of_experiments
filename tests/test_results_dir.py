@@ -207,10 +207,13 @@ def test_export_data_corrupt_result_file(tmp_path, monkeypatch, capsys):
     cfg, _, extra, _ = _layout("default", tmp_path, monkeypatch)
     with open(os.path.join("results", "run_2.json"), "w") as f:
         f.write("{not json")
-    _run(monkeypatch, ["export-data", "--config", cfg] + extra)
-    out = capsys.readouterr().out
-    assert "Corrupt result file" in out
-    assert "invalid JSON in config file" not in out
+    # DOE-016: the error goes to stderr with exit status 1.
+    with pytest.raises(SystemExit) as exc:
+        _run(monkeypatch, ["export-data", "--config", cfg] + extra)
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "Corrupt result file" in err
+    assert "invalid JSON in config file" not in err
 
 
 # ---------------------------------------------------------------------------

@@ -34,6 +34,17 @@ for the canonical, always-up-to-date list.
 | `--replicate-center N` | Append N centre-point runs per block. |
 | `--format py` | Emit a Python runner instead of bash. |
 
+`doe info --seed N` shows the design `doe generate --seed N` builds; without
+a seed its run order (and a Latin hypercube's points) changes on every call.
+`doe augment --seed N` randomises the new runs' order (they form one new
+block) repeatably.
+
+`record`, `status`, `export-worksheet`, `export-data`, `simulate` and
+`calibrate` read the design `doe generate` saved in `design_matrix.json`.
+Their `--seed` is used only when that file is missing, to rebuild the design:
+pass the seed you gave `doe generate` and the run IDs match. With a saved
+design, a seed given anyway is reported as ignored.
+
 ## Running
 
 | Command       | What it does |
@@ -203,3 +214,29 @@ the runs cannot determine.
 |--------------|--------------|
 | `doe archive --session DIR --output FILE.tar.gz` | Bundle session + config + extras with a SHA-256 manifest. |
 | `doe serve --root results/` | Localhost stdlib HTTP server listing sessions and linking to their HTML reports. |
+
+## Exit status
+
+Every `doe` command exits with one of three statuses, so a script or a CI job
+can tell whether it worked:
+
+| Status | Meaning |
+|--------|---------|
+| `0` | The command did what it was asked. |
+| `1` | It failed or refused. The reason is on stderr, starting `Error:`; stdout has only what the command printed before it failed. |
+| `2` | The command line was wrong (an unknown flag, a missing required one): argparse prints the usage and the problem on stderr. |
+
+Status 1 covers a config file that is missing, unreadable or not valid JSON;
+a config the design cannot be built from (Box-Behnken with fewer than three
+factors, an unknown operation, an unknown key under `--strict`); a file that would be overwritten without
+`--force` (`scaffold-config`, `scaffold-test`, `init`); an unknown template,
+factor, response or run ID; `trend` with fewer than two sessions; and
+`analyze`, `optimize`, `report` or `next-batch` with no results yet, whose
+guidance on how to produce them goes to stderr too. `doe` with no command
+prints the help and exits 1.
+
+```bash
+doe info --config missing.json
+# stderr: Error: Config file not found: 'missing.json'
+echo $?    # 1
+```
