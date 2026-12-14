@@ -125,8 +125,28 @@ def test_lattice_helpers():
 @pytest.mark.parametrize("r2, start", [
     (0.95, "Excellent"), (0.8, "Good"), (0.6, "Moderate"), (0.2, "Weak")])
 def test_fit_quality_words(r2, start):
-    from doe.optimize import _fit_quality
-    assert _fit_quality(r2).startswith(start)
+    from doe.optimize import model_quality
+    assert model_quality(r2).startswith(start)
+
+
+def test_mixture_quality_reports_scheffe_lack_of_fit():
+    # Replicated vertices and midpoint, fitted with the linear form: the
+    # midpoint sits far above the line while replicates agree closely, so
+    # the lack-of-fit test is significant and the verdict says so (DOE-012's
+    # rule applied to the Scheffé model).
+    from doe.optimize import model_quality, scheffe_lack_of_fit_p
+    points = [("1", "0"), ("1", "0"), ("0", "1"), ("0", "1"),
+              ("0.5", "0.5"), ("0.5", "0.5")]
+    values = [10.0, 10.1, 20.0, 20.1, 30.0, 30.1]
+    runs = [ExperimentRun(i, 1, {"a": a, "b": b}) for i, (a, b) in enumerate(points, 1)]
+    responses = dict(enumerate(values, 1))
+    model = fit_scheffe(runs, responses, ["a", "b"], model_form="linear")
+    assert model is not None
+    p = scheffe_lack_of_fit_p(model, runs, responses, ["a", "b"])
+    assert p is not None and p < 0.05
+    assert model_quality(model.r_squared, p).startswith("Significant lack of fit")
+    # No replicates: no test.
+    assert scheffe_lack_of_fit_p(model, runs[::2], responses, ["a", "b"]) is None
 
 
 def test_saturated_fit_lists_its_coefficients():

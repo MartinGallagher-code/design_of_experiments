@@ -123,7 +123,7 @@ Useful flags:
 
 | Flag                  | What it does                                   |
 |-----------------------|------------------------------------------------|
-| `--session [PREFIX]`  | Each invocation writes results to a fresh `<out>/<PREFIX>-<TIMESTAMP>/` and updates `<out>/latest`. |
+| `--session [PREFIX]`  | Each invocation writes results to a fresh `<out>/<PREFIX>-<TIMESTAMP>/` (`-2`, `-3`, ... when that name is taken) and updates `<out>/latest`. |
 | `--parallel N`        | Emit a `ThreadPoolExecutor` runner with N concurrent workers. |
 | `--executor slurm`    | Emit an `sbatch --array` submission. Plus `--slurm-{partition,time,cpus-per-task,mem,max-concurrent}`. |
 | `--resolution N`      | For `fractional_factorial`: bump run count until at least Resolution N is achievable. |
@@ -148,12 +148,21 @@ sticky table-of-contents at the top.
 
 For each response, `analyze` reports:
 
-- **Main effects** with confidence intervals + Pareto chart.
+- **Main effects** with each effect's standard error and 95% confidence
+  interval (2-level factors) + Pareto chart.
 - **Interaction effects** for two-level factor pairs.
-- **ANOVA** with one of five error paths automatically chosen:
-  pooled / replicates / Lenth's PSE (unreplicated) / split-plot
+- **ANOVA** with sequential (Type I) sums of squares from a
+  least-squares fit, so the rows add up to the total for any design.
+  A factor run at three or more numeric levels gets a linear and a
+  quadratic row (`A`, `A^2`). One of five error paths is chosen
+  automatically: pooled / replicates (the residual split into lack of
+  fit and pure error) / Lenth's method (saturated designs) / split-plot
   (when `operation: split_plot`) / blocked. Replicate detection is
-  block-aware so block variance can't double-count.
+  block-aware so block variance can't double-count. A saturated design
+  (no residual df, e.g. 7 factors in 8 runs) gets no F tests: each
+  effect is listed with Lenth's PSE, t ratio and p-value on m/3 df and
+  judged against the margin of error (ME) and simultaneous margin (SME).
+  Terms aliased with earlier ones are named in one line, not tested.
 - **Ordinal trends** decomposing >2-level factor effects into
   linear + quadratic components.
 - **Knee-point detection** (with `--knee`) for saturating curves.
@@ -164,7 +173,12 @@ For each response, `analyze` reports:
   maximum / minimum / saddle / ridge / rising_ridge from the Hessian
   eigenvalues, decoded into natural factor units.
 - **Achieved power** — per-factor power at δ = 2σ (from the actual
-  residual MS) and minimum detectable effect at 80% power.
+  residual MS) and minimum detectable effect at 80% power. δ is the
+  difference between two level means and the non-centrality is
+  r·δ²/(2σ²) with r runs per level. Not shown when the error term is
+  Lenth's pseudo standard error (an unreplicated design with no residual
+  df), since that has no real error degrees of freedom; the error df used
+  is never more than the runs minus the main-effects parameters.
 - **Cross-validation** — k-fold predicted-vs-actual + RMSE / MAE / R²<sub>cv</sub>.
 - **Alias structure** when the design is fractional factorial or
   Plackett-Burman.
@@ -240,7 +254,12 @@ doe calibrate --config config.json \
 ```
 
 Fits the simulator's free parameters (with bounds) to observed data via
-`scipy.optimize.minimize` and reports RMSE before/after.
+`scipy.optimize.minimize` and reports RMSE before/after. The run IDs in the
+observed results are matched against the design saved in the observed
+directory itself (every session holds a copy of `design_matrix.json`); if
+that directory has none, the design comes from `--results-dir`, the `latest`
+session or `out_directory`, as for `doe analyze`. Leave out `--observed` to
+calibrate against that results directory.
 
 ### Sharing & reproducing
 
@@ -275,6 +294,7 @@ Archives include a `manifest.json` with SHA-256 sums for every entry.
 | `MS_error` is tiny / ~0                       | Fewer params + perfect-fit residuals; pure error needs replicates. |
 | Predicted optimum is outside the design region | The response is increasing toward the boundary. Run an `--executor` follow-up to extend. |
 | `doe optimize` prints `Surface optimum not found` | The optimiser did not converge and the point it stopped at fails doe's optimality check; the line under it says why. The best observed run and the optimum at the observed points are still printed. |
+| `doe optimize` says `Model quality: Significant lack of fit` with a high R² | The replicated runs scatter less than the model misses them by (lack-of-fit F test, p < 0.05), so the model leaves out real structure, often curvature. Its surface predictions are not reliable, however high R² is; fit more levels or a higher-order design. With no replicates there is no test, and the verdict is R²'s alone. |
 | A `Note:` line under `doe optimize`'s surface optimum | The optimiser stopped early, but the point passes the same optimality test computed exactly (its projected gradient, relative to the surface's scale), so it is reported. |
 | Cook's distance flags too many runs           | Pre-PR #14 the threshold was `4/n`; upgrade to current main where it's `F(0.5, p, n-p)`. |
 | `latest` symlink points at a stale session    | Re-run with `--session` to repoint, or pass `--results-dir` explicitly. |
