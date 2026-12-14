@@ -20,6 +20,7 @@ from .models import (
     AchievedPower,
     CrossValidation,
     AliasEntry,
+    LenthAnalysis,
 )
 from .analysis import analyze, _load_all_results, _compute_main_effects
 from .rsm import fit_rsm
@@ -481,11 +482,12 @@ def _build_results(
         effect_rows = ""
         for e in analysis.effects:
             ci_str = f"{e.ci_low:.4f} &ndash; {e.ci_high:.4f}" if (e.ci_low or e.ci_high) else "&mdash;"
+            se_str = f"{e.std_error:.4f}" if e.std_error is not None else "&mdash;"
             effect_rows += (
                 f"      <tr>"
                 f"<td>{html.escape(e.factor_name)}</td>"
                 f"<td class=\"mono\">{e.main_effect:.4f}</td>"
-                f"<td class=\"mono\">{e.std_error:.4f}</td>"
+                f"<td class=\"mono\">{se_str}</td>"
                 f"<td class=\"mono\">{ci_str}</td>"
                 f"<td class=\"mono\">{e.pct_contribution:.1f}%</td>"
                 f"</tr>\n"
@@ -543,7 +545,9 @@ def _build_results(
                     f'<td class="mono">{pe.ms:.4f}</td><td class="mono">&mdash;</td>'
                     f'<td class="mono">&mdash;</td></tr>\n'
                 )
-            if anova.error_row:
+            # With replicates the Error row is the Pure Error row: show it
+            # once, so the SS column adds up to the Total.
+            if anova.error_row and anova.error_method != "replicates":
                 err = anova.error_row
                 anova_rows_html += (
                     f'      <tr><td>{html.escape(err.source)}</td>'
@@ -560,8 +564,19 @@ def _build_results(
                     f'<td class="mono">&mdash;</td></tr>\n'
                 )
             note = ""
+            if anova.aliased_terms:
+                note += (
+                    '  <p class="muted">Not separately estimable (aliased with '
+                    'terms above): '
+                    + html.escape(", ".join(anova.aliased_terms)) + '</p>\n'
+                )
             if anova.error_method == "lenth":
-                note = '  <p class="muted">Error estimated using Lenth\'s pseudo-standard-error (unreplicated design)</p>\n'
+                note += (
+                    '  <p class="muted">Saturated design: no residual degrees '
+                    'of freedom, so no F tests.</p>\n'
+                )
+                if anova.lenth:
+                    note += _lenth_html(anova.lenth)
             anova_html = (
                 '  <h3>ANOVA</h3>\n'
                 '  <table class="data-table">\n'
@@ -701,6 +716,44 @@ def _build_results(
         )
 
     return "\n".join(sections)
+
+
+def _lenth_html(lenth: LenthAnalysis) -> str:
+    """Lenth's-method effects table for a saturated design."""
+    margins = ""
+    if lenth.margin_of_error is not None and lenth.simultaneous_margin is not None:
+        margins = (
+            f", ME = {lenth.margin_of_error:.4f}, "
+            f"SME = {lenth.simultaneous_margin:.4f}"
+        )
+    rows = ""
+    for le in lenth.effects:
+        t_str = f"{le.t_ratio:.3f}" if le.t_ratio is not None else "&mdash;"
+        p_str = f"{le.p_value:.4f}" if le.p_value is not None else "&mdash;"
+        verdict = (
+            "active (&gt; SME)" if le.simultaneously_active
+            else "active (&gt; ME)" if le.active
+            else "&mdash;"
+        )
+        bold = ' style="font-weight:bold;"' if le.active else ""
+        rows += (
+            f'      <tr{bold}><td>{html.escape(le.term)}</td>'
+            f'<td class="mono">{le.effect:.4f}</td>'
+            f'<td class="mono">{t_str}</td><td class="mono">{p_str}</td>'
+            f'<td>{verdict}</td></tr>\n'
+        )
+    return (
+        "  <h4>Lenth's method</h4>\n"
+        f'  <p class="muted">PSE = {lenth.pse:.4f} on {lenth.n_effects} '
+        f"effects, df = m/3 = {lenth.df:.2f}{margins}</p>\n"
+        '  <table class="data-table">\n'
+        "    <thead><tr><th>Term</th><th>Effect</th><th>t (PSE)</th>"
+        "<th>p-value</th><th>Verdict</th></tr></thead>\n"
+        "    <tbody>\n"
+        f"{rows}"
+        "    </tbody>\n"
+        "  </table>\n"
+    )
 
 
 def _model_adequacy_html(ma: ModelAdequacy | None) -> str:

@@ -148,12 +148,21 @@ sticky table-of-contents at the top.
 
 For each response, `analyze` reports:
 
-- **Main effects** with confidence intervals + Pareto chart.
+- **Main effects** with each effect's standard error and 95% confidence
+  interval (2-level factors) + Pareto chart.
 - **Interaction effects** for two-level factor pairs.
-- **ANOVA** with one of five error paths automatically chosen:
-  pooled / replicates / Lenth's PSE (unreplicated) / split-plot
+- **ANOVA** with sequential (Type I) sums of squares from a
+  least-squares fit, so the rows add up to the total for any design.
+  A factor run at three or more numeric levels gets a linear and a
+  quadratic row (`A`, `A^2`). One of five error paths is chosen
+  automatically: pooled / replicates (the residual split into lack of
+  fit and pure error) / Lenth's method (saturated designs) / split-plot
   (when `operation: split_plot`) / blocked. Replicate detection is
-  block-aware so block variance can't double-count.
+  block-aware so block variance can't double-count. A saturated design
+  (no residual df, e.g. 7 factors in 8 runs) gets no F tests: each
+  effect is listed with Lenth's PSE, t ratio and p-value on m/3 df and
+  judged against the margin of error (ME) and simultaneous margin (SME).
+  Terms aliased with earlier ones are named in one line, not tested.
 - **Ordinal trends** decomposing >2-level factor effects into
   linear + quadratic components.
 - **Knee-point detection** (with `--knee`) for saturating curves.
