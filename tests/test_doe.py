@@ -53,8 +53,8 @@ def _make_config_dict(
     """Build a raw config dict suitable for writing to a JSON file."""
     if factors is None:
         factors = [
-            {"name": "A", "levels": ["1", "2"]},
-            {"name": "B", "levels": ["10", "20"]},
+            {"name": "A", "type": "categorical", "levels": ["1", "2"]},
+            {"name": "B", "type": "categorical", "levels": ["10", "20"]},
         ]
     cfg = {
         "factors": factors,
@@ -140,7 +140,7 @@ class TestConfigLoading:
         cfg_dict = _make_config_dict(
             factors=[
                 {"name": "threads", "levels": [1, 4, 8], "type": "ordinal", "unit": "count"},
-                {"name": "buffer", "levels": [128, 256]},
+                {"name": "buffer", "type": "categorical", "levels": [128, 256]},
             ],
             responses=[{"name": "throughput", "optimize": "maximize", "unit": "MB/s"}],
         )
@@ -202,8 +202,8 @@ class TestConfigLoading:
     def test_plackett_burman_requires_2_levels(self, tmp_path):
         cfg_dict = _make_config_dict(
             factors=[
-                {"name": "A", "levels": [1, 2, 3]},
-                {"name": "B", "levels": [10, 20]},
+                {"name": "A", "type": "categorical", "levels": [1, 2, 3]},
+                {"name": "B", "type": "categorical", "levels": [10, 20]},
             ],
             operation="plackett_burman",
         )
@@ -216,7 +216,7 @@ class TestConfigLoading:
         cfg_dict = _make_config_dict(
             factors=[
                 {"name": "A", "levels": ["low", "high"]},
-                {"name": "B", "levels": ["1", "2"]},
+                {"name": "B", "type": "continuous", "levels": ["1", "2"]},
             ],
             operation="central_composite",
         )
@@ -227,8 +227,8 @@ class TestConfigLoading:
     def test_central_composite_rejects_more_than_3_levels(self, tmp_path):
         cfg_dict = _make_config_dict(
             factors=[
-                {"name": "A", "levels": [1, 2, 3, 4]},
-                {"name": "B", "levels": [10, 20]},
+                {"name": "A", "type": "continuous", "levels": [1, 2, 3, 4]},
+                {"name": "B", "type": "continuous", "levels": [10, 20]},
             ],
             operation="central_composite",
         )
@@ -239,8 +239,8 @@ class TestConfigLoading:
     def test_central_composite_accepts_3_levels(self, tmp_path):
         cfg_dict = _make_config_dict(
             factors=[
-                {"name": "A", "levels": [1, 5, 10]},
-                {"name": "B", "levels": [10, 20]},
+                {"name": "A", "type": "continuous", "levels": [1, 5, 10]},
+                {"name": "B", "type": "continuous", "levels": [10, 20]},
             ],
             operation="central_composite",
         )
@@ -251,8 +251,8 @@ class TestConfigLoading:
     def test_central_composite_rejects_center_outside_range(self, tmp_path):
         cfg_dict = _make_config_dict(
             factors=[
-                {"name": "A", "levels": [1, 99, 10]},
-                {"name": "B", "levels": [10, 20]},
+                {"name": "A", "type": "continuous", "levels": [1, 99, 10]},
+                {"name": "B", "type": "continuous", "levels": [10, 20]},
             ],
             operation="central_composite",
         )
@@ -263,8 +263,8 @@ class TestConfigLoading:
     def test_duplicate_factor_names(self, tmp_path):
         cfg_dict = _make_config_dict(
             factors=[
-                {"name": "A", "levels": ["1", "2"]},
-                {"name": "A", "levels": ["10", "20"]},
+                {"name": "A", "type": "categorical", "levels": ["1", "2"]},
+                {"name": "A", "type": "categorical", "levels": ["10", "20"]},
             ],
         )
         path = _write_config(tmp_path, cfg_dict)
@@ -350,7 +350,7 @@ class TestConfigLoading:
             load_config(path, strict=False)
 
     def test_factor_fewer_than_2_levels(self, tmp_path):
-        cfg_dict = _make_config_dict(factors=[{"name": "A", "levels": ["1"]}])
+        cfg_dict = _make_config_dict(factors=[{"name": "A", "type": "categorical", "levels": ["1"]}])
         path = _write_config(tmp_path, cfg_dict)
         with pytest.raises(ValueError, match="Factor must have a name and at least 2 levels"):
             load_config(path, strict=False)
@@ -685,8 +685,8 @@ class TestFractionalFactorial:
         """Fractional factorial should reject factors with != 2 levels."""
         cfg_dict = _make_config_dict(
             factors=[
-                {"name": "A", "levels": [1, 2, 3]},
-                {"name": "B", "levels": [10, 20]},
+                {"name": "A", "type": "categorical", "levels": [1, 2, 3]},
+                {"name": "B", "type": "categorical", "levels": [10, 20]},
             ],
             operation="fractional_factorial",
         )
@@ -720,8 +720,8 @@ class TestBoxBehnken:
         """Box-Behnken should reject designs with fewer than 3 factors."""
         cfg_dict = _make_config_dict(
             factors=[
-                {"name": "A", "levels": [1, 2]},
-                {"name": "B", "levels": [10, 20]},
+                {"name": "A", "type": "continuous", "levels": [1, 2]},
+                {"name": "B", "type": "continuous", "levels": [10, 20]},
             ],
             operation="box_behnken",
         )
@@ -734,8 +734,8 @@ class TestBoxBehnken:
         cfg_dict = _make_config_dict(
             factors=[
                 {"name": "A", "levels": ["low", "high"]},
-                {"name": "B", "levels": [1, 2]},
-                {"name": "C", "levels": [10, 20]},
+                {"name": "B", "type": "continuous", "levels": [1, 2]},
+                {"name": "C", "type": "continuous", "levels": [10, 20]},
             ],
             operation="box_behnken",
         )
@@ -747,9 +747,9 @@ class TestBoxBehnken:
         """Box-Behnken should reject factors with != 2 levels."""
         cfg_dict = _make_config_dict(
             factors=[
-                {"name": "A", "levels": [1, 2, 3]},
-                {"name": "B", "levels": [10, 20]},
-                {"name": "C", "levels": [100, 200]},
+                {"name": "A", "type": "continuous", "levels": [1, 2, 3]},
+                {"name": "B", "type": "continuous", "levels": [10, 20]},
+                {"name": "C", "type": "continuous", "levels": [100, 200]},
             ],
             operation="box_behnken",
         )
@@ -1128,7 +1128,7 @@ class TestCLI:
         cfg_dict = _make_config_dict(
             factors=[
                 {"name": "A", "levels": ["lo", "hi"]},
-                {"name": "B", "levels": ["1", "2"]},
+                {"name": "B", "type": "categorical", "levels": ["1", "2"]},
             ],
             responses=[{"name": "response", "optimize": "maximize"}],
         )
@@ -1265,7 +1265,7 @@ class TestModels:
     def test_runner_config_defaults(self):
         rc = RunnerConfig()
         assert rc.arg_style == "double-dash"
-        assert rc.result_file == "json"
+        assert not hasattr(rc, "result_file")
 
     def test_design_matrix_metadata_default(self):
         dm = DesignMatrix(runs=[], factor_names=[], operation="full_factorial")
@@ -1610,14 +1610,13 @@ class TestOptimize:
         matrix, cfg, results_dir = self._setup_results(tmp_path)
         recommend(matrix, cfg, results_dir=results_dir, response_name="throughput")
 
-    def test_recommend_missing_response(self, tmp_path, capsys):
-        """recommend() with a nonexistent response should print an error."""
+    def test_recommend_missing_response(self, tmp_path):
+        """recommend() with a nonexistent response raises ValueError."""
         from doe.optimize import recommend
 
         matrix, cfg, results_dir = self._setup_results(tmp_path)
-        recommend(matrix, cfg, results_dir=results_dir, response_name="nonexistent")
-        captured = capsys.readouterr()
-        assert "not found" in captured.out
+        with pytest.raises(ValueError, match="not found"):
+            recommend(matrix, cfg, results_dir=results_dir, response_name="nonexistent")
 
     def test_best_observed_run(self, tmp_path, capsys):
         """recommend() should identify the best observed run correctly."""
@@ -2165,8 +2164,8 @@ class TestScaffoldTest:
     def _cfg(self, tmp_path, arg_style="double-dash", factors=None, responses=None):
         cfg_dict = _make_config_dict(
             factors=factors or [
-                {"name": "threads", "levels": ["1", "8"]},
-                {"name": "batch_size", "levels": ["10", "100"]},
+                {"name": "threads", "type": "categorical", "levels": ["1", "8"]},
+                {"name": "batch_size", "type": "categorical", "levels": ["10", "100"]},
             ],
             responses=responses or [
                 {"name": "throughput", "optimize": "maximize"},
@@ -2215,7 +2214,7 @@ class TestScaffoldTest:
         from doe.codegen import generate_test_scaffold
         cfg = self._cfg(
             tmp_path,
-            factors=[{"name": "batch-size", "levels": ["10", "100"]}],
+            factors=[{"name": "batch-size", "type": "categorical", "levels": ["10", "100"]}],
             responses=[{"name": "p99-latency", "optimize": "minimize"}],
         )
         script = tmp_path / "test.py"
@@ -2277,13 +2276,16 @@ class TestScaffoldConfig:
         path = tmp_path / "config.json"
         generate_config_template(str(path))
 
-        cfg = load_config(str(path), strict=False)
+        cfg = load_config(str(path), strict=False, strict_keys=True)
         assert {f.name for f in cfg.factors} == {"temperature", "pressure", "catalyst"}
-        # fixed_factors mirrors factor names with their first level
-        assert cfg.fixed_factors == {"temperature": "100", "pressure": "1", "catalyst": "A"}
-        # And the loader warns about the resulting overlap
-        out = capsys.readouterr().out
-        assert "factors" in out and "fixed_factors" in out
+        # The numeric factors are continuous ranges, not categories
+        types = {f.name: f.type for f in cfg.factors}
+        assert types == {"temperature": "continuous", "pressure": "continuous",
+                         "catalyst": "categorical"}
+        # No factor is also fixed, so nothing would be passed twice
+        assert cfg.fixed_factors == {}
+        # And it loads with no warning at all
+        assert capsys.readouterr().out == ""
 
     def test_design_generates_from_template(self, tmp_path, capsys):
         """The default operation in the template must produce a valid design."""
@@ -2291,20 +2293,31 @@ class TestScaffoldConfig:
         path = tmp_path / "config.json"
         generate_config_template(str(path))
         cfg = load_config(str(path), strict=False)
-        capsys.readouterr()  # drop overlap warning
         matrix = generate_design(cfg)
         # 2 numeric (2 levels) * 1 categorical (3 levels) = 12 runs
         assert len(matrix.runs) == 12
 
-    def test_levels_first_entry_used_in_fixed(self, tmp_path):
-        """User asked: when a factor has multiple levels, fixed_factors uses
-        the first one. Verify by inspecting raw JSON."""
+    def test_option_hints_are_complete(self, tmp_path):
+        """Every _<key>_options hint lists every value the loader accepts."""
         from doe.codegen import generate_config_template
+        from doe.config import ADAPTIVE_STRATEGIES, FACTOR_TYPES
         path = tmp_path / "config.json"
         generate_config_template(str(path))
         raw = json.loads(path.read_text())
-        for factor in raw["factors"]:
-            assert raw["fixed_factors"][factor["name"]] == factor["levels"][0]
+
+        def opts(text):
+            return {o.strip() for o in text.split("|")}
+
+        assert opts(raw["factors"][0]["_type_options"]) == set(FACTOR_TYPES)
+        assert opts(raw["settings"]["_operation_options"]) == SUPPORTED_OPERATIONS
+        assert opts(raw["_adaptive"]["_strategy_options"]) == set(ADAPTIVE_STRATEGIES)
+        assert "whole_plot" in raw["factors"][0]["_role_options"]
+        assert "int" in raw["factors"][0]["_dtype_options"]
+        # The disabled adaptive block is valid once its underscore is removed
+        raw["adaptive"] = raw.pop("_adaptive")
+        path.write_text(json.dumps(raw))
+        cfg = load_config(str(path), strict=False, strict_keys=True)
+        assert cfg.adaptive is not None
 
     def test_help_keys_ignored_by_loader(self, tmp_path):
         """Underscore-prefixed help keys must not become real config items."""
@@ -2329,7 +2342,7 @@ class TestScaffoldConfig:
     def test_overlap_warning_only_when_overlapping(self, tmp_path, capsys):
         """A clean config (no overlap) must not emit the warning."""
         cfg_dict = _make_config_dict(
-            factors=[{"name": "A", "levels": ["1", "2"]}],
+            factors=[{"name": "A", "type": "categorical", "levels": ["1", "2"]}],
             fixed_factors={"B": "x"},  # different name from any factor
         )
         path = _write_config(tmp_path, cfg_dict)
@@ -2358,8 +2371,8 @@ class TestSessionRunner:
     def _make_cfg(self, tmp_path, test_script):
         cfg_dict = _make_config_dict(
             factors=[
-                {"name": "x", "levels": ["1", "2"]},
-                {"name": "y", "levels": ["10", "20"]},
+                {"name": "x", "type": "categorical", "levels": ["1", "2"]},
+                {"name": "y", "type": "categorical", "levels": ["10", "20"]},
             ],
             responses=[{"name": "r", "optimize": "maximize"}],
             test_script=str(test_script),
@@ -2903,9 +2916,9 @@ class TestAchievedPower:
         from doe.analysis import analyze
         cfg_dict = _make_config_dict(
             factors=[
-                {"name": "a", "levels": ["-1", "1"]},
-                {"name": "b", "levels": ["-1", "1"]},
-                {"name": "c", "levels": ["-1", "1"]},
+                {"name": "a", "type": "categorical", "levels": ["-1", "1"]},
+                {"name": "b", "type": "categorical", "levels": ["-1", "1"]},
+                {"name": "c", "type": "categorical", "levels": ["-1", "1"]},
             ],
             responses=[{"name": "y"}],
         )
@@ -2936,7 +2949,7 @@ class TestAliasStructure:
     def _make_screening_matrix(self, tmp_path, n_factors, operation):
         cfg_dict = _make_config_dict(
             factors=[
-                {"name": chr(ord("A") + i), "levels": ["-1", "1"]}
+                {"name": chr(ord("A") + i), "type": "categorical", "levels": ["-1", "1"]}
                 for i in range(n_factors)
             ],
             responses=[{"name": "y"}],
@@ -3015,7 +3028,7 @@ class TestAliasStructure:
         names = ["temperature", "pressure", "catalyst", "stir", "humidity",
                  "ph", "feed_rate"]
         cfg_dict = _make_config_dict(
-            factors=[{"name": n, "levels": ["-1", "1"]} for n in names],
+            factors=[{"name": n, "type": "categorical", "levels": ["-1", "1"]} for n in names],
             responses=[{"name": "y"}],
             operation="fractional_factorial",
         )
@@ -3435,7 +3448,7 @@ class TestFFResolutionKnob:
 
     def _make_cfg(self, tmp_path, n_factors, min_resolution=0):
         cfg_dict = _make_config_dict(
-            factors=[{"name": chr(ord("A") + i), "levels": ["-1", "1"]}
+            factors=[{"name": chr(ord("A") + i), "type": "categorical", "levels": ["-1", "1"]}
                      for i in range(n_factors)],
             responses=[{"name": "y"}],
             operation="fractional_factorial",
@@ -4031,6 +4044,82 @@ class TestSplitPlot:
         assert "y" in sources
         # The error_row carries subplot error
         assert anova.error_row.source == "Subplot Error"
+
+    def test_achieved_power_uses_whole_plot_error_for_htc(self, tmp_path):
+        """The whole-plot factor's achieved power comes from Whole-Plot
+        Error, as its F test does; subplot factors use Subplot Error."""
+        import csv
+        import math
+
+        from doe.analysis import analyze
+        from doe.cli import _print_achieved_power
+        from doe.power import mde_for_factor, power_for_factor
+        from doe.report import _achieved_power_html
+        cfg = self._make_cfg(tmp_path, whole_plot_replicates=3)
+        matrix = generate_design(cfg, seed=1)
+        rd = Path(cfg.out_directory)
+        rd.mkdir(parents=True, exist_ok=True)
+        import random
+        rng = random.Random(3)
+        offset: dict[int, float] = {}
+        for run in matrix.runs:
+            offset.setdefault(run.whole_plot_id, rng.gauss(0, 3))
+            val = (2 * (run.factor_values["oven"] == "200")
+                   + 3 * float(run.factor_values["x"])
+                   + offset[run.whole_plot_id] + rng.gauss(0, 0.5))
+            (rd / f"run_{run.run_id}.json").write_text(json.dumps({"r": val}))
+        report = analyze(matrix, cfg, results_dir=str(rd), fit_rsm=False)
+        ra = report.results_by_response["r"]
+        wp = next(r for r in ra.anova_table.rows if r.source == "Whole-Plot Error")
+        ap = ra.achieved_power
+        assert ap is not None
+        assert ap.residual_ms == ra.anova_table.error_row.ms
+        by_name = {e.factor_name: e for e in ap.per_factor}
+        oven, x = by_name["oven"], by_name["x"]
+        assert (oven.error_term, oven.error_ms, oven.error_df) == (
+            "Whole-Plot Error", wp.ms, wp.df)
+        assert oven.power_at_delta == pytest.approx(power_for_factor(
+            24, 2, wp.df, ap.delta, math.sqrt(wp.ms)))
+        assert oven.mde_at_target == pytest.approx(mde_for_factor(
+            24, 2, wp.df, math.sqrt(wp.ms)))
+        assert x.error_term == ""
+        assert x.power_at_delta == pytest.approx(power_for_factor(
+            24, 2, ap.df_error, ap.delta, ap.sigma))
+        # Plot-to-plot noise is large, so the oven is far less certain.
+        assert oven.power_at_delta < 0.5 < x.power_at_delta
+
+        from doe.analysis import export_csv
+        out = tmp_path / "csv"
+        out.mkdir()
+        export_csv(report, str(out))
+        rows = list(csv.reader((out / "achieved_power_r.csv").open()))
+        assert rows[0][-1] == "error_term"
+        assert ["per_factor", "oven"] == rows[-3][:2]
+        assert rows[-3][-1] == "Whole-Plot Error"
+
+        html_out = _achieved_power_html(ap)
+        assert "oven is judged against Whole-Plot Error" in html_out
+        import io
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            _print_achieved_power(ap)
+        assert (f"oven is judged against Whole-Plot Error (MS = {wp.ms:.4f}, "
+                f"df = {wp.df})") in buf.getvalue()
+
+    def test_achieved_power_no_whole_plot_df(self, tmp_path):
+        """With no whole-plot replication the whole-plot factor has no F
+        test, so no power: an MS of 0 there is not a zero error."""
+        from doe.power import achieved_power
+        cfg = self._make_cfg(tmp_path, whole_plot_replicates=1)
+        matrix = generate_design(cfg, seed=1)
+        ap = achieved_power(matrix, cfg.factors, residual_ms=1.0, df_error=3,
+                            whole_plot=("oven", 0.0, 0))
+        assert ap is not None
+        oven = next(e for e in ap.per_factor if e.factor_name == "oven")
+        assert oven.power_at_delta == 0.0
+        assert oven.mde_at_target == float("inf")
+        assert oven.error_df == 0
 
     # DOE-022 ---------------------------------------------------------------
 
@@ -5308,18 +5397,13 @@ class TestInitBootstrap:
 
         # First call writes the config
         _handle_init_bootstrap(_Args)
-        # Second call should refuse — capture output to verify
-        import io
-        from contextlib import redirect_stdout
-        buf = io.StringIO()
-        with redirect_stdout(buf):
+        # Second call should refuse
+        from doe.cli import CommandError
+        with pytest.raises(CommandError, match="refusing to overwrite"):
             _handle_init_bootstrap(_Args)
-        assert "refusing to overwrite" in buf.getvalue()
 
     def test_bootstrap_validates_inputs(self, tmp_path):
-        from doe.cli import _handle_init_bootstrap
-        import io
-        from contextlib import redirect_stdout
+        from doe.cli import CommandError, _handle_init_bootstrap
 
         class _Args:
             factors = 2
@@ -5330,10 +5414,8 @@ class TestInitBootstrap:
             output_dir = str(tmp_path)
             with_test = False
 
-        buf = io.StringIO()
-        with redirect_stdout(buf):
+        with pytest.raises(CommandError, match="--budget is required"):
             _handle_init_bootstrap(_Args)
-        assert "--budget is required" in buf.getvalue()
 
 
 class TestScheffeMixture:

@@ -36,9 +36,19 @@ os.makedirs(BASE_OUT, exist_ok=True)
 
 if SESSION_PREFIX is not None:
     timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    session_name = f"{SESSION_PREFIX}-{timestamp}" if SESSION_PREFIX else timestamp
+    session_base = f"{SESSION_PREFIX}-{timestamp}" if SESSION_PREFIX else timestamp
+    # Claim a directory no earlier invocation has: a second run within the
+    # same second gets <name>-2, then <name>-3, ...
+    session_name = session_base
+    session_n = 1
+    while True:
+        try:
+            os.mkdir(os.path.join(BASE_OUT, session_name))
+            break
+        except FileExistsError:
+            session_n += 1
+            session_name = f"{session_base}-{session_n}"
     OUT_DIRECTORY = os.path.join(BASE_OUT, session_name)
-    os.makedirs(OUT_DIRECTORY, exist_ok=True)
     latest_link = os.path.join(BASE_OUT, "latest")
     try:
         if os.path.islink(latest_link) or not os.path.lexists(latest_link):

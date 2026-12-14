@@ -15,12 +15,23 @@ Example expressions::
     "x + y <= 1"                       # mixture-style sum cap
     "catalyst != 'A' or temperature <= 150"  # conditional cap
     "x * y >= 0"                       # quadrant restriction
+
+An expression may also name a fixed factor (``fixed_factors`` in the
+config): its value is the one every run is given, so a constraint such as
+``"block_kb * queue_depth * jobs <= 65536"`` can mix varied and fixed
+factors. Where a name is both varied and fixed, the fixed value is used,
+as it is the one the runner passes last.
+
+Every command that proposes runs applies the constraints: ``generate``,
+``next-batch``, ``augment``, and ``optimize`` (which searches only the
+feasible region).
 """
 
 from __future__ import annotations
 
 import ast
-from typing import Any
+from typing import Any, Callable
+from collections.abc import Mapping
 
 from .models import ExperimentRun
 
@@ -61,7 +72,7 @@ def parse_constraint(expression: str) -> ast.Expression:
 
 def evaluate_constraint(
     tree: ast.Expression,
-    factor_values: dict[str, str],
+    factor_values: Mapping[str, str],
     expression: str = "",
 ) -> bool:
     """Evaluate a parsed constraint against a single run's factor values.
@@ -92,25 +103,61 @@ def evaluate_constraint(
     return bool(result)
 
 
+def broken_constraint(
+    factor_values: Mapping[str, str],
+    parsed: list[tuple[str, ast.Expression]],
+    fixed_factors: Mapping[str, str] | None = None,
+) -> str | None:
+    """The first constraint the settings break, or ``None`` if they break none.
+
+    ``parsed`` is a list of ``(expression, tree)`` pairs from
+    :func:`parse_constraints`. ``fixed_factors`` are bound too, after the
+    settings, so a constraint may name them.
+    """
+    values = {**factor_values, **(fixed_factors or {})}
+    for expr, tree in parsed:
+        if not evaluate_constraint(tree, values, expr):
+            return expr
+    return None
+
+
+def parse_constraints(constraints: list[str]) -> list[tuple[str, ast.Expression]]:
+    """Parse every expression, as ``(expression, tree)`` pairs."""
+    return [(expr, parse_constraint(expr)) for expr in constraints]
+
+
+def feasibility_check(
+    constraints: list[str] | None,
+    fixed_factors: Mapping[str, str] | None = None,
+) -> Callable[[Mapping[str, str]], bool] | None:
+    """A function that says whether settings satisfy every constraint, or
+    ``None`` when there are no constraints (so callers can skip the check)."""
+    if not constraints:
+        return None
+    parsed = parse_constraints(constraints)
+    fixed = dict(fixed_factors or {})
+
+    def feasible(factor_values: Mapping[str, str]) -> bool:
+        return broken_constraint(factor_values, parsed, fixed) is None
+
+    return feasible
+
+
 def filter_runs(
     runs: list[ExperimentRun],
     constraints: list[str],
+    fixed_factors: Mapping[str, str] | None = None,
 ) -> tuple[list[ExperimentRun], list[ExperimentRun]]:
     """Split ``runs`` into ``(kept, dropped)`` according to the constraint set.
 
     A run is kept only if every constraint evaluates to True for its
-    factor values.
+    factor values, with ``fixed_factors`` bound as well.
     """
-    if not constraints:
+    feasible = feasibility_check(constraints, fixed_factors)
+    if feasible is None:
         return list(runs), []
-    parsed = [(expr, parse_constraint(expr)) for expr in constraints]
     kept: list[ExperimentRun] = []
     dropped: list[ExperimentRun] = []
     for run in runs:
-        ok = True
-        for expr, tree in parsed:
-            if not evaluate_constraint(tree, run.factor_values, expr):
-                ok = False
-                break
-        (kept if ok else dropped).append(run)
+        (kept if feasible(run.factor_values) else dropped).append(run)
     return kept, dropped

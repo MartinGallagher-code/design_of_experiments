@@ -14,6 +14,7 @@ user can opt into ``--host 0.0.0.0`` if they really want it visible.
 
 from __future__ import annotations
 
+import errno
 import html
 import http.server
 import os
@@ -29,7 +30,16 @@ def serve(root: str, host: str = "127.0.0.1", port: int = 8000) -> None:
     abs_root = os.path.abspath(root)
 
     handler_factory = partial(_DoeHandler, directory=abs_root)
-    with socketserver.TCPServer((host, port), handler_factory) as httpd:
+    try:
+        server = socketserver.TCPServer((host, port), handler_factory)
+    except OSError as e:
+        if e.errno == errno.EADDRINUSE:
+            raise ValueError(
+                f"port {port} on {host} is already in use; "
+                "pick another with --port"
+            ) from None
+        raise ValueError(f"cannot listen on {host}:{port}: {e.strerror or e}") from None
+    with server as httpd:
         print(f"Serving {abs_root} at http://{host}:{port}/  (Ctrl-C to stop)")
         try:
             httpd.serve_forever()

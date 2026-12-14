@@ -200,8 +200,9 @@ doe generate --config config.json \
 sbatch run_experiments.sh   # arrays as 1-N%8
 ```
 
-The runner is an `sbatch --array` script. To share a session across
-multiple submissions, pre-stamp it:
+The runner is an `sbatch --array` script. With `--session PREFIX`, every
+array task of one submission writes to the same `results/PREFIX-job<ARRAY_JOB_ID>/`.
+To share a session across multiple submissions, name it yourself:
 
 ```bash
 TS=$(date +%Y%m%d-%H%M%S)
@@ -222,7 +223,11 @@ Mixture-style sum cap, conditional cap, etc.:
 ]
 ```
 
-`doe generate` prints how many runs were filtered. Constraint
+`doe generate` prints how many runs were filtered. `doe next-batch`,
+`doe augment` and `doe optimize` apply the same constraints, so a cap added
+after the first runs keeps every later proposal inside it, and an
+expression may name a fixed factor (`"block_kb * queue_depth * jobs <=
+65536"` with `jobs` in `fixed_factors`). Constraint
 expressions parse with an AST allow-list (arithmetic / comparisons /
 boolean logic / membership only — no attribute access or imports).
 
@@ -241,7 +246,8 @@ Every value doe computes for it is then
 a whole number inside the levels: the middle of a central composite or
 Box-Behnken design, a Latin hypercube sample, the optimum `doe optimize`
 prints and every point `doe next-batch` proposes. Steepest ascent and
-`augment`'s star points are rounded but may leave the range. To keep a
+`augment`'s star points are rounded but may leave the range (never below
+1 for a positive whole-number factor, unless `--out-of-range` says so). To keep a
 factor with whole-number levels continuous, give it `"dtype": "float"`. See
 [Whole-number factors](config.md#whole-number-factors-dtype).
 

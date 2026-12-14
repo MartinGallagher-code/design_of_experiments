@@ -20,16 +20,18 @@ while [[ $# -gt 0 ]]; do
     --block_j) block_j="$2"; shift 2 ;;
     --block_k) block_k="$2"; shift 2 ;;
     --prefetch_dist) prefetch_dist="$2"; shift 2 ;;
+    --matrix_size) matrix_size="$2"; shift 2 ;;
+    --algorithm) algorithm="$2"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
     *) echo "Unknown arg: $1"; exit 1 ;;
   esac
 done
 
 # Compute gflops and cache_miss_rate
-read gflops cache_miss_rate <<< $(awk \
+read gflops cache_miss_rate <<< $(awk -v now="$(date +%s)" \
   -v bi="$block_i" -v bj="$block_j" -v bk="$block_k" -v pd="$prefetch_dist" '
 BEGIN {
-  srand(systime() + bi + bj * 3 + bk * 7);
+  srand(now + bi + bj * 3 + bk * 7);
   noise_g = (rand() - 0.5) * 3.0;
   noise_c = (rand() - 0.5) * 1.5;
 
