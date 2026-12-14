@@ -35,7 +35,6 @@ class ResponseVar:
 @dataclass
 class RunnerConfig:
     arg_style: str = "double-dash"  # double-dash | env | positional
-    result_file: str = "json"
 
 
 @dataclass
@@ -80,7 +79,9 @@ class DesignMatrix:
 class EffectResult:
     factor_name: str
     main_effect: float
-    std_error: float
+    # Standard error of the effect (high mean - low mean) for a two-level
+    # factor; None where the effect is a range of level means and has none.
+    std_error: float | None
     pct_contribution: float
     ci_low: float = 0.0
     ci_high: float = 0.0
@@ -105,13 +106,41 @@ class AnovaRow:
 
 
 @dataclass
+class LenthEffect:
+    """One effect judged by Lenth's method in a saturated design."""
+    term: str
+    effect: float
+    t_ratio: float | None = None      # effect / PSE
+    p_value: float | None = None      # two-sided, t with m/3 df
+    active: bool = False              # |effect| > margin of error
+    simultaneously_active: bool = False  # |effect| > simultaneous margin
+
+
+@dataclass
+class LenthAnalysis:
+    """Lenth's (1989) pseudo standard error on the effects of a saturated
+    design, with the margin of error (ME) and simultaneous margin (SME)."""
+    pse: float
+    df: float                         # m / 3 for m effects
+    n_effects: int
+    margin_of_error: float | None = None
+    simultaneous_margin: float | None = None
+    effects: list[LenthEffect] = field(default_factory=list)
+
+
+@dataclass
 class AnovaTable:
     rows: list[AnovaRow]
     error_row: AnovaRow | None = None
     total_row: AnovaRow | None = None
     lack_of_fit_row: AnovaRow | None = None
     pure_error_row: AnovaRow | None = None
-    error_method: str = "pooled"  # "pooled", "lenth", "replicates"
+    error_method: str = "pooled"  # "pooled", "lenth", "replicates", "split_plot"
+    # Saturated designs (no residual df): effects judged by Lenth's method.
+    lenth: LenthAnalysis | None = None
+    # Model terms that add no degrees of freedom because they are aliased
+    # with (or wholly determined by) the terms listed before them.
+    aliased_terms: list[str] = field(default_factory=list)
 
 
 @dataclass

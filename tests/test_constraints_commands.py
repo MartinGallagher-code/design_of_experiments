@@ -204,7 +204,10 @@ def test_augment_drops_and_reports_infeasible_runs(tmp_path, capsys, augment_typ
     cfg, matrix = _in_flight(tmp_path, constraints=("x + y + z <= 9",),
                              operation="full_factorial")
     capsys.readouterr()
-    augmented = augment_design(matrix, cfg, augment_type=augment_type)
+    # Rotatable star points leave 0..10; clamped, the ones that break the
+    # constraint are dropped (DOE-015 refuses them by default).
+    extra = {"out_of_range": "clamp"} if augment_type == "star_points" else {}
+    augmented = augment_design(matrix, cfg, augment_type=augment_type, **extra)
     added = augmented.runs[len(matrix.runs):]
     assert all(float(r.factor_values["x"]) + float(r.factor_values["y"]) + 2 <= 9 for r in added)
     assert augmented.metadata["n_infeasible_dropped"] > 0
@@ -275,6 +278,36 @@ def test_optimize_surface_with_no_feasible_point():
     r = optimize_surface(GAIN, ["x", "y"], FACTORS, constraints=["x < -1"])
     assert not r["accepted"] and r["optimal_settings"] == {}
     assert "no sampled point" in str(r["reason"])
+
+
+# A factor coded by its three levels: optimize_surface searches each level's
+# surface, so the constraint is tested on the full settings, levels included.
+SCHED = Factor("sched", ["a", "b", "c"], "categorical")
+SCHED_GAIN = RSMModel("gain", {"intercept": -25.0, "x": 50.0, "x^2": -25.0,
+                               "sched[b]": 5.0, "sched[c]": 10.0}, 1.0, 1.0, {}, 0.0)
+
+
+def test_optimize_surface_constraint_with_indicator_coded_factor():
+    """At level c no x is feasible, so the best feasible point is level b
+    at x = 4: -(5(-0.2) - 5)^2 + 5 = -31."""
+    r = optimize_surface(SCHED_GAIN, ["x", "sched"], [FACTORS[0], SCHED],
+                         constraints=["sched != 'c' and x + z <= 6"], fixed_factors=FIXED)
+    assert r["accepted"] and not r["converged"]
+    assert r["unconstrained_settings"] == {"x": "10", "sched": "c"}
+    assert r["optimal_settings"] == {"x": "4", "sched": "b"}
+    assert r["predicted_value"] == pytest.approx(-31.0)
+    assert "breaks the constraint" in str(r["reason"])
+
+
+def test_optimize_surface_constraint_on_levels_alone():
+    model = RSMModel("gain", {"intercept": 0.0, "sched[b]": 5.0, "sched[c]": 10.0},
+                     1.0, 1.0, {}, 0.0)
+    r = optimize_surface(model, ["sched"], [SCHED], constraints=["sched == 'a'"])
+    assert r["optimal_settings"] == {"sched": "a"} and r["accepted"]
+    assert r["predicted_value"] == pytest.approx(-15.0)
+    none = optimize_surface(model, ["sched"], [SCHED], constraints=["sched == 'd'"])
+    assert none["optimal_settings"] == {} and not none["accepted"]
+    assert "no sampled point" in str(none["reason"])
 
 
 def _optimize_cli(tmp_path, monkeypatch, *extra):

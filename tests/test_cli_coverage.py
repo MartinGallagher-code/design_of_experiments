@@ -85,6 +85,13 @@ def _run(monkeypatch, argv):
     doe.cli.main()
 
 
+def _run_fails(monkeypatch, argv):
+    """Run doe; it must fail with exit status 1 (the message is on stderr)."""
+    with pytest.raises(SystemExit) as exc:
+        _run(monkeypatch, argv)
+    assert exc.value.code == 1
+
+
 # ---------------------------------------------------------------------------
 # generate
 # ---------------------------------------------------------------------------
@@ -219,9 +226,9 @@ def test_analyze_partial_and_filter(tmp_path, monkeypatch, capsys):
 def test_analyze_no_results(tmp_path, monkeypatch, capsys):
     out_dir = str(tmp_path / "results")
     cfg = _write_config(tmp_path, _config_dict(out_directory=out_dir))
-    _run(monkeypatch, ["analyze", "--config", cfg, "--results-dir", out_dir,
-                       "--no-plots", "--no-report"])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["analyze", "--config", cfg, "--results-dir", out_dir,
+                             "--no-plots", "--no-report"])
+    out = capsys.readouterr().err
     assert "No results found" in out
 
 
@@ -271,8 +278,8 @@ def test_optimize_steepest(tmp_path, monkeypatch, capsys):
 def test_optimize_no_results(tmp_path, monkeypatch, capsys):
     out_dir = str(tmp_path / "results")
     cfg = _write_config(tmp_path, _config_dict(out_directory=out_dir))
-    _run(monkeypatch, ["optimize", "--config", cfg, "--results-dir", out_dir])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["optimize", "--config", cfg, "--results-dir", out_dir])
+    out = capsys.readouterr().err
     assert "No results found" in out
 
 
@@ -294,9 +301,9 @@ def test_report_no_results(tmp_path, monkeypatch, capsys):
     out_dir = str(tmp_path / "results")
     cfg = _write_config(tmp_path, _config_dict(out_directory=out_dir))
     output = str(tmp_path / "report.html")
-    _run(monkeypatch, ["report", "--config", cfg, "--results-dir", out_dir,
-                       "--output", output])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["report", "--config", cfg, "--results-dir", out_dir,
+                             "--output", output])
+    out = capsys.readouterr().err
     assert "No results found" in out
 
 
@@ -359,8 +366,8 @@ def test_record_bad_run(tmp_path, monkeypatch, capsys):
     cfg_obj = load_config(cfg, strict=False)
     matrix = generate_design(cfg_obj)
     doe.cli._save_matrix(matrix, out_dir)
-    _run(monkeypatch, ["record", "--config", cfg, "--run", "notanumber"])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["record", "--config", cfg, "--run", "notanumber"])
+    out = capsys.readouterr().err
     assert "must be a number" in out
 
 
@@ -370,8 +377,8 @@ def test_record_run_not_found(tmp_path, monkeypatch, capsys):
     cfg_obj = load_config(cfg, strict=False)
     matrix = generate_design(cfg_obj)
     doe.cli._save_matrix(matrix, out_dir)
-    _run(monkeypatch, ["record", "--config", cfg, "--run", "9999"])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["record", "--config", cfg, "--run", "9999"])
+    out = capsys.readouterr().err
     assert "not found" in out
 
 
@@ -414,10 +421,14 @@ def test_power_with_sigma(tmp_path, monkeypatch, capsys):
 def test_power_estimated_sigma(tmp_path, monkeypatch, capsys):
     out_dir = str(tmp_path / "results")
     cfg = _write_config(tmp_path, _config_dict(out_directory=out_dir))
-    _populate_results(cfg, out_dir)
+    # Not additive in any assignment of run IDs to cells (design order is random).
+    noise = {1: 0.3, 2: -0.2, 3: -0.4, 4: 0.9}
+    _populate_results(cfg, out_dir, value_fn=lambda run: {
+        "response": 10.0 + 2.0 * float(run.factor_values["A"]) + noise[run.run_id]})
     _run(monkeypatch, ["power", "--config", cfg, "--results-dir", out_dir])
     out = capsys.readouterr().out
-    assert "Power" in out or "Estimated sigma" in out
+    assert "Estimated sigma from main-effects residual (response 'response', 1 df)" in out
+    assert "Power Analysis" in out
 
 
 def test_power_no_sigma_no_results(tmp_path, monkeypatch, capsys):
@@ -426,8 +437,8 @@ def test_power_no_sigma_no_results(tmp_path, monkeypatch, capsys):
     cfg_obj = load_config(cfg, strict=False)
     matrix = generate_design(cfg_obj)
     doe.cli._save_matrix(matrix, out_dir)
-    _run(monkeypatch, ["power", "--config", cfg, "--results-dir", out_dir])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["power", "--config", cfg, "--results-dir", out_dir])
+    out = capsys.readouterr().err
     assert "sigma is required" in out
 
 
@@ -485,10 +496,10 @@ def test_init_template(tmp_path, monkeypatch, capsys):
 
 
 def test_init_unknown_template(tmp_path, monkeypatch, capsys):
-    _run(monkeypatch, ["init", "--template", "definitely_not_a_template_xyz",
-                       "--output-dir", str(tmp_path)])
-    out = capsys.readouterr().out
-    assert "Unknown template" in out
+    _run_fails(monkeypatch, ["init", "--template", "definitely_not_a_template_xyz",
+                             "--output-dir", str(tmp_path)])
+    out = capsys.readouterr().err
+    assert "unknown template" in out
 
 
 def test_init_bootstrap(tmp_path, monkeypatch, capsys):
@@ -503,16 +514,16 @@ def test_init_bootstrap(tmp_path, monkeypatch, capsys):
 
 def test_init_bootstrap_no_budget(tmp_path, monkeypatch, capsys):
     out_dir = str(tmp_path / "boot")
-    _run(monkeypatch, ["init", "--factors", "3", "--output-dir", out_dir])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["init", "--factors", "3", "--output-dir", out_dir])
+    out = capsys.readouterr().err
     assert "budget is required" in out
 
 
 def test_init_bootstrap_bad_categorical(tmp_path, monkeypatch, capsys):
     out_dir = str(tmp_path / "boot")
-    _run(monkeypatch, ["init", "--factors", "2", "--budget", "8",
-                       "--categorical", "5", "--output-dir", out_dir])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["init", "--factors", "2", "--budget", "8",
+                             "--categorical", "5", "--output-dir", out_dir])
+    out = capsys.readouterr().err
     assert "categorical" in out
 
 
@@ -642,9 +653,9 @@ def test_sensitivity_no_numeric(tmp_path, monkeypatch, capsys):
     cfg_obj = load_config(cfg, strict=False)
     matrix = generate_design(cfg_obj)
     doe.cli._save_matrix(matrix, out_dir)
-    _run(monkeypatch, ["sensitivity", "--config", cfg, "--results-dir", out_dir])
-    out = capsys.readouterr().out
-    assert "No numeric factors" in out
+    _run_fails(monkeypatch, ["sensitivity", "--config", cfg, "--results-dir", out_dir])
+    out = capsys.readouterr().err
+    assert "no numeric factors" in out
 
 
 # ---------------------------------------------------------------------------
@@ -776,8 +787,8 @@ def test_calibrate(tmp_path, monkeypatch, capsys):
 
 def test_serve_bad_root(tmp_path, monkeypatch, capsys):
     bad = str(tmp_path / "does_not_exist")
-    _run(monkeypatch, ["serve", "--root", bad])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["serve", "--root", bad])
+    out = capsys.readouterr().err
     assert "Error" in out
 
 
@@ -811,8 +822,8 @@ def test_next_batch_no_results(tmp_path, monkeypatch, capsys):
     cfg_obj = load_config(cfg, strict=False)
     matrix = generate_design(cfg_obj)
     doe.cli._save_matrix(matrix, out_dir)
-    _run(monkeypatch, ["next-batch", "--config", cfg, "--results-dir", out_dir])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["next-batch", "--config", cfg, "--results-dir", out_dir])
+    out = capsys.readouterr().err
     assert "No results found" in out
 
 
@@ -827,8 +838,8 @@ def test_scaffold_config(tmp_path, monkeypatch, capsys):
     assert "Wrote starter config" in out
     assert os.path.isfile(output)
     # Second run without --force should warn.
-    _run(monkeypatch, ["scaffold-config", "--output", output])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["scaffold-config", "--output", output])
+    out = capsys.readouterr().err
     assert "already exists" in out
 
 
@@ -861,21 +872,21 @@ def test_no_command_prints_help(monkeypatch, capsys):
 
 
 def test_missing_config_file(tmp_path, monkeypatch, capsys):
-    _run(monkeypatch, ["info", "--config", str(tmp_path / "nope.json")])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["info", "--config", str(tmp_path / "nope.json")])
+    out = capsys.readouterr().err
     assert "Error" in out
 
 
 def test_bad_operation(tmp_path, monkeypatch, capsys):
     cfg = _write_config(tmp_path, _config_dict(operation="not_a_real_operation"))
-    _run(monkeypatch, ["info", "--config", cfg])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["info", "--config", cfg])
+    out = capsys.readouterr().err
     assert "Error" in out
 
 
 def test_invalid_json_config(tmp_path, monkeypatch, capsys):
     path = tmp_path / "bad.json"
     path.write_text("{ this is not valid json ")
-    _run(monkeypatch, ["info", "--config", str(path)])
-    out = capsys.readouterr().out
+    _run_fails(monkeypatch, ["info", "--config", str(path)])
+    out = capsys.readouterr().err
     assert "Error" in out
