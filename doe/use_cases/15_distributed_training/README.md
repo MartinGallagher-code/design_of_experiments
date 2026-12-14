@@ -27,7 +27,10 @@ You are optimizing multi-GPU distributed training of ResNet-50 on ImageNet, bala
 ## Running
 
 ```bash
-doe run config.json
-# or manually:
+doe generate --config config.json --output run.sh
+bash run.sh
+doe analyze --config config.json
+doe optimize --config config.json
+# or one run by hand:
 bash sim.sh --gpu_count 32 --batch_per_gpu 128 --gradient_compression 50 --out result.json
 ```

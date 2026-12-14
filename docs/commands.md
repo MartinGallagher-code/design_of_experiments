@@ -196,7 +196,7 @@ can tell whether it worked:
 
 Status 1 covers a config file that is missing, unreadable or not valid JSON;
 a config the design cannot be built from (Box-Behnken with fewer than three
-factors, an unknown operation); a file that would be overwritten without
+factors, an unknown operation, an unknown key under `--strict`); a file that would be overwritten without
 `--force` (`scaffold-config`, `scaffold-test`, `init`); an unknown template,
 factor, response or run ID; `trend` with fewer than two sessions; and
 `analyze`, `optimize`, `report` or `next-batch` with no results yet, whose

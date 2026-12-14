@@ -2,10 +2,14 @@
 # SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 from __future__ import annotations
 
+import difflib
 import json
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 from .models import DOEConfig, Factor, ResponseVar, RunnerConfig
+
+if TYPE_CHECKING:
+    from .adaptive import AdaptiveConfig
 
 SUPPORTED_OPERATIONS = {
     "full_factorial",
@@ -24,8 +28,53 @@ SUPPORTED_OPERATIONS = {
     "split_plot",
 }
 
+FACTOR_TYPES = ("continuous", "ordinal", "categorical")
 
-def load_config(path: str, strict: bool = True) -> DOEConfig:
+ADAPTIVE_STRATEGIES = (
+    "refine", "explore", "balanced", "model_guided", "bayesian", "multi_objective",
+)
+
+# The keys load_config reads, section by section.  Keys beginning with "_"
+# are comments and are never checked.  "metadata" and "fixed_factors" are
+# free-form, so their keys are not checked either.
+_TOP_KEYS = (
+    "metadata", "factors", "fixed_factors", "static_settings", "responses",
+    "constraints", "settings", "runner", "adaptive",
+)
+_FACTOR_KEYS = ("name", "levels", "type", "description", "unit", "dtype", "role")
+_RESPONSE_KEYS = ("name", "optimize", "unit", "description", "weight", "bounds")
+_SETTINGS_KEYS = (
+    "operation", "block_count", "test_script", "out_directory",
+    "processed_directory", "lhs_samples", "sweep_points", "min_resolution",
+    "replicate_center", "whole_plot_replicates",
+)
+_RUNNER_KEYS = ("arg_style", "result_file")
+_ADAPTIVE_KEYS = (
+    "strategy", "batch_size", "stopping_effect_threshold",
+    "stopping_power_threshold", "stopping_max_phases", "response_name",
+)
+
+# Names other tools use for a key doehelper spells differently.
+_KEY_ALIASES = {
+    "objective": "optimize",
+    "goal": "optimize",
+    "fixed": "fixed_factors",
+    "design": "settings.operation",
+}
+
+# Set by the CLI's --strict flag: unknown keys become errors, not warnings.
+STRICT_KEYS = False
+
+
+def load_config(
+    path: str, strict: bool = True, strict_keys: bool | None = None,
+) -> DOEConfig:
+    """Read, check and return the config at *path*.
+
+    *strict* warns when ``test_script`` does not exist.  *strict_keys* makes
+    an unknown key an error instead of a warning; ``None`` uses
+    ``STRICT_KEYS``, which the CLI's ``--strict`` flag sets.
+    """
     if not os.path.exists(path):
         raise FileNotFoundError(f"Config file not found: '{path}'")
     with open(path) as f:
@@ -35,6 +84,10 @@ def load_config(path: str, strict: bool = True) -> DOEConfig:
             raise json.JSONDecodeError(
                 f"Invalid JSON in '{path}': {e.msg}", e.doc, e.pos
             ) from None
+
+    if not isinstance(raw, dict):
+        raise ValueError(f"'{path}' must hold a JSON object, not {type(raw).__name__}")
+    _check_unknown_keys(raw, STRICT_KEYS if strict_keys is None else strict_keys)
 
     factors = _parse_factors(raw.get("factors", []))
     fixed_factors = _parse_fixed_factors(raw)
@@ -80,7 +133,7 @@ def _parse_factors(raw: list[Any]) -> list[Factor]:
             factors.append(Factor(
                 name=name,
                 levels=[str(l) for l in levels],
-                type=item.get("type", "categorical"),
+                type=_factor_type(name, item, levels),
                 description=item.get("description", ""),
                 unit=item.get("unit", ""),
                 dtype=item.get("dtype", ""),
@@ -91,14 +144,104 @@ def _parse_factors(raw: list[Any]) -> list[Factor]:
             if not item or len(item) < 2:
                 raise ValueError(f"Factor must have a name and at least one level: {item}")
             factors.append(Factor(name=item[0], levels=list(item[1:])))
+            try:
+                [float(lv) for lv in item[1:]]
+            except (TypeError, ValueError):
+                continue
+            print(
+                f"Warning: factor '{item[0]}' (list form) has numeric levels and "
+                f"is taken as categorical. Use the object form with "
+                f"\"type\": \"continuous\" for a numeric range."
+            )
         else:
             raise ValueError(f"Unexpected factor format: {item}")
     return factors
 
 
+def _factor_type(name: str, item: dict[str, Any], levels: list[Any]) -> str:
+    """Return the factor's checked ``type``.
+
+    A factor whose levels are all numbers must say what they are: a numeric
+    range (continuous), ordered steps (ordinal) or labels (categorical).
+    Without a type it used to be taken as categorical, silently.
+    """
+    if "type" not in item:
+        try:
+            [float(lv) for lv in levels]
+        except (TypeError, ValueError):
+            return "categorical"
+        raise ValueError(
+            f"Factor '{name}' has numeric levels {levels} but no 'type'. "
+            f"Set \"type\" to one of {', '.join(FACTOR_TYPES)} "
+            f"(continuous for a numeric range)."
+        )
+    ftype = item["type"]
+    if ftype not in FACTOR_TYPES:
+        hint = _suggest(str(ftype), FACTOR_TYPES)
+        raise ValueError(
+            f"Factor '{name}' has unknown type '{ftype}'"
+            + (f" (did you mean '{hint}'?)" if hint else "")
+            + f". Choose from: {', '.join(FACTOR_TYPES)}."
+        )
+    return str(ftype)
+
+
+def _suggest(key: str, known: tuple[str, ...]) -> str | None:
+    """Return the known key closest to *key*, or None."""
+    close = difflib.get_close_matches(key, known, n=1, cutoff=0.6)
+    return close[0] if close else None
+
+
+def _unknown_in(
+    section: object, known: tuple[str, ...], where: str,
+) -> list[str]:
+    """Describe each key of *section* that is not in *known*."""
+    if not isinstance(section, dict):
+        return []
+    found: list[str] = []
+    for key in section:
+        if key.startswith("_") or key in known:
+            continue
+        hint = _KEY_ALIASES.get(key) or _suggest(key, known)
+        if hint is None and where == "top level" and key in _SETTINGS_KEYS:
+            hint = f"settings.{key}"
+        found.append(
+            f"unknown key '{key}' in {where}"
+            + (f" (did you mean '{hint}'?)" if hint else "")
+        )
+    return found
+
+
+def _check_unknown_keys(raw: dict[str, Any], strict: bool) -> None:
+    """Warn about (or, when *strict*, reject) keys load_config never reads.
+
+    A misspelt key used to be dropped silently and its default used:
+    'operaton' ran a full factorial, 'optimise' maximised a response.
+    """
+    problems = _unknown_in(raw, _TOP_KEYS, "top level")
+    for i, f in enumerate(raw.get("factors") or []):
+        label = f.get("name", i) if isinstance(f, dict) else i
+        problems += _unknown_in(f, _FACTOR_KEYS, f"factor '{label}'")
+    for i, r in enumerate(raw.get("responses") or []):
+        label = r.get("name", i) if isinstance(r, dict) else i
+        problems += _unknown_in(r, _RESPONSE_KEYS, f"response '{label}'")
+    problems += _unknown_in(raw.get("settings"), _SETTINGS_KEYS, "settings")
+    problems += _unknown_in(raw.get("runner"), _RUNNER_KEYS, "runner")
+    problems += _unknown_in(raw.get("adaptive"), _ADAPTIVE_KEYS, "adaptive")
+    if not problems:
+        return
+    if strict:
+        raise ValueError(
+            "config has unknown keys (--strict): " + "; ".join(problems)
+        )
+    for p in problems:
+        print(f"Warning: {p}; it is ignored.")
+
+
 def _parse_fixed_factors(raw: dict[str, Any]) -> dict[str, str]:
     if "fixed_factors" in raw:
-        return {k: str(v) for k, v in raw["fixed_factors"].items()}
+        return {k: str(v) for k, v in raw["fixed_factors"].items()
+                if not k.startswith("_")}
     # Legacy: convert static_settings list of "--key=value" strings
     result: dict[str, str] = {}
     for s in raw.get("static_settings", []):
@@ -176,6 +319,24 @@ def _is_sweep_factor(f: Factor) -> bool:
         return True
     except ValueError:
         return False
+
+
+def check_adaptive(acfg: AdaptiveConfig, response_names: list[str]) -> None:
+    """Reject an unknown adaptive strategy or a response_name that names no
+    response.  Each used to fall back silently: to ``balanced`` and to the
+    first response."""
+    if acfg.strategy not in ADAPTIVE_STRATEGIES:
+        hint = _suggest(str(acfg.strategy), ADAPTIVE_STRATEGIES)
+        raise ValueError(
+            f"adaptive.strategy '{acfg.strategy}' is invalid"
+            + (f" (did you mean '{hint}'?)" if hint else "")
+            + f". Choose from: {', '.join(ADAPTIVE_STRATEGIES)}"
+        )
+    if acfg.response_name is not None and acfg.response_name not in response_names:
+        raise ValueError(
+            f"adaptive.response_name '{acfg.response_name}' is not a response. "
+            f"Choose from: {', '.join(response_names)}"
+        )
 
 
 def _validate_config(cfg: DOEConfig, strict: bool = True) -> None:
@@ -270,6 +431,18 @@ def _validate_config(cfg: DOEConfig, strict: bool = True) -> None:
                         f"but factor '{f.name}' has levels: {f.levels}"
                     )
 
+    if cfg.operation in ("central_composite", "box_behnken"):
+        # Centre and star points lie between the levels, which only means
+        # something on a numeric axis; a categorical factor's levels are
+        # labels, and a centre value such as "15" would be coded as a label.
+        for f in cfg.factors:
+            if f.type == "categorical":
+                raise ValueError(
+                    f"{cfg.operation} needs numeric factors, but factor '{f.name}' "
+                    f"is categorical (levels {f.levels}). Give it "
+                    f"\"type\": \"continuous\" (or \"ordinal\")."
+                )
+
     if cfg.operation == "definitive_screening":
         if len(cfg.factors) < 3:
             raise ValueError(
@@ -335,6 +508,9 @@ def _validate_config(cfg: DOEConfig, strict: bool = True) -> None:
                 f"Response '{r.name}' has invalid optimize='{r.optimize}'. "
                 f"Choose from: {sorted(valid_optimize)}"
             )
+
+    if cfg.adaptive is not None:
+        check_adaptive(cast("AdaptiveConfig", cfg.adaptive), response_names)
 
     valid_arg_styles = {"double-dash", "env", "positional"}
     if cfg.runner.arg_style not in valid_arg_styles:

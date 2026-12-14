@@ -5,6 +5,19 @@ beginning with `_` are ignored and reserved for inline documentation
 (`scaffold-config` populates them with `_<key>_options` listing
 alternatives).
 
+Any other key not listed here is reported when the config loads, with the
+nearest known key, and then ignored:
+
+```
+Warning: unknown key 'operaton' in settings (did you mean 'operation'?); it is ignored.
+Warning: unknown key 'objective' in response 'y' (did you mean 'optimize'?); it is ignored.
+```
+
+Pass `--strict` to any command that takes `--config` to make unknown keys
+an error instead (every one is listed, on stderr, and the command exits
+with status 1). `metadata` and `fixed_factors` are
+free-form, so their keys are not checked.
+
 ## Top level
 
 ```json
@@ -47,6 +60,15 @@ short form (`["name", "lo", "hi", ...]`).
   "role":        "subplot"             // subplot (default) | whole_plot (split-plot only)
 }
 ```
+
+`type` must be `continuous` (a numeric range), `ordinal` (ordered steps) or
+`categorical` (labels); anything else is an error. It may be left out only
+when the levels are not all numbers, and the factor is then `categorical`:
+a factor with numeric levels and no `type` is an error, because it used to
+be taken as categorical without a word. `central_composite` and
+`box_behnken` refuse a categorical factor, since their centre and star
+points lie between levels. The short form is always categorical, and one
+with numeric levels draws a warning.
 
 ### Whole-number factors (`dtype`)
 
@@ -177,3 +199,7 @@ Optional. Required for `doe next-batch` to do anything useful.
   "stopping_max_phases":      10
 }
 ```
+
+A `strategy` not in that list, or a `response_name` that is not one of the
+`responses`, is an error (they used to fall back to `balanced` and to the
+first response).
