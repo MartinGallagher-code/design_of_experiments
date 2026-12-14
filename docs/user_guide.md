@@ -152,8 +152,11 @@ For each response, `analyze` reports:
 - **Interaction effects** for two-level factor pairs.
 - **ANOVA** with one of five error paths automatically chosen:
   pooled / replicates / Lenth's PSE (unreplicated) / split-plot
-  (when `operation: split_plot`) / blocked. Replicate detection is
-  block-aware so block variance can't double-count.
+  (when `operation: split_plot`, with two error terms and rows for the
+  two-factor interactions; see
+  [Split-plot designs](config.md#split-plot-designs-split_plot)) /
+  blocked. Replicate detection is block-aware so block variance can't
+  double-count.
 - **Ordinal trends** decomposing >2-level factor effects into
   linear + quadratic components.
 - **Knee-point detection** (with `--knee`) for saturating curves.

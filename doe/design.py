@@ -94,8 +94,8 @@ def generate_design(cfg: DOEConfig, seed: int | None = None) -> DesignMatrix:
             run.run_id = new_id
 
     # LHS already incorporates randomness via seed; all others randomize here.
-    # Split-plot designs are randomised within each whole plot only — global
-    # shuffling would break the whole-plot structure.
+    # Split-plot designs shuffle whole plots, then runs within each whole
+    # plot — a global shuffle would break the whole-plot structure.
     if cfg.operation == "split_plot":
         runs = _randomize_within_whole_plots(runs, seed=seed)
     elif cfg.operation != "latin_hypercube":
@@ -501,12 +501,14 @@ def _split_plot(cfg: DOEConfig) -> list[ExperimentRun]:
     factor). For each level of the whole-plot factor — repeated
     ``cfg.whole_plot_replicates`` times — every combination of the
     subplot (easy-to-change) factors is run inside a single whole plot.
-    Whole plots are randomised at outer order and subplot runs at inner.
+    Whole plots are randomised at outer order and subplot runs at inner
+    (by ``_randomize_within_whole_plots``).
 
     Returned runs carry both ``whole_plot_id`` (1..n_whole_plots) and a
     ``block_id`` of 1; the block subsystem stays orthogonal so users can
     still ask for explicit blocks of split-plot designs by setting
-    ``block_count > 1`` (each whole plot is then replicated per block).
+    ``block_count > 1`` (each whole plot is then replicated per block,
+    with ids that stay unique across blocks).
     """
     whole_plot_factors = [f for f in cfg.factors if f.role == "whole_plot"]
     subplot_factors = [f for f in cfg.factors if f.role != "whole_plot"]
@@ -596,16 +598,23 @@ def _add_center_point_replicates(
 
 
 def _apply_blocks(base_runs: list[ExperimentRun], block_count: int) -> list[ExperimentRun]:
+    # A split-plot design's whole plots are physical units: the copy of
+    # whole plot 1 in block 2 is a different plot from whole plot 1 in
+    # block 1, so it gets its own id (offset by the plots per block).
+    n_plots = max((base.whole_plot_id for base in base_runs), default=0)
     all_runs = []
     run_id = 1
     for block_id in range(1, block_count + 1):
         for base in base_runs:
+            whole_plot_id = base.whole_plot_id
+            if whole_plot_id > 0:
+                whole_plot_id += (block_id - 1) * n_plots
             all_runs.append(
                 ExperimentRun(
                     run_id=run_id,
                     block_id=block_id,
                     factor_values=dict(base.factor_values),
-                    whole_plot_id=base.whole_plot_id,
+                    whole_plot_id=whole_plot_id,
                 )
             )
             run_id += 1
@@ -1276,27 +1285,30 @@ def _randomize_within_whole_plots(
     runs: list[ExperimentRun],
     seed: int | None = None,
 ) -> list[ExperimentRun]:
-    """Shuffle runs only within each whole plot. Whole-plot order itself
-    is preserved so the user runs all subplots of one HTC setting before
-    switching to the next."""
+    """Randomise a split-plot design at both levels.
+
+    Within each block (blocks stay in order, as in a blocked design) the
+    order of the whole plots is shuffled, then the order of the runs
+    inside each whole plot. The runs of one whole plot stay together, so
+    the hard-to-change factor is set once per whole plot. Runs outside any
+    whole plot (``whole_plot_id`` 0, such as centre points) form one group
+    of their own in their block."""
     rng = random.Random(seed)
-    by_plot: dict[int, list[ExperimentRun]] = {}
-    plot_order: list[int] = []
+    blocks: dict[int, dict[int, list[ExperimentRun]]] = {}
     for run in runs:
-        if run.whole_plot_id not in by_plot:
-            plot_order.append(run.whole_plot_id)
-            by_plot[run.whole_plot_id] = []
-        by_plot[run.whole_plot_id].append(run)
+        blocks.setdefault(run.block_id, {}).setdefault(run.whole_plot_id, []).append(run)
 
     result: list[ExperimentRun] = []
     run_id = 1
-    for wp in plot_order:
-        plot_runs = by_plot[wp]
-        rng.shuffle(plot_runs)
-        for r in plot_runs:
-            r.run_id = run_id
-            run_id += 1
-        result.extend(plot_runs)
+    for block_id in sorted(blocks):
+        plots = list(blocks[block_id].values())
+        rng.shuffle(plots)
+        for plot_runs in plots:
+            rng.shuffle(plot_runs)
+            for r in plot_runs:
+                r.run_id = run_id
+                run_id += 1
+            result.extend(plot_runs)
     return result
 
 

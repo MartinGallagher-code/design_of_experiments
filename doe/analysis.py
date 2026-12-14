@@ -6,6 +6,7 @@ import csv
 import json
 import math
 import os
+from itertools import combinations
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -594,8 +595,9 @@ def _compute_split_plot_anova(
 
     Whole-plot stratum: tests the hard-to-change (whole_plot) factor
     against between-whole-plot variation. Subplot stratum: tests every
-    other factor (and HTC×subplot interactions) against within-whole-plot
-    residual variation.
+    other factor, every HTC×subplot interaction and every subplot×subplot
+    interaction against within-whole-plot residual variation (interactions
+    of three or more factors are pooled into that residual).
 
     The HTC factor F-test uses ``MS_whole_plot_error``, every other
     factor uses ``MS_subplot_error`` — pulling either out of the same
@@ -624,11 +626,14 @@ def _compute_split_plot_anova(
     subplot_names = [f for f in factor_names if f != htc_factor.name]
 
     # Whole-plot SS = sum over whole plots of n_p * (mean_p - grand_mean)^2.
-    by_plot: dict[int, list[float]] = {}
-    plot_htc: dict[int, str] = {}
+    # A whole plot is keyed by (block, id): a design written before ids
+    # were made unique across blocks reuses them in every block.
+    by_plot: dict[tuple[int, int], list[float]] = {}
+    plot_htc: dict[tuple[int, int], str] = {}
     for r in valid_runs:
-        by_plot.setdefault(r.whole_plot_id, []).append(responses[r.run_id])
-        plot_htc[r.whole_plot_id] = r.factor_values[htc_factor.name]
+        key = (r.block_id, r.whole_plot_id)
+        by_plot.setdefault(key, []).append(responses[r.run_id])
+        plot_htc[key] = r.factor_values[htc_factor.name]
     plot_ids = sorted(by_plot.keys())
     plot_means = {pid: sum(vals) / len(vals) for pid, vals in by_plot.items()}
     ss_plots = sum(
@@ -678,8 +683,9 @@ def _compute_split_plot_anova(
         df=df_wp_error, ss=ss_wp_error, ms=ms_wp_error,
     ))
 
-    # Subplot main effects + HTC×subplot interactions
+    # Subplot main effects, then the two-factor interactions below
     ss_subplot_terms = 0.0
+    df_subplot_terms = 0
     for fname in subplot_names:
         levels = sorted({r.factor_values[fname] for r in valid_runs}, key=_numeric_sort_key)
         df_f = max(0, len(levels) - 1)
@@ -691,52 +697,48 @@ def _compute_split_plot_anova(
                 ss_f += len(vals) * (sum(vals) / len(vals) - grand_mean) ** 2
         ms_f = ss_f / df_f if df_f > 0 else 0.0
         ss_subplot_terms += ss_f
+        df_subplot_terms += df_f
         rows.append(AnovaRow(
             source=fname, df=df_f, ss=ss_f, ms=ms_f,
         ))
 
-    # HTC × each-subplot interaction
-    for fname in subplot_names:
-        if df_htc <= 0:
-            continue
-        levels_a = sorted({r.factor_values[htc_factor.name] for r in valid_runs}, key=_numeric_sort_key)
-        levels_b = sorted({r.factor_values[fname] for r in valid_runs}, key=_numeric_sort_key)
-        ss_ab_total = 0.0
-        for la in levels_a:
-            for lb in levels_b:
-                cell = [responses[r.run_id] for r in valid_runs
-                        if r.factor_values[htc_factor.name] == la
-                        and r.factor_values[fname] == lb]
-                if cell:
-                    ss_ab_total += len(cell) * (sum(cell) / len(cell) - grand_mean) ** 2
+    # Two-factor interactions: HTC × each subplot factor, then every pair
+    # of subplot factors. All of them are within-whole-plot contrasts, so
+    # they belong to the subplot stratum; leaving one out would pour its
+    # SS (and df) into Subplot Error. Higher-order interactions stay pooled
+    # into Subplot Error.
+    pairs: list[tuple[str, str]] = []
+    if df_htc > 0:
+        pairs.extend((htc_factor.name, fname) for fname in subplot_names)
+    pairs.extend(combinations(subplot_names, 2))
 
-        ss_a = sum(
-            sum(1 for r in valid_runs if r.factor_values[htc_factor.name] == la)
-            * (htc_means[la] - grand_mean) ** 2
-            for la in levels_a
+    def _ss_by(names: tuple[str, ...]) -> float:
+        cells: dict[tuple[str, ...], list[float]] = {}
+        for r in valid_runs:
+            cells.setdefault(
+                tuple(r.factor_values[n_] for n_ in names), [],
+            ).append(responses[r.run_id])
+        return sum(
+            len(v) * (sum(v) / len(v) - grand_mean) ** 2 for v in cells.values()
         )
-        ss_b_levels = {}
-        for lb in levels_b:
-            vals = [responses[r.run_id]
-                    for r in valid_runs if r.factor_values[fname] == lb]
-            ss_b_levels[lb] = (
-                len(vals) * (sum(vals) / len(vals) - grand_mean) ** 2 if vals else 0.0
-            )
-        ss_b = sum(ss_b_levels.values())
 
-        ss_int = max(0.0, ss_ab_total - ss_a - ss_b)
-        df_int = df_htc * max(0, len(levels_b) - 1)
+    for fa, fb in pairs:
+        n_a = len({r.factor_values[fa] for r in valid_runs})
+        n_b = len({r.factor_values[fb] for r in valid_runs})
+        ss_int = max(0.0, _ss_by((fa, fb)) - _ss_by((fa,)) - _ss_by((fb,)))
+        df_int = (n_a - 1) * (n_b - 1)
         ms_int = ss_int / df_int if df_int > 0 else 0.0
         ss_subplot_terms += ss_int
+        df_subplot_terms += df_int
         rows.append(AnovaRow(
-            source=f"{htc_factor.name}*{fname}",
+            source=f"{fa}*{fb}",
             df=df_int, ss=ss_int, ms=ms_int,
         ))
 
     # Subplot error = total residual after removing whole-plot stratum
     # plus subplot terms.
     ss_sp_error = max(0.0, ss_total - ss_plots - ss_subplot_terms)
-    df_sp_error = max(0, n - 1 - df_plots - sum(r.df for r in rows[2:]))  # skip HTC + WP-error rows
+    df_sp_error = max(0, n - 1 - df_plots - df_subplot_terms)
     ms_sp_error = ss_sp_error / df_sp_error if df_sp_error > 0 else 0.0
 
     # F-tests for subplot terms

@@ -156,6 +156,26 @@ Banned: attribute access, function calls, imports.
 | `out_directory`       | string | `"results"`        | Where `run_*.json` go. |
 | `processed_directory` | string | `out_directory`    | Where plots / CSVs go. |
 
+### Split-plot designs (`split_plot`)
+
+Exactly one factor has `"role": "whole_plot"`: the hard-to-change factor,
+set once per whole plot. Each of its levels gets `whole_plot_replicates`
+whole plots, and every combination of the other (subplot) factors is run
+inside each whole plot.
+
+- **Run order.** The order of the whole plots is shuffled, then the order
+  of the runs inside each whole plot; `--seed` makes both repeatable. The
+  runs of one whole plot always stay together. With `block_count` above 1,
+  blocks run in order and the shuffling happens inside each block.
+- **Whole-plot ids.** Every whole plot has its own `whole_plot_id`, unique
+  across blocks: with 4 whole plots per block, block 2's are 5 to 8.
+- **ANOVA.** The whole-plot factor is tested against Whole-Plot Error
+  (between whole plots under the same level). Every subplot factor, every
+  whole-plot x subplot interaction and every subplot x subplot interaction
+  is tested against Subplot Error. Interactions of three or more factors
+  are pooled into Subplot Error, and with `block_count` above 1 the
+  difference between blocks is part of Whole-Plot Error.
+
 ## `runner`
 
 | Key            | Type   | Default       | Notes |
