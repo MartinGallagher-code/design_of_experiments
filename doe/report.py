@@ -22,6 +22,7 @@ from .models import (
     AliasEntry,
 )
 from .analysis import analyze, _load_all_results, _compute_main_effects
+from .optimize import lack_of_fit_p, model_quality
 from .rsm import fit_rsm
 
 
@@ -265,13 +266,15 @@ def _run_optimization(
         best_value = responses[best_run.run_id]
 
         # RSM models
-        rsm_linear = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors, model_type="linear")
+        rsm_linear = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors,
+                             model_type="linear", direction=direction)
         rsm_quad = None
         n_factors = len(matrix.factor_names)
         n_quad_terms = 1 + n_factors + n_factors * (n_factors - 1) // 2 + n_factors
         if len(valid_runs) >= n_quad_terms + 1:
             try:
-                rsm_quad = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors, model_type="quadratic")
+                rsm_quad = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors,
+                                   model_type="quadratic", direction=direction)
             except Exception:
                 pass
 
@@ -283,16 +286,9 @@ def _run_optimization(
         total_abs = sum(abs(e.main_effect) for e in effects) or 1.0
         importance = [(e.factor_name, e.main_effect, abs(e.main_effect) / total_abs * 100) for e in effects]
 
-        # R² quality
-        r2 = best_model.r_squared
-        if r2 > 0.9:
-            quality = "Excellent fit — surface predictions are reliable."
-        elif r2 > 0.7:
-            quality = "Good fit — general trends are captured, some noise remains."
-        elif r2 > 0.5:
-            quality = "Moderate fit — use predictions directionally, not precisely."
-        else:
-            quality = "Weak fit — consider adding center points or using a different design."
+        # Model quality: R², overridden by significant lack of fit
+        lof_p = lack_of_fit_p(best_model, valid_runs, responses, matrix.factor_names)
+        quality = model_quality(best_model.r_squared, lof_p)
 
         results.append({
             "response_name": resp.name,

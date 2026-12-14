@@ -233,7 +233,9 @@ def main() -> None:
     opt = subparsers.add_parser("optimize", help="Recommend optimal factor settings from results")
     opt.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
     opt.add_argument("--results-dir", default=None, help="Override out_directory from config")
-    opt.add_argument("--response", default=None, help="Optimize for a specific response (default: all)")
+    opt.add_argument("--response", default=None,
+                     help="Optimize for a specific response (default: all); "
+                          "applies to --steepest too, not to --multi")
     opt.add_argument("--partial", action="store_true", help="Analyze only completed runs, skipping missing results")
     opt.add_argument("--multi", action="store_true", help="Multi-objective optimization using desirability functions")
     opt.add_argument("--steepest", action="store_true", help="Show steepest ascent/descent pathway")
@@ -936,9 +938,15 @@ def _run_optimize(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
     if args.steepest:
         from doe.analysis import _load_all_results, _coerce_response_value
         from doe.rsm import fit_rsm, steepest_ascent as _steepest
+        targets = list(cfg.responses)
+        if args.response:
+            targets = [r for r in cfg.responses if r.name == args.response]
+            if not targets:
+                print(f"Error: response '{args.response}' not found in config.")
+                return
         results_dir = _resolve_results_dir(cfg, args.results_dir)
         all_data = _load_all_results(matrix.runs, results_dir, partial=args.partial)
-        for resp in cfg.responses:
+        for resp in targets:
             responses = {}
             for run in matrix.runs:
                 data = all_data.get(run.run_id, {})
@@ -964,6 +972,11 @@ def _run_optimize(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
                 print(f"{pt['predicted_value']:>14.4f}")
     elif args.multi:
         from doe.optimize import multi_objective
+        if args.response:
+            # Desirability combines every response; one alone has nothing
+            # to trade off, so --response is not applied here.
+            print(f"Note: --response {args.response} does not apply to --multi, "
+                  "which combines every response; it is ignored.")
         results_dir = _resolve_results_dir(cfg, args.results_dir)
         multi_objective(matrix, cfg, results_dir=results_dir, partial=args.partial)
     else:
