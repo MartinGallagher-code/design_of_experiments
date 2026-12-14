@@ -49,6 +49,7 @@ CASES = [
     ("screening", 4, 0, 8, "fractional_factorial"),     # 2^(4-1), resolution IV
     ("screening", 3, 0, 8, "fractional_factorial"),     # the full 2^3
     ("screening", 5, 1, 32, "fractional_factorial"),    # 2^(5-1), resolution V
+    ("screening", 11, 0, 40, "fractional_factorial"),   # 2^(11-6), resolution IV
     ("screening", 7, 0, 8, "plackett_burman"),          # saturated, 8 runs
     ("screening", 7, 0, 4, "plackett_burman"),          # over budget
     ("screening", 11, 0, 12, "plackett_burman"),
@@ -98,6 +99,25 @@ def test_cases_cover_every_operation_suggest_can_pick():
         "central_composite", "definitive_screening", "full_factorial",
         "latin_hypercube",
     }
+
+
+def test_eleven_factors_budget_forty_picks_32_run_resolution_iv(monkeypatch,
+                                                               capsys):
+    # DOE-026: the foldover construction puts 11 factors at Resolution IV in
+    # 32 runs (the capped search alone needed 512), so a 40-run budget fits.
+    assert _fractional_factorial_matrix(11, 4, max_runs=40).shape == (32, 11)
+    rec = suggest(11, 1, 40, "screening")
+    assert (rec.operation, rec.estimated_runs, rec.min_resolution) == (
+        "fractional_factorial", 32, 4)
+    assert not rec.over_budget
+    text = " ".join(rec.rationale)
+    assert "Resolution IV" in text
+    assert "Resolution III" not in text
+
+    _run(monkeypatch, ["suggest", "--factors", "11", "--budget", "40"])
+    out = capsys.readouterr().out
+    assert "operation        : fractional_factorial" in out
+    assert "estimated runs   : 32" in out
 
 
 def test_box_behnken_three_factors_is_fifteen_runs():

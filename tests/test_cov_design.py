@@ -217,23 +217,23 @@ def test_alias_score_delegates():
 # ---------------------------------------------------------------------------
 
 def test_fractional_factorial_alias_info_list(monkeypatch):
-    """Lines 442-443: fracfact_aliasing returning a list is stored directly."""
-    import pyDOE3
+    """An alias map returned as a bare list is stored directly."""
+    from doe import aliasing
 
-    monkeypatch.setattr(pyDOE3, "fracfact_aliasing", lambda mat: ["a=bcd", "b=acd"])
+    monkeypatch.setattr(aliasing, "fracfact_alias_map", lambda mat: ["a=bcd", "b=acd"])
     cfg = _cfg([Factor(n, ["1", "2"]) for n in "ABCD"], "fractional_factorial")
     _fractional_factorial(cfg)
     assert cfg._alias_structure == ["a=bcd", "b=acd"]
 
 
 def test_fractional_factorial_alias_info_raises(monkeypatch):
-    """Lines 444-445: an exception in alias analysis is swallowed."""
-    import pyDOE3
+    """An exception in alias analysis is swallowed."""
+    from doe import aliasing
 
     def boom(_mat):
         raise RuntimeError("alias analysis failed")
 
-    monkeypatch.setattr(pyDOE3, "fracfact_aliasing", boom)
+    monkeypatch.setattr(aliasing, "fracfact_alias_map", boom)
     cfg = _cfg([Factor(n, ["1", "2"]) for n in "ABCD"], "fractional_factorial")
     runs = _fractional_factorial(cfg)
     assert cfg._alias_structure is None

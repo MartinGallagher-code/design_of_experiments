@@ -339,7 +339,79 @@ def _best_generator_choice(
         if key < best_key:
             best_key = key
             best_combo = combo
+
+    # The capped search above misses good designs once the pool is large
+    # (11 factors at Resolution IV need 32 runs, but none of the first 200
+    # combinations of 26 interactions is Resolution IV). The textbook
+    # constructions below reach the highest resolution these runs allow;
+    # they replace the searched choice only when strictly better, so every
+    # design the search already got right is unchanged.
+    constructed = _resolution_generators(base_letters, n_extra)
+    if constructed is not None:
+        mat = pyDOE3.fracfact(" ".join(list(base_letters) + constructed))
+        if _resolution_diagnostics(mat[:, :n_factors]) < best_key:
+            return constructed
     return list(best_combo)
+
+
+# Generators for the largest Resolution-V fraction in 512 runs (23 factors,
+# 9 base factors): each is a bitmask over the base factors (bit i = letter i).
+# The lexicographic greedy search in _resolution_v_columns reaches the
+# known maxima for 16-256 runs (5, 6, 8, 11, 17 factors) but only 22 here.
+_RES_V_512 = (472, 305, 223, 195, 102, 330, 63, 171, 182, 470, 314, 445, 241, 420)
+
+
+def _resolution_v_columns(k: int) -> list[int]:
+    """Generator bitmasks for a large Resolution-V fraction on *k* base factors.
+
+    Resolution V means no defining word shorter than five letters: no four or
+    fewer columns (base factors included) multiply to the identity. Columns
+    are added greedily in increasing bitmask order while that holds, which
+    gives the maximum number of factors for 16 to 256 runs; 512 runs use
+    the stored maximum set; larger designs keep the greedy set, which may
+    need one doubling more than the theoretical minimum.
+    """
+    if k == 9:
+        return list(_RES_V_512)
+    chosen = [1 << i for i in range(k)]
+    s1 = set(chosen)
+    s2 = {a ^ b for a, b in itertools.combinations(chosen, 2)}
+    s3 = {a ^ b ^ c for a, b, c in itertools.combinations(chosen, 3)}
+    extras: list[int] = []
+    for v in range(1, 1 << k):
+        if bin(v).count("1") < 4 or v in s1 or v in s2 or v in s3:
+            continue
+        s3 |= {v ^ x for x in s2}
+        s2 |= {v ^ x for x in s1}
+        s1.add(v)
+        extras.append(v)
+    return extras
+
+
+def _resolution_generators(base_letters: list[str], n_extra: int) -> list[str] | None:
+    """Generators giving the highest resolution *n_extra* added factors allow.
+
+    Returns Resolution-V generators when the 2^k runs hold that many factors
+    at Resolution V, otherwise Resolution-IV generators when they hold them at
+    Resolution IV, otherwise ``None``. Resolution IV uses the foldover
+    construction: base factors plus odd-weight interactions (three letters or
+    more, longest first). No three odd-weight columns multiply to the
+    identity, so every 2^k-run design holds up to 2^(k-1) factors at
+    Resolution IV, the textbook maximum.
+    """
+    k = len(base_letters)
+    v_cols = _resolution_v_columns(k)
+    if n_extra <= len(v_cols):
+        return ["".join(base_letters[i] for i in range(k) if v >> i & 1)
+                for v in v_cols[:n_extra]]
+    if k + n_extra > 2 ** (k - 1):
+        return None
+    odd = [
+        "".join(combo)
+        for r in range(k if k % 2 else k - 1, 2, -2)
+        for combo in itertools.combinations(base_letters, r)
+    ]
+    return odd[:n_extra]
 
 
 def _design_resolution(coded_design: np.ndarray) -> int:
@@ -458,7 +530,7 @@ def _fractional_factorial_matrix(
 
 def _fractional_factorial(cfg: DOEConfig) -> list[ExperimentRun]:
     try:
-        import pyDOE3
+        import pyDOE3  # noqa: F401  (availability check)
     except ImportError:
         raise ImportError(
             "pyDOE3 is required for Fractional Factorial designs. "
@@ -473,7 +545,8 @@ def _fractional_factorial(cfg: DOEConfig) -> list[ExperimentRun]:
 
     # Compute alias structure
     try:
-        alias_info = pyDOE3.fracfact_aliasing(matrix)
+        from .aliasing import fracfact_alias_map
+        alias_info = fracfact_alias_map(matrix)
         if isinstance(alias_info, tuple) and len(alias_info) >= 1:
             # alias_info may be (alias_map, alias_vectors) or just alias_map
             cfg._alias_structure = alias_info[0] if isinstance(alias_info[0], list) else list(alias_info[0])

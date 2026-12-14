@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.3] — 2026-12-14
+
+Fractional factorials use the fewest runs the requested resolution allows,
+and Plackett-Burman alias notes say when the aliasing is full (shared_tools
+ticket DOE-026).
+
+### Fixed
+
+- `fractional_factorial` with `min_resolution` (`--resolution`) missed small
+  designs: its generator search tried only the first 200 combinations of
+  interactions, so 11 factors at Resolution IV took 512 runs where 32 do, and
+  15 factors took 8192 runs and about 6 s. When that search falls short, the
+  textbook constructions now supply the generators: the foldover
+  construction (odd-length interactions) puts up to 2^(k-1) factors in 2^k
+  runs at Resolution IV, and a Resolution-V set reaches the known maxima of
+  5, 6, 8, 11, 17 and 23 factors in 16 to 512 runs. Resolution IV now takes
+  32 runs for 9-16 factors (was 128 to 16384); Resolution V takes 128 runs
+  for 10-11 factors (was 256-512) and 256 for 12 (was 1024). Designs the search
+  already got right are unchanged, which covers every shipped template; 16
+  factors without a minimum resolution move from a Resolution-III to a
+  Resolution-IV design in the same 32 runs.
+- The alias map stored with a fractional factorial is computed with bit
+  patterns instead of pyDOE3's column products: the same map, but a
+  15-factor design now builds in about 0.05 s instead of 5 s.
+- The Plackett-Burman alias note always said main effects are "partially
+  correlated" with two-factor interactions. The 8- and 16-run designs are
+  regular fractions, where they are fully aliased; the note now says so,
+  says "partially correlated" for 12 and 20 runs, both for 24 runs, and
+  "clear" for the 4-run design with two factors.
+- `doe suggest` and `doe init` build their fractional factorials through the
+  same search, so they now find these smaller designs too: 11 factors with
+  `--budget 40` get a 32-run Resolution-IV fractional factorial instead of a
+  Plackett-Burman design.
+
 ## [0.8.2] — 2026-12-14
 
 `doe suggest` and `doe init` report the designs they build (shared_tools
