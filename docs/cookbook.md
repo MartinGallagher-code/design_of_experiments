@@ -223,7 +223,11 @@ Mixture-style sum cap, conditional cap, etc.:
 ]
 ```
 
-`doe generate` prints how many runs were filtered. Constraint
+`doe generate` prints how many runs were filtered. `doe next-batch`,
+`doe augment` and `doe optimize` apply the same constraints, so a cap added
+after the first runs keeps every later proposal inside it, and an
+expression may name a fixed factor (`"block_kb * queue_depth * jobs <=
+65536"` with `jobs` in `fixed_factors`). Constraint
 expressions parse with an AST allow-list (arithmetic / comparisons /
 boolean logic / membership only — no attribute access or imports).
 

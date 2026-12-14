@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] — 2026-12-14
+
+Constraints apply to every command that proposes runs, and may name fixed
+factors (shared_tools ticket DOE-019).
+
+### Fixed
+
+- `doe next-batch`, `doe augment` and `doe optimize` ignored `constraints`:
+  only `doe generate` applied them. With block_kb, queue_depth and a fixed
+  jobs = 15 under a 64 MiB in-flight cap, `next-batch --strategy explore`
+  proposed block_kb 839 at queue_depth 51, about 640 MiB in flight.
+  - `next-batch` drops a proposed run that breaks a constraint, says how many
+    it dropped, and asks the strategy again (a larger draw each round, a new
+    seed for `bayesian` and `multi_objective`) until the batch is full; if it
+    cannot fill it, it says how many runs are missing. `refine` centres on
+    the best feasible run measured and redraws an infeasible run; `explore`
+    picks the farthest feasible candidate; `model_guided` proposes the
+    surface's optimum within the constraints.
+  - `augment --type d_optimal` chooses only feasible candidates; fold-over,
+    star and centre runs that break a constraint are dropped and counted
+    (`n_infeasible_dropped` in the design's metadata).
+  - `optimize` searches only the feasible region. When the unconstrained
+    optimum breaks a constraint it prints `Surface optimum within the
+    constraints` with the best feasible point (found by sampling the coded
+    box and a pattern search along the axes and diagonals) and a note naming
+    the constraint and the unconstrained settings. `--multi` recommends only
+    feasible settings and notes when an infeasible point scored higher;
+    `--steepest` stops the path at the first step that would break one.
+  - With a factor of more than two levels coded by its levels (0.7.7), the
+    constrained search runs at every combination of those levels, testing
+    each point's full settings (levels included), and skips a combination
+    at which no point satisfies the constraints.
+- A constraint naming a fixed factor failed with "references unknown
+  factor". Fixed factors are now bound when constraints are evaluated (the
+  fixed value wins where a name is both varied and fixed, as in the runner).
+
 ## [0.7.10] — 2026-12-14
 
 `doe augment` star points are rotatable over the numeric factors only and

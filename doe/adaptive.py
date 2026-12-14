@@ -12,7 +12,8 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field, asdict
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Callable, cast
+from collections.abc import Mapping
 
 import numpy as np
 
@@ -163,42 +164,65 @@ def plan_next_batch(
     rng = np.random.default_rng(seed)
     max_run_id = max(r.run_id for r in matrix.runs)
 
-    if adaptive_cfg.strategy == "refine":
-        new_runs = _refine_strategy(
-            valid_runs, responses, cfg, matrix, adaptive_cfg.batch_size, rng, max_run_id,
-            direction=resp.optimize,
-        )
-    elif adaptive_cfg.strategy == "explore":
-        new_runs = _explore_strategy(
-            valid_runs, cfg, matrix, adaptive_cfg.batch_size, rng, max_run_id,
-        )
-    elif adaptive_cfg.strategy == "model_guided":
-        new_runs = _model_guided_strategy(
-            valid_runs, responses, resp, cfg, matrix,
-            adaptive_cfg.batch_size, rng, max_run_id,
-        )
-    elif adaptive_cfg.strategy == "bayesian":
-        new_runs = _bayesian_strategy(
-            valid_runs, responses, resp, cfg, matrix,
-            adaptive_cfg.batch_size, max_run_id, seed=seed,
-        )
-    elif adaptive_cfg.strategy == "multi_objective":
-        new_runs = _multi_objective_strategy(
-            valid_runs, results_dir, cfg, matrix,
-            adaptive_cfg.batch_size, max_run_id, seed=seed,
-        )
-    else:  # balanced
-        half = adaptive_cfg.batch_size // 2
+    from .constraints import feasibility_check
+    feasible = feasibility_check(list(cfg.constraints or []), cfg.fixed_factors)
+
+    def propose(
+        n: int, first_id: int, attempt_seed: int | None,
+    ) -> list[ExperimentRun]:
+        """``n`` runs from the chosen strategy, numbered after ``first_id``."""
+        if adaptive_cfg.strategy == "refine":
+            return _refine_strategy(
+                valid_runs, responses, cfg, matrix, n, rng, first_id,
+                direction=resp.optimize, feasible=feasible,
+            )
+        if adaptive_cfg.strategy == "explore":
+            return _explore_strategy(
+                valid_runs, cfg, matrix, n, rng, first_id, feasible=feasible,
+            )
+        if adaptive_cfg.strategy == "model_guided":
+            return _model_guided_strategy(
+                valid_runs, responses, resp, cfg, matrix, n, rng, first_id,
+            )
+        if adaptive_cfg.strategy == "bayesian":
+            return _bayesian_strategy(
+                valid_runs, responses, resp, cfg, matrix,
+                n, first_id, seed=attempt_seed,
+            )
+        if adaptive_cfg.strategy == "multi_objective":
+            return _multi_objective_strategy(
+                valid_runs, results_dir, cfg, matrix,
+                n, first_id, seed=attempt_seed,
+            )
+        # balanced
+        half = n // 2
         refine_n = max(1, half)
-        explore_n = max(1, adaptive_cfg.batch_size - refine_n)
-        new_runs = _refine_strategy(
-            valid_runs, responses, cfg, matrix, refine_n, rng, max_run_id,
-            direction=resp.optimize,
+        explore_n = max(1, n - refine_n)
+        runs = _refine_strategy(
+            valid_runs, responses, cfg, matrix, refine_n, rng, first_id,
+            direction=resp.optimize, feasible=feasible,
         )
-        max_id_after = max((r.run_id for r in new_runs), default=max_run_id)
-        new_runs.extend(_explore_strategy(
+        max_id_after = max((r.run_id for r in runs), default=first_id)
+        runs.extend(_explore_strategy(
             valid_runs, cfg, matrix, explore_n, rng, max_id_after,
+            feasible=feasible,
         ))
+        return runs
+
+    new_runs = propose(adaptive_cfg.batch_size, max_run_id, seed)
+    n_infeasible = 0
+    if feasible is not None:
+        new_runs, n_infeasible = _feasible_batch(
+            propose, new_runs, feasible, adaptive_cfg.batch_size, max_run_id, seed,
+        )
+        if n_infeasible:
+            print(
+                f"Constraints removed {n_infeasible} proposed run(s) that broke them; "
+                f"{len(new_runs)} feasible run(s) kept"
+                + (" (replacements drawn)." if len(new_runs) == adaptive_cfg.batch_size
+                   else f" (no feasible replacement found for the other "
+                        f"{adaptive_cfg.batch_size - len(new_runs)}).")
+            )
 
     state.completed_phases.append({
         "phase": state.phase,
@@ -218,10 +242,55 @@ def plan_next_batch(
             "n_total_runs": len(new_runs),
             "phase": state.phase,
             "strategy": adaptive_cfg.strategy,
+            "n_infeasible_dropped": n_infeasible,
         },
     )
 
     return new_matrix, state
+
+
+# How many more times plan_next_batch asks a strategy for runs to replace
+# the ones a constraint dropped, and the most it asks for at once.
+_MAX_REPLACEMENT_ROUNDS = 8
+_MAX_REPLACEMENT_FACTOR = 64
+
+
+def _feasible_batch(
+    propose: Callable[[int, int, int | None], list[ExperimentRun]],
+    proposed: list[ExperimentRun],
+    feasible: Callable[[Mapping[str, str]], bool],
+    batch_size: int,
+    max_run_id: int,
+    seed: int | None,
+) -> tuple[list[ExperimentRun], int]:
+    """Drop the proposed runs that break a constraint and ask the strategy
+    for replacements, a larger draw each round, until the batch is full or
+    the rounds run out. Returns the feasible runs, numbered after
+    ``max_run_id``, and how many proposed runs were dropped.
+
+    A seeded strategy (bayesian, multi_objective) is given a different seed
+    each round, so it does not propose the same runs again.
+    """
+    kept = [r for r in proposed if feasible(r.factor_values)]
+    n_dropped = len(proposed) - len(kept)
+    # The balanced strategy proposes two runs for a batch of one.
+    batch_size = max(batch_size, len(proposed))
+    for attempt in range(1, _MAX_REPLACEMENT_ROUNDS + 1):
+        if len(kept) >= batch_size:
+            break
+        missing = batch_size - len(kept)
+        n_ask = min(missing * 2 ** attempt, batch_size * _MAX_REPLACEMENT_FACTOR)
+        attempt_seed = None if seed is None else seed + attempt
+        for run in propose(n_ask, max_run_id, attempt_seed):
+            # A strategy that always proposes its model optimum would add it
+            # again each round: a replacement must be a new setting.
+            if (len(kept) < batch_size and feasible(run.factor_values)
+                    and all(run.factor_values != k.factor_values for k in kept)):
+                kept.append(run)
+    kept = kept[:batch_size]
+    for offset, run in enumerate(kept, start=1):
+        run.run_id = max_run_id + offset
+    return kept, n_dropped
 
 
 def _fitted_effects(
@@ -804,7 +873,9 @@ def _model_guided_strategy(
     opt_runs: list[ExperimentRun] = []
     try:
         opt = optimize_surface(model, factor_names, cfg.factors,
-                               direction=resp.optimize)
+                               direction=resp.optimize,
+                               constraints=list(cfg.constraints or []),
+                               fixed_factors=cfg.fixed_factors)
         optimal_settings = opt.get("optimal_settings")
         # The same rule as `doe optimize`: a point is the model's optimum
         # only if optimize_surface accepted it.
@@ -951,17 +1022,25 @@ def _refine_strategy(
     rng: np.random.Generator,
     start_run_id: int,
     direction: str = "maximize",
+    feasible: Callable[[Mapping[str, str]], bool] | None = None,
 ) -> list[ExperimentRun]:
     """Generate new runs near the current best observed region.
 
     The best run is the one with the largest response when ``direction``
     is ``"maximize"`` (the default, as for a response that gives no
     ``optimize``) and the smallest when it is ``"minimize"``.
+
+    With ``feasible`` (the config's constraints), the best run is the best
+    of those that satisfy them (of all, if none does), and each new run is
+    redrawn, up to ``_REDRAWS`` times, until it satisfies them; one that
+    never does is returned anyway, for ``plan_next_batch`` to drop and
+    replace.
     """
-    from .rsm import _factor_range, _format_factor_value
     pick = min if direction == "minimize" else max
-    best_run_id = pick(responses, key=lambda rid: responses[rid])
-    best_run = next(r for r in valid_runs if r.run_id == best_run_id)
+    centres = valid_runs
+    if feasible is not None:
+        centres = [r for r in valid_runs if feasible(r.factor_values)] or valid_runs
+    best_run = pick(centres, key=lambda r: responses[r.run_id])
 
     factor_names = matrix.factor_names
     runs = []
@@ -969,32 +1048,51 @@ def _refine_strategy(
 
     for _ in range(batch_size):
         run_id += 1
-        factor_values = {}
-        for fname in factor_names:
-            factor = next(f for f in cfg.factors if f.name == fname)
-            best_val_str = best_run.factor_values[fname]
-
-            if factor.type in ("continuous", "ordinal"):
-                try:
-                    # The factor's whole range, lowest level to highest.
-                    low, high = _factor_range(factor)
-                    best_val = float(best_val_str)
-                    # Perturb within ±25% of original range, centered on best
-                    half_range = (high - low) * 0.25
-                    new_low = max(low, best_val - half_range)
-                    new_high = min(high, best_val + half_range)
-                    new_val = rng.uniform(new_low, new_high)
-                    factor_values[fname] = _format_factor_value(factor, new_val)
-                    continue
-                except ValueError:
-                    pass
-
-            # Categorical: keep best value
-            factor_values[fname] = best_val_str
-
+        for _draw in range(_REDRAWS):
+            factor_values = _refine_draw(best_run, factor_names, cfg, rng)
+            if feasible is None or feasible(factor_values):
+                break
         runs.append(ExperimentRun(run_id=run_id, block_id=1, factor_values=factor_values))
 
     return runs
+
+
+# How many times a sampling strategy redraws a run that breaks a constraint.
+_REDRAWS = 50
+
+
+def _refine_draw(
+    best_run: ExperimentRun,
+    factor_names: list[str],
+    cfg: DOEConfig,
+    rng: np.random.Generator,
+) -> dict[str, str]:
+    """One refine run: each numeric factor drawn within a quarter of its
+    range of the best run's setting, each categorical kept at it."""
+    from .rsm import _factor_range, _format_factor_value
+    factor_values: dict[str, str] = {}
+    for fname in factor_names:
+        factor = next(f for f in cfg.factors if f.name == fname)
+        best_val_str = best_run.factor_values[fname]
+
+        if factor.type in ("continuous", "ordinal"):
+            try:
+                # The factor's whole range, lowest level to highest.
+                low, high = _factor_range(factor)
+                best_val = float(best_val_str)
+                # Perturb within ±25% of original range, centered on best
+                half_range = (high - low) * 0.25
+                new_low = max(low, best_val - half_range)
+                new_high = min(high, best_val + half_range)
+                new_val = rng.uniform(new_low, new_high)
+                factor_values[fname] = _format_factor_value(factor, new_val)
+                continue
+            except ValueError:
+                pass
+
+        # Categorical: keep best value
+        factor_values[fname] = best_val_str
+    return factor_values
 
 
 def _explore_strategy(
@@ -1004,8 +1102,14 @@ def _explore_strategy(
     batch_size: int,
     rng: np.random.Generator,
     start_run_id: int,
+    feasible: Callable[[Mapping[str, str]], bool] | None = None,
 ) -> list[ExperimentRun]:
     """Generate space-filling runs that are distant from existing points.
+
+    With ``feasible`` (the config's constraints), each run is the candidate
+    farthest from the existing points among those that satisfy them; if no
+    candidate does, the farthest is returned anyway, for
+    ``plan_next_batch`` to drop and replace.
 
     A numeric factor is scaled to 0..1 over its whole range, lowest level
     to highest (``rsm._factor_range``), both for the runs it has and for
@@ -1035,6 +1139,20 @@ def _explore_strategy(
 
     existing_arr = np.array(existing_points)
 
+    def decode(candidate: np.ndarray) -> dict[str, str]:
+        factor_values = {}
+        for j, fname in enumerate(factor_names):
+            factor = next(f for f in cfg.factors if f.name == fname)
+            try:
+                low, high = _factor_range(factor)
+                val = low + candidate[j] * (high - low)
+                factor_values[fname] = _format_factor_value(factor, val)
+            except ValueError:
+                idx = int(candidate[j] * len(factor.levels))
+                idx = min(idx, len(factor.levels) - 1)
+                factor_values[fname] = factor.levels[idx]
+        return factor_values
+
     runs = []
     run_id = start_run_id
     n_candidates = max(100, batch_size * 20)
@@ -1049,21 +1167,15 @@ def _explore_strategy(
             np.sqrt(np.sum((candidates[:, np.newaxis, :] - existing_arr[np.newaxis, :, :]) ** 2, axis=2)),
             axis=1,
         )
-        best_idx = np.argmax(min_dists)
+        best_idx = int(np.argmax(min_dists))
+        factor_values = decode(candidates[best_idx])
+        if feasible is not None and not feasible(factor_values):
+            for idx in np.argsort(-min_dists):
+                values = decode(candidates[idx])
+                if feasible(values):
+                    best_idx, factor_values = int(idx), values
+                    break
         best_candidate = candidates[best_idx]
-
-        # Decode to factor values
-        factor_values = {}
-        for j, fname in enumerate(factor_names):
-            factor = next(f for f in cfg.factors if f.name == fname)
-            try:
-                low, high = _factor_range(factor)
-                val = low + best_candidate[j] * (high - low)
-                factor_values[fname] = _format_factor_value(factor, val)
-            except ValueError:
-                idx = int(best_candidate[j] * len(factor.levels))
-                idx = min(idx, len(factor.levels) - 1)
-                factor_values[fname] = factor.levels[idx]
 
         runs.append(ExperimentRun(run_id=run_id, block_id=1, factor_values=factor_values))
         # Add new point to existing for subsequent distance calculations

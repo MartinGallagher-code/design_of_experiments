@@ -127,7 +127,7 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 
 ### Design generation
 - 14 design strategies: full-factorial, fractional factorial (with `--resolution N` to bump run count until the requested resolution is achievable), Plackett-Burman, Latin Hypercube, central composite, Box-Behnken, definitive screening, Taguchi, D-optimal (with interior-point candidate set), mixture simplex-lattice / centroid, linear / log sweep, **split-plot** with role-based whole-plot / subplot factors.
-- **Constraints**: filter generated runs through Python expressions like `"x + y <= 1"` parsed with an AST allow-list.
+- **Constraints**: keep every proposed run (`generate`, `next-batch`, `augment`, `optimize`) inside Python expressions like `"x + y <= 1"`, which may name fixed factors, parsed with an AST allow-list.
 - **Blocking & centre-point replication**: `block_count`, `replicate_center N` per block.
 - **Whole-number factors**: a factor with `"dtype": "int"`, or whole-number levels and no `dtype`, gets whole numbers everywhere doe computes a value: design middles, Latin hypercube samples, optima and next-batch points. `"dtype": "float"` keeps it continuous.
 - **Runner backends**: bash (`--format sh`), Python (`--format py`), parallel thread-pool (`--parallel N`), Slurm sbatch array (`--executor slurm` with full `--slurm-{partition,time,cpus-per-task,mem,max-concurrent}` plumbing).

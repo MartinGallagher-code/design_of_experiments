@@ -153,15 +153,28 @@ a response to minimise, and near the highest for one to maximise.
 
 ## `constraints`
 
-List of Python-syntax expression strings; runs that fail any constraint
-are filtered out at design-generation time.
+List of Python-syntax expression strings. A run is feasible only if every
+expression is true for its settings. An expression may name a fixed factor
+(`fixed_factors`) as well as a varied one; where a name is in both, the
+fixed value is used, as the runner passes it last.
 
 ```json
 "constraints": [
   "temperature + pressure <= 250",
-  "catalyst != 'A' or temperature <= 150"
+  "catalyst != 'A' or temperature <= 150",
+  "block_kb * queue_depth * jobs <= 65536"
 ]
 ```
+
+(Here `jobs` can be a fixed factor.) Every command that proposes runs
+applies them, including constraints added after the first design was run:
+
+| Command | What it does with a run that breaks a constraint |
+|---------|---------------------------------------------------|
+| `doe generate` | Drops it and prints how many were dropped. |
+| `doe next-batch` | Drops it and prints how many were dropped. `refine` centres on the best *feasible* run measured and redraws a run that breaks one; `explore` picks the farthest *feasible* candidate. Each strategy is then asked again, for a larger draw each time, until the batch is full; if it still is not, the message says how many runs are missing. |
+| `doe augment` | `d_optimal` chooses only feasible candidates. Fold-over, star and centre runs are fixed points with nothing to draw instead: those that break a constraint are dropped and the message says how many. |
+| `doe optimize` | Searches only the feasible region. When the unconstrained optimum breaks a constraint it says so, names the constraint and the unconstrained settings, and reports the best feasible point under `Surface optimum within the constraints`. `--multi` recommends only feasible settings and notes when an infeasible point had a higher desirability; `--steepest` stops the path at the first step that would break a constraint. |
 
 Allowed: arithmetic, comparisons, boolean logic, membership tests.
 Banned: attribute access, function calls, imports.
