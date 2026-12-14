@@ -10,13 +10,25 @@ from typing import Any, cast
 from .levels import format_level, is_whole_number
 from .models import DesignMatrix, DOEConfig, ExperimentRun, Factor
 from .analysis import _load_all_results, _compute_main_effects
-from .rsm import RSMModel, _factor_range, fit_rsm
+from .rsm import RSMModel, _build_design_matrix, _factor_range, fit_rsm
 
 
 def quadratic_term_count(n_factors: int) -> int:
     """The full quadratic model's terms: the intercept, one per factor, one per
     pair of factors and one squared term per factor."""
     return 1 + n_factors + n_factors * (n_factors - 1) // 2 + n_factors
+
+
+def quadratic_column_count(
+    runs: list[ExperimentRun], factor_names: list[str], factors: list[Factor],
+) -> int:
+    """The columns the quadratic fit of *runs* really has.
+
+    Counted from the model matrix ``fit_rsm`` builds, so any column it adds
+    beyond ``quadratic_term_count`` (a block or indicator column) counts too.
+    """
+    X, _ = _build_design_matrix(runs, factor_names, factors, model_type="quadratic")
+    return int(X.shape[1])
 
 
 def better_model(
@@ -41,14 +53,14 @@ def choose_model(
     """Fit the model ``doe optimize`` would use for one response.
 
     The linear model always; the quadratic one too when there is at least
-    one run more than it has terms (``quadratic_term_count``) and its fit
+    one run more than it has columns (``quadratic_column_count``) and its fit
     does not fail; then ``better_model`` picks between them. ``recommend``
     makes the same choice, so ``doe predict`` predicts from the surface
     ``doe optimize`` reports.
     """
     linear = fit_rsm(valid_runs, responses, factor_names, factors, model_type="linear")
     quadratic = None
-    if len(valid_runs) >= quadratic_term_count(len(factor_names)) + 1:
+    if len(valid_runs) >= quadratic_column_count(valid_runs, factor_names, factors) + 1:
         try:
             quadratic = fit_rsm(valid_runs, responses, factor_names, factors,
                                 model_type="quadratic")
@@ -78,8 +90,7 @@ def recommend(
     if response_name:
         target_responses = [r for r in cfg.responses if r.name == response_name]
         if not target_responses:
-            print(f"Error: response '{response_name}' not found in config.")
-            return
+            raise ValueError(f"response '{response_name}' not found in config.")
 
     for resp in target_responses:
         # Collect response values
@@ -126,7 +137,7 @@ def recommend(
         print()
 
         # 3. RSM prediction — quadratic (if enough data points)
-        n_quad_terms = quadratic_term_count(len(matrix.factor_names))
+        n_quad_terms = quadratic_column_count(valid_runs, matrix.factor_names, cfg.factors)
         rsm_quad = None
         if len(valid_runs) >= n_quad_terms + 1:
             try:

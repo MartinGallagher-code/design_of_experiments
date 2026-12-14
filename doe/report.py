@@ -54,6 +54,10 @@ def generate_report(
     partial: bool = False,
     filter_factors: list[str] | None = None,
     include_paths: list[str] | None = None,
+    no_plots: bool = False,
+    exclude_run_ids: list[int] | None = None,
+    fit_rsm: bool = True,
+    cv_folds: int | None = None,
 ) -> str:
     """Run analysis and generate a self-contained HTML report.
 
@@ -72,6 +76,12 @@ def generate_report(
         When True, skip missing result files and analyze only completed runs.
     filter_factors : list[str] | None
         When provided, restrict analysis to only the named factor(s).
+    no_plots : bool
+        When True, draw no plots and embed none (``doe analyze --no-plots``).
+    exclude_run_ids, fit_rsm, cv_folds
+        Passed to :func:`doe.analysis.analyze`, as ``doe analyze``'s
+        ``--filter-runs``, ``--no-rsm`` and ``--cv-folds`` set them; the
+        excluded runs are left out of the optimisation section too.
 
     Returns
     -------
@@ -79,7 +89,9 @@ def generate_report(
         The *output_path* that was written.
     """
     results_dir_resolved = results_dir or cfg.out_directory or "results"
-    report = analyze(matrix, cfg, results_dir=results_dir, no_plots=False, partial=partial, filter_factors=filter_factors)
+    report = analyze(matrix, cfg, results_dir=results_dir, no_plots=no_plots, partial=partial,
+                     filter_factors=filter_factors, exclude_run_ids=exclude_run_ids,
+                     fit_rsm=fit_rsm, cv_folds=cv_folds)
 
     # --- Encode plot images as base64 data URIs ---
     pareto_images: dict[str, str] = {}
@@ -93,7 +105,7 @@ def generate_report(
     # --- Collect RSM surface plot images ---
     rsm_images: dict[str, list[tuple[str, str]]] = {}  # resp_name -> [(label, data_uri)]
     processed_dir = cfg.processed_directory or results_dir_resolved
-    if os.path.isdir(processed_dir):
+    if not no_plots and os.path.isdir(processed_dir):
         import glob as _glob
         for resp in cfg.responses:
             safe = resp.name.replace("/", "_").replace(" ", "_")
@@ -108,14 +120,24 @@ def generate_report(
                     rsm_images[resp.name].append((label, _encode_image(rsm_path)))
 
     # --- Run optimization analysis ---
-    optimization_data = _run_optimization(matrix, cfg, results_dir_resolved, partial=partial)
+    excluded = set(exclude_run_ids or [])
+    opt_matrix = matrix
+    if excluded:
+        opt_matrix = DesignMatrix(
+            runs=[r for r in matrix.runs if r.run_id not in excluded],
+            factor_names=matrix.factor_names,
+            operation=matrix.operation,
+            metadata=matrix.metadata,
+        )
+    optimization_data = _run_optimization(opt_matrix, cfg, results_dir_resolved, partial=partial)
 
     # --- Build HTML sections ---
     plan_name = html.escape(str(cfg.metadata.get("name", "Unnamed Experiment")))
     plan_desc = html.escape(str(cfg.metadata.get("description", "")))
     timestamp = html.escape(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
-    header_html = _build_header(plan_name, plan_desc, timestamp, partial=partial)
+    header_html = _build_header(plan_name, plan_desc, timestamp, partial=partial,
+                                excluded_run_ids=sorted(excluded))
     design_summary_html = _build_design_summary(matrix, cfg)
     normal_images: dict[str, str] = {}
     for resp_name, path in report.normal_plot_paths.items():
@@ -174,12 +196,19 @@ def _encode_image(path: str) -> str:
     return f"data:image/png;base64,{data}"
 
 
-def _build_header(name: str, description: str, timestamp: str, partial: bool = False) -> str:
+def _build_header(name: str, description: str, timestamp: str, partial: bool = False,
+                  excluded_run_ids: list[int] | None = None) -> str:
     desc_block = f'<p class="description">{description}</p>' if description else ""
     partial_block = (
         '  <p style="color: #b8860b; font-weight: bold; margin-top: 8px;">'
         'Note: This is a partial analysis based on incomplete experiment data.</p>\n'
     ) if partial else ""
+    if excluded_run_ids:
+        partial_block += (
+            '  <p style="color: #b8860b; font-weight: bold; margin-top: 8px;">'
+            'Note: run IDs excluded from the analysis: '
+            f'{html.escape(", ".join(str(i) for i in excluded_run_ids))}.</p>\n'
+        )
     return (
         f'<header>\n'
         f'  <h1>{name}</h1>\n'
@@ -202,12 +231,29 @@ def _build_design_summary(matrix: DesignMatrix, cfg: DOEConfig) -> str:
         ftype = html.escape(f.type)
         flevels = html.escape(", ".join(f.levels))
         funit = html.escape(f.unit) if f.unit else "&mdash;"
+        fdesc = html.escape(f.description) if f.description else "&mdash;"
         factor_rows += (
             f"      <tr>"
             f"<td>{fname}</td>"
             f"<td>{ftype}</td>"
             f"<td class=\"mono\">{flevels}</td>"
             f"<td>{funit}</td>"
+            f"<td>{fdesc}</td>"
+            f"</tr>\n"
+        )
+
+    response_rows = ""
+    for r in cfg.responses:
+        rname = html.escape(r.name)
+        rgoal = html.escape(r.optimize)
+        runit = html.escape(r.unit) if r.unit else "&mdash;"
+        rdesc = html.escape(r.description) if r.description else "&mdash;"
+        response_rows += (
+            f"      <tr>"
+            f"<td>{rname}</td>"
+            f"<td>{rgoal}</td>"
+            f"<td>{runit}</td>"
+            f"<td>{rdesc}</td>"
             f"</tr>\n"
         )
 
@@ -223,9 +269,18 @@ def _build_design_summary(matrix: DesignMatrix, cfg: DOEConfig) -> str:
         '  </table>\n'
         '  <h3>Factor Details</h3>\n'
         '  <table class="data-table">\n'
-        '    <thead><tr><th>Name</th><th>Type</th><th>Levels</th><th>Unit</th></tr></thead>\n'
+        '    <thead><tr><th>Name</th><th>Type</th><th>Levels</th><th>Unit</th>'
+        '<th>Description</th></tr></thead>\n'
         '    <tbody>\n'
         f'{factor_rows}'
+        '    </tbody>\n'
+        '  </table>\n'
+        '  <h3>Responses</h3>\n'
+        '  <table class="data-table">\n'
+        '    <thead><tr><th>Name</th><th>Goal</th><th>Unit</th>'
+        '<th>Description</th></tr></thead>\n'
+        '    <tbody>\n'
+        f'{response_rows}'
         '    </tbody>\n'
         '  </table>\n'
         '  </div>\n'

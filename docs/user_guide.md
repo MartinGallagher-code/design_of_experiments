@@ -123,7 +123,7 @@ Useful flags:
 
 | Flag                  | What it does                                   |
 |-----------------------|------------------------------------------------|
-| `--session [PREFIX]`  | Each invocation writes results to a fresh `<out>/<PREFIX>-<TIMESTAMP>/` and updates `<out>/latest`. |
+| `--session [PREFIX]`  | Each invocation writes results to a fresh `<out>/<PREFIX>-<TIMESTAMP>/` (`-2`, `-3`, ... when that name is taken) and updates `<out>/latest`. |
 | `--parallel N`        | Emit a `ThreadPoolExecutor` runner with N concurrent workers. |
 | `--executor slurm`    | Emit an `sbatch --array` submission. Plus `--slurm-{partition,time,cpus-per-task,mem,max-concurrent}`. |
 | `--resolution N`      | For `fractional_factorial`: bump run count until at least Resolution N is achievable. |
@@ -240,7 +240,12 @@ doe calibrate --config config.json \
 ```
 
 Fits the simulator's free parameters (with bounds) to observed data via
-`scipy.optimize.minimize` and reports RMSE before/after.
+`scipy.optimize.minimize` and reports RMSE before/after. The run IDs in the
+observed results are matched against the design saved in the observed
+directory itself (every session holds a copy of `design_matrix.json`); if
+that directory has none, the design comes from `--results-dir`, the `latest`
+session or `out_directory`, as for `doe analyze`. Leave out `--observed` to
+calibrate against that results directory.
 
 ### Sharing & reproducing
 

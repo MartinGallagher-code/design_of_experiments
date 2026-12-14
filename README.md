@@ -131,7 +131,7 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 - **Blocking & centre-point replication**: `block_count`, `replicate_center N` per block.
 - **Whole-number factors**: a factor with `"dtype": "int"`, or whole-number levels and no `dtype`, gets whole numbers everywhere doe computes a value: design middles, Latin hypercube samples, optima and next-batch points. `"dtype": "float"` keeps it continuous.
 - **Runner backends**: bash (`--format sh`), Python (`--format py`), parallel thread-pool (`--parallel N`), Slurm sbatch array (`--executor slurm` with full `--slurm-{partition,time,cpus-per-task,mem,max-concurrent}` plumbing).
-- **Sessions**: `--session [PREFIX]` writes each runner invocation to `<out>/<PREFIX>-<TIMESTAMP>/` and updates `<out>/latest`.
+- **Sessions**: `--session [PREFIX]` writes each runner invocation to its own `<out>/<PREFIX>-<TIMESTAMP>/` (`-2`, `-3`, ... when that name is taken; one `<PREFIX>-job<ID>/` per Slurm submission) and updates `<out>/latest`.
 
 ### Running
 - **`doe simulate --func module:fn`** drives the design directly from a Python function — no shell.
@@ -190,8 +190,7 @@ The tool is driven by a JSON configuration file. Here is a full example:
         {"name": "cost",  "optimize": "minimize", "unit": "USD", "description": "Production cost", "weight": 1.0}
     ],
     "runner": {
-        "arg_style": "double-dash",
-        "result_file": "json"
+        "arg_style": "double-dash"
     },
     "settings": {
         "block_count": 1,
@@ -223,11 +222,16 @@ Each factor can be specified as a dict or a legacy array:
 |-------|----------|-------------|
 | `name` | Yes | Unique factor name |
 | `levels` | Yes | At least 2 levels |
-| `type` | No | `categorical` (default), `continuous`, or `ordinal` |
+| `type` | When the levels are numbers | `continuous`, `ordinal`, or `categorical`; without it, numeric levels are an error and other levels are `categorical` |
 | `unit` | No | Unit of measurement |
 | `description` | No | Human-readable description |
 
-**Legacy array format**: `["factor_name", "level1", "level2", ...]`
+**Legacy array format**: `["factor_name", "level1", "level2", ...]` (always categorical)
+
+A key the loader does not know (say `operaton` or `optimise`) is reported
+with a "did you mean" suggestion and ignored; add `--strict` to any command
+that takes `--config` to make it an error. Keys beginning with `_` are
+comments.
 
 #### `fixed_factors` (optional)
 Key-value pairs passed to every run unchanged:
@@ -251,7 +255,6 @@ If omitted, defaults to a single response named `"response"`.
 | Field | Default | Description |
 |-------|---------|-------------|
 | `arg_style` | `double-dash` | How factors are passed to the test script: `double-dash` (`--name value`), `env` (environment variables), or `positional` |
-| `result_file` | `json` | Result file format |
 
 #### `settings` (required)
 | Field | Default | Description |
@@ -321,8 +324,10 @@ Computes main effects, interaction effects, ANOVA table, and generates plots inc
 
 ### `info` — Display design summary
 ```
-doe info --config FILE
+doe info --config FILE [--seed N]
 ```
+
+`--seed N` makes the run order (and a Latin hypercube's points) repeatable: it shows the design `doe generate --seed N` builds. Without it they change on every call.
 
 Shows design matrix, factor details, alias structure (for fractional factorials), and design evaluation metrics (D-efficiency, A-efficiency, G-efficiency).
 
@@ -391,6 +396,7 @@ doe augment --config FILE --type TYPE [--output FILE] [--format sh|py] [--seed N
 | `--type` | Augmentation type: `fold_over`, `star_points`, or `center_points` |
 | `--output` | Output script path (default: `run_experiments_augmented.sh`) |
 | `--format` | Script format: `sh` or `py` (default: `sh`) |
+| `--seed` | Random seed for the new runs' order, which is randomised as one new block (and, for `d_optimal`, the starting subset); without one the order changes on each call |
 
 ### `report` — Generate interactive HTML report
 ```
@@ -408,18 +414,25 @@ Generates a self-contained HTML report with embedded plots, ANOVA tables, optimi
 
 ### `record` — Interactively record results
 ```
-doe record --config FILE --run N|all [--seed N]
+doe record --config FILE --run N|all [--seed N] [--results-dir DIR]
 ```
 
 ### `status` — Show experiment progress
 ```
-doe status --config FILE [--seed N]
+doe status --config FILE [--seed N] [--results-dir DIR]
 ```
 
 ### `export-worksheet` — Export design as printable worksheet
 ```
-doe export-worksheet --config FILE [--format csv|markdown] [--output FILE] [--seed N]
+doe export-worksheet --config FILE [--format csv|markdown] [--output FILE] [--seed N] [--results-dir DIR]
 ```
+
+`record`, `status`, `export-worksheet`, `export-data` and `calibrate` use the
+same results directory as `analyze`: `--results-dir` when given, else
+`<out_directory>/latest` when a `--session` run made it, else `out_directory`
+(or `results`).
+
+`record`, `status`, `export-worksheet`, `export-data`, `simulate` and `calibrate` read the design saved by `doe generate` (`design_matrix.json`). Their `--seed` is used only when that file is missing, to rebuild the design: give the seed you passed to `doe generate` and the run IDs match. With a saved design a seed is reported as ignored.
 
 ## Test Script Protocol
 

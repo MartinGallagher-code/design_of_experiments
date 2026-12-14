@@ -35,7 +35,6 @@ class ResponseVar:
 @dataclass
 class RunnerConfig:
     arg_style: str = "double-dash"  # double-dash | env | positional
-    result_file: str = "json"
 
 
 @dataclass

@@ -180,6 +180,15 @@ def _cli(monkeypatch, argv):
     doe.cli.main()
 
 
+def _cli_fails(monkeypatch, capsys, argv):
+    """Run a doe command that must refuse: exit 1, message on stderr (DOE-016)."""
+    with pytest.raises(SystemExit) as exc:
+        _cli(monkeypatch, argv)
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    return captured.out, captured.err
+
+
 def _config(tmp_path, factors, out_dir, **settings):
     cfg = {"factors": factors, "responses": [{"name": "y", "optimize": "maximize"}],
            "settings": {"operation": "full_factorial", "block_count": 1,
@@ -209,9 +218,9 @@ def test_cli_saturated_design_says_cannot_compute(tmp_path, monkeypatch, capsys)
     cfg = _config(tmp_path, [{"name": "A", "type": "continuous", "levels": ["1", "2"]}], out_dir)
     # Two runs, one factor: 2 - 1 - 1 = 0 error df.  Old code used df 1.
     _populate(cfg, out_dir, lambda r: None)
-    _cli(monkeypatch, ["power", "--config", cfg, "--sigma", "1.0", "--delta", "2.0"])
-    out = capsys.readouterr().out
-    assert "Cannot compute power: 2 runs leave no error degrees of freedom" in out
+    out, err = _cli_fails(monkeypatch, capsys,
+                          ["power", "--config", cfg, "--sigma", "1.0", "--delta", "2.0"])
+    assert "Error: Cannot compute power: 2 runs leave no error degrees of freedom" in err
     assert "Power Analysis" not in out
 
 
@@ -219,8 +228,8 @@ def test_cli_rejects_non_positive_sigma(tmp_path, monkeypatch, capsys):
     out_dir = str(tmp_path / "results")
     cfg = _config(tmp_path, TWO_BY_TWO, out_dir)
     _populate(cfg, out_dir, lambda r: None)
-    _cli(monkeypatch, ["power", "--config", cfg, "--sigma", "0"])
-    assert "--sigma must be greater than zero" in capsys.readouterr().out
+    _, err = _cli_fails(monkeypatch, capsys, ["power", "--config", cfg, "--sigma", "0"])
+    assert "Error: --sigma must be greater than zero" in err
 
 
 def test_cli_zero_estimate_is_unusable(tmp_path, monkeypatch, capsys):
@@ -228,9 +237,9 @@ def test_cli_zero_estimate_is_unusable(tmp_path, monkeypatch, capsys):
     cfg = _config(tmp_path, TWO_BY_TWO, out_dir)
     # Exactly additive results: the main-effects residual is zero.
     _populate(cfg, out_dir, lambda r: float(r.factor_values["A"]) + float(r.factor_values["B"]))
-    _cli(monkeypatch, ["power", "--config", cfg, "--results-dir", out_dir])
-    out = capsys.readouterr().out
-    assert "is zero, which is unusable" in out
+    out, err = _cli_fails(monkeypatch, capsys,
+                          ["power", "--config", cfg, "--results-dir", out_dir])
+    assert "is zero, which is unusable" in err
     assert "Power Analysis" not in out
 
 
@@ -239,9 +248,9 @@ def test_cli_no_df_for_estimate(tmp_path, monkeypatch, capsys):
     cfg = _config(tmp_path, TWO_BY_TWO, out_dir)
     matrix = _populate(cfg, out_dir, lambda r: float(r.run_id))
     os.remove(os.path.join(out_dir, f"run_{matrix.runs[-1].run_id}.json"))
-    _cli(monkeypatch, ["power", "--config", cfg, "--results-dir", out_dir, "--partial"])
-    out = capsys.readouterr().out
-    assert "Cannot estimate sigma from the results for 'y'" in out
+    _, err = _cli_fails(monkeypatch, capsys,
+                        ["power", "--config", cfg, "--results-dir", out_dir, "--partial"])
+    assert "Cannot estimate sigma from the results for 'y'" in err
 
 
 def test_cli_pure_error_estimate(tmp_path, monkeypatch, capsys):
