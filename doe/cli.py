@@ -323,7 +323,8 @@ def main() -> None:
     init.add_argument("--list", action="store_true", dest="list_templates",
                        help="List all available use case templates")
     init.add_argument("--output-dir", default=".", metavar="DIR",
-                       help="Directory to extract the template into (default: current directory)")
+                       help="With --template, where its NAME/ directory is created; with --factors, "
+                            "where config.json is written (default: current directory)")
     init.add_argument("--factors", type=int, default=None, metavar="N",
                        help="Bootstrap a fresh config for N factors (skips templates).")
     init.add_argument("--responses", type=int, default=1, metavar="M",

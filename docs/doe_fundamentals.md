@@ -214,7 +214,7 @@ doe generate --config config.json --seed 42
 doe generate --config config.json --seed 42  # identical output
 ```
 
-The `--seed` flag is important: it ensures that the `generate` and `analyze` commands produce the same design matrix, so analysis correctly maps results back to factor combinations.
+The `--seed` flag makes the randomised order reproducible: the same config and seed give `doe generate` the same design. Mapping results back to factor combinations does not depend on it: `doe generate` saves the design it built in `design_matrix.json`, and `doe analyze` (which has no `--seed`) reads that file back.
 
 > **Always use a seed in practice.** This makes your experiment fully reproducible. Anyone with the same config and seed can recreate your exact design.
 
@@ -641,6 +641,8 @@ log_level             -64.5       45.2             4.7%
 - **Effect:** How much the response changes when the factor goes from low to high. Positive = high level produces more. Negative = high level produces less.
 - **Std Error:** The uncertainty in the effect estimate. Smaller is better (means more precise).
 - **% Contribution:** How much of the total effect is attributable to this factor. Factors above ~80% cumulative are the "vital few."
+
+The % Contribution is the factor's |effect| divided by the sum of every factor's |effect|, times 100 (the interaction table does the same over the interactions). It ranks effects by size. It is not a share of the response's variance or of the ANOVA sums of squares, which grow with the square of an effect: a factor with twice another's effect has twice its % Contribution but four times its sum of squares.
 
 ### The Pareto Chart
 

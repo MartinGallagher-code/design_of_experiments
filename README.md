@@ -10,7 +10,7 @@
 
 A Python CLI tool that automates the creation and analysis of experimental designs. It generates reproducible design matrices, creates executable runner scripts, and analyzes results using classical DOE techniques including ANOVA, response surface modeling, and multi-objective optimization.
 
-The project includes **221 worked use cases** spanning HPC, cloud infrastructure, networking, food science, agriculture, manufacturing, sports, and many more domains — each with a full configuration, simulated results, and analysis walkthrough. Browse them in [`doe/use_cases/`](https://github.com/MartinGallagher-code/design_of_experiments/tree/main/doe/use_cases).
+The project includes **220 worked use cases** spanning HPC, cloud infrastructure, networking, food science, agriculture, manufacturing, sports, and many more domains — each with a full configuration, simulated results, and analysis walkthrough. Browse them in [`doe/use_cases/`](https://github.com/MartinGallagher-code/design_of_experiments/tree/main/doe/use_cases).
 
 ## Installation
 
@@ -123,7 +123,7 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 - **`doe init --factors N --budget K --goal screening|response_surface|optimization`** writes a working starter `config.json` (with `--with-test` it also scaffolds `test.py`).
 - **`doe suggest`** explains the design choice for any factor count + budget.
 - **`doe scaffold-config`** drops an annotated `config.json` with `_<key>_options` showing the alternatives; **`doe scaffold-test`** writes a test-script stub matching the configured `arg_style`.
-- **`doe init --template <name>`** extracts one of the built-in use-case templates.
+- **`doe init --template <name>`** extracts one of the built-in use-case templates into a new `<name>/` directory.
 
 ### Design generation
 - 14 design strategies: full-factorial, fractional factorial (with `--resolution N` to bump run count until the requested resolution is achievable), Plackett-Burman, Latin Hypercube, central composite, Box-Behnken, definitive screening, Taguchi, D-optimal (with interior-point candidate set), mixture simplex-lattice / centroid, linear / log sweep, **split-plot** with role-based whole-plot / subplot factors.
@@ -260,7 +260,7 @@ If omitted, defaults to a single response named `"response"`.
 | `test_script` | | Path to the test script to execute per run |
 | `block_count` | `1` | Number of blocks (replicates) |
 | `out_directory` | `results` | Directory for per-run result JSON files |
-| `processed_directory` | | Directory for analysis outputs (plots, CSVs) |
+| `processed_directory` | the results directory | Directory for the analysis plots and `report.html` |
 | `lhs_samples` | `0` (auto) | Number of LHS samples; `0` = `max(10, 2 * n_factors)`. Also used as `n_runs` for D-optimal designs. |
 
 ## Supported Design Operations
@@ -283,13 +283,14 @@ If omitted, defaults to a single response named `"response"`.
 
 ### `init` — Create a new experiment from a built-in template
 ```
-doe init [--template NAME] [--list]
+doe init [--template NAME] [--list] [--output-dir DIR]
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--list` | List all available built-in templates |
 | `--template` | Template name (e.g. `reactor_optimization`, `coffee_brewing`) |
+| `--output-dir` | Where to create the template's directory (default: `.`): `doe init --template NAME --output-dir D` writes `D/NAME/` (with `--factors`, `config.json` goes straight into `D`) |
 
 ### `generate` — Create design and runner script
 ```
@@ -503,7 +504,7 @@ design_of_experiments/
 │   ├── runner_sh.j2        # Bash runner template (with error recovery)
 │   └── runner_py.j2        # Python runner template (with error recovery)
 ├── tests/                  # Test suite (pytest)
-├── website/                # Project website with 221 use case walkthroughs
+├── website/                # Project website with 220 use case walkthroughs
 ├── pyproject.toml          # Package metadata and build config
 └── .github/workflows/
     ├── ci.yml              # CI pipeline (Python 3.9/3.10/3.11/3.12)

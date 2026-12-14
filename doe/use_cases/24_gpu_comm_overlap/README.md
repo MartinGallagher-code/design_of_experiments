@@ -42,5 +42,8 @@ You are maximizing overlap between GPU kernel execution and inter-node halo exch
 ## Running
 
 ```bash
-doe run config.json
+doe generate --config config.json --output run.sh
+bash run.sh
+doe analyze --config config.json
+doe optimize --config config.json
 ```

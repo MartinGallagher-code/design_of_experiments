@@ -10,7 +10,7 @@ for the canonical, always-up-to-date list.
 | `doe scaffold-config`    | Write a starter `config.json` with sample factors + option hints. |
 | `doe scaffold-test`      | Write a starter `test.py` / `test.sh` matching the configured `arg_style`. |
 | `doe suggest`            | Print a recommended operation + run count + adaptive strategy from `--factors / --responses / --budget / --goal`. |
-| `doe init --template <name>` | Extract a built-in use-case template (reactor optimization, etc.) into the current directory. |
+| `doe init --template <name>` | Extract a built-in use-case template (reactor optimization, etc.) into a new `<name>/` directory; `--output-dir D` puts it at `D/<name>/`. |
 
 ## Design generation
 

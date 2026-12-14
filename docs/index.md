@@ -5,7 +5,7 @@ designs. It generates reproducible design matrices, creates executable runner
 scripts, and analyzes results using classical DOE techniques including ANOVA,
 response surface modeling, and multi-objective optimization.
 
-The project includes **221 worked use cases** spanning HPC, cloud
+The project includes **220 worked use cases** spanning HPC, cloud
 infrastructure, networking, food science, agriculture, manufacturing, sports,
 and many more domains — each with a full configuration, simulated results, and
 analysis walkthrough. Browse them in

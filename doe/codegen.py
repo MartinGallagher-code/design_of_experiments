@@ -259,7 +259,9 @@ def _blank_config_template() -> dict[str, Any]:
         ),
         "_adaptive": {
             "strategy": "refine",
-            "_strategy_options": "refine | explore | balanced",
+            "_strategy_options": (
+                "refine | explore | balanced | model_guided | bayesian | multi_objective"
+            ),
             "batch_size": 4,
             "stopping_effect_threshold": 0.0,
             "stopping_power_threshold": 0.0,

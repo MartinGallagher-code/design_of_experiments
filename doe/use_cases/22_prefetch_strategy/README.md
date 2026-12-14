@@ -48,6 +48,9 @@ to cleanly separate interactions.
 ## Running
 
 ```bash
-doe run use_cases/22_prefetch_strategy/config.json
-doe analyze use_cases/22_prefetch_strategy/config.json
+doe init --template prefetch_strategy
+cd prefetch_strategy
+doe generate --config config.json --output run.sh
+bash run.sh
+doe analyze --config config.json
 ```

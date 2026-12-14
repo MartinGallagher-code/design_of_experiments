@@ -31,7 +31,7 @@ You are culturing milk kefir in glass jars with whole cow's milk and need to scr
 ## Why Fractional Factorial?
 
 - Tests only a fraction of all possible combinations, dramatically reducing the number of runs
-- Well-suited for screening many factors (5+) when higher-order interactions are assumed negligible
+- Well-suited for screening many factors (5+) when interactions, two-factor ones included, are assumed negligible: this design is resolution III, so each main effect is aliased with two-factor interactions
 - Efficiently identifies the most influential main effects and low-order interactions
 - We have 5 factors in this experiment
 
