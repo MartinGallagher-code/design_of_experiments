@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] — 2026-12-14
+
+Categorical factors with more than two levels are coded as effect
+(indicator) terms in the D-optimal design and the response surface
+(shared_tools ticket DOE-014).
+
+### Fixed
+
+- A categorical factor with more than two levels was one term in the fit,
+  its place in the sorted list of its levels spread from −1 to +1. So the
+  D-optimal design, which maximises det(X'X) for that term, all but dropped
+  the middle level: over scheduler `["mq-deadline", "none", "bfq"]` and two
+  numeric factors, the 10-run design had mq-deadline once (bfq 5, none 4); it
+  now has every level at least three times. And the quadratic surface
+  squared the index, as if the alphabetical order meant something: renaming
+  the levels changed the fit and every prediction from it.
+- A factor coded by its levels with k > 2 levels is now k − 1 effect-coded
+  terms, `name[level]` for every level but the first sorted (that one is −1
+  in all of them), with interaction terms in the quadratic model and no
+  squared term. A two-level categorical factor keeps its one −1/+1 term but
+  loses the squared term, which was the intercept again. Predictions no
+  longer depend on the order of the levels.
+- `doe optimize` and `next-batch` (`model_guided`) try every level of such a
+  factor (every combination, with several) and optimise the other factors at
+  each; the stationary point leaves it out; `--steepest` holds it at its best
+  level. Cross-validation and the `--multi` desirability search predict with
+  the fit's own terms. The D-optimal design's default size counts the terms
+  (two four-level factors: 12 runs, not 4).
+
 ## [0.6.2] — 2026-12-09
 
 Settings are decoded over a factor's whole range, as the fit coded them

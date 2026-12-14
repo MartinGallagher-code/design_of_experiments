@@ -703,7 +703,16 @@ def _model_guided_strategy(
         n_candidates = max(200, n_remaining * 50)
         candidate_coded = rng.uniform(-1.0, 1.0, size=(n_candidates, k))
         # Build candidate design rows in the same coded basis as X_existing.
-        candidate_X = _build_candidate_X(candidate_coded, model_type, k)
+        from .rsm import _is_indicator_coded
+        factor_map = {f.name: f for f in cfg.factors}
+        if any(_is_indicator_coded(factor_map[f]) for f in factor_names):
+            # A factor with more than two levels has several columns: snap
+            # each candidate to settings and expand it as the fit does.
+            candidate_X = _coded_matrix(
+                [_decoded_run(0, c, factor_names, cfg.factors) for c in candidate_coded],
+                factor_names, cfg.factors, model_type=model_type)
+        else:
+            candidate_X = _build_candidate_X(candidate_coded, model_type, k)
         leverages = np.einsum("ij,jk,ik->i", candidate_X, XtX_inv, candidate_X)
         order = np.argsort(-leverages)
         chosen_idx: list[int] = []

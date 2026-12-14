@@ -202,10 +202,12 @@ def test_a_two_level_factor_written_high_first_decodes_like_the_fit():
 
 def test_categorical_optimum_and_path_take_the_fit_s_level():
     """Levels not in sorted order: the fit codes "seqread" +1, so it is the one
-    a positive coefficient favours. It was decoded as the second level written."""
+    a positive coefficient favours. It was decoded as the second level written.
+    A three-level factor has effect-coded columns (DOE-014): "uring" has the
+    largest effect here."""
     factors = [_factor("rw", ["seqread", "randread"], type="categorical", dtype=""),
                _factor("io", ["sync", "aio", "uring"], type="categorical", dtype="")]
-    model = _model({"intercept": 0.0, "rw": 1.0, "io": 1.0})
+    model = _model({"intercept": 0.0, "rw": 1.0, "io[sync]": 0.0, "io[uring]": 1.0})
     r = optimize_surface(model, ["rw", "io"], factors)
     assert r["optimal_settings"] == {"rw": "seqread", "io": "uring"}
     path = steepest_ascent(model, ["rw", "io"], factors, n_steps=2)
