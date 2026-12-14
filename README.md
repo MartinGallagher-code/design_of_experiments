@@ -371,7 +371,7 @@ format.
 doe power --config FILE [--sigma FLOAT] [--delta FLOAT] [--alpha FLOAT] [--results-dir DIR] [--partial]
 ```
 
-Computes statistical power for detecting effects of a given size. If `--sigma` is omitted and results are available, sigma is estimated from residuals.
+Computes statistical power for detecting effects of a given size. `delta` is the difference between two level means; power uses the one-way ANOVA non-centrality `r * delta^2 / (2 * sigma^2)` with `r` runs per level, and the error df the main-effects model leaves (a saturated design is reported as having no power figure, not given an invented df). If `--sigma` is omitted and results are available, sigma is estimated from pure error when the design has replicates, otherwise from the residual of the main-effects model; the output says which, and a zero estimate is refused.
 
 | Flag | Description |
 |------|-------------|

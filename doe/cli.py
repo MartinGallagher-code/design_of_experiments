@@ -1808,48 +1808,69 @@ def _handle_sensitivity(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
 def _handle_power(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace) -> None:
     """Compute and display prospective power for each factor.
 
-    Sigma can be supplied directly (--sigma) or estimated post-hoc from
-    residuals when results are present. Either way the computation flows
-    through ``doe.power.achieved_power`` so the CLI output and the
-    automatic block inside ``analyze`` agree.
+    Sigma can be supplied directly (--sigma) or estimated from results:
+    pure error when the design has replicates, else the residual of the
+    main-effects model.  Either way the computation flows through
+    ``doe.power.achieved_power`` so the CLI output and the automatic block
+    inside ``analyze`` agree.  No error df is invented: a design with no
+    runs left over after the main-effects model cannot have its power
+    computed, and says so.
     """
-    from doe.power import achieved_power
+    from doe.power import achieved_power, estimate_sigma, main_effects_error_df
 
     n = len(matrix.runs)
     sigma = args.sigma
     delta = args.delta
     alpha = args.alpha
 
+    df_error = main_effects_error_df(n, cfg.factors)
+    if df_error < 1:
+        n_params = n - df_error
+        print(f"Cannot compute power: {n} runs leave no error degrees of freedom "
+              f"after the {n_params} parameters of the main-effects model "
+              "(saturated design). Add runs or replicates.")
+        return
+
+    if sigma is not None and sigma <= 0:
+        print("Error: --sigma must be greater than zero.")
+        return
+
     if sigma is None:
+        estimate = None
+        resp = cfg.responses[0]
         try:
             from doe.analysis import _load_all_results, _coerce_response_value
-            from doe.rsm import fit_rsm
             results_dir = _resolve_results_dir(cfg, args.results_dir)
             all_data = _load_all_results(matrix.runs, results_dir, partial=args.partial)
-            resp = cfg.responses[0]
             responses: dict[int, float] = {}
             for run in matrix.runs:
                 data = all_data.get(run.run_id, {})
                 value = _coerce_response_value(data, resp.name, run.run_id, results_dir)
                 if value is not None:
                     responses[run.run_id] = value
-            if responses:
-                valid_runs = [r for r in matrix.runs if r.run_id in responses]
-                model = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors, model_type="linear")
-                if model.diagnostics and model.diagnostics.residuals:
-                    import numpy as np
-                    sigma = float(np.std(model.diagnostics.residuals, ddof=1))
-                    print(f"Estimated sigma from residuals: {sigma:.4f}")
+            have_results = bool(responses)
+            if have_results:
+                estimate = estimate_sigma(matrix.runs, responses, matrix.factor_names)
         except Exception:
-            pass
+            have_results = False
+        if have_results:
+            if estimate is None:
+                print(f"Cannot estimate sigma from the results for '{resp.name}': no replicates "
+                      "and no residual degrees of freedom. Pass --sigma.")
+                return
+            if not estimate.sigma > 1e-12:
+                print(f"Sigma estimated from {estimate.source} for '{resp.name}' is zero, "
+                      "which is unusable (the model fits the results exactly). Pass --sigma.")
+                return
+            sigma = estimate.sigma
+            print(f"Estimated sigma from {estimate.source} "
+                  f"(response '{resp.name}', {estimate.df} df): {sigma:.4f}")
 
     if sigma is None:
         print("Error: --sigma is required when no results are available for estimation.")
         print("Usage: doe power --config FILE --sigma FLOAT [--delta FLOAT]")
         return
 
-    df_model = sum(len(f.levels) - 1 for f in cfg.factors)
-    df_error = max(1, n - 1 - df_model)
     residual_ms = sigma * sigma
 
     ap = achieved_power(

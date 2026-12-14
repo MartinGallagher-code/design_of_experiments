@@ -132,7 +132,7 @@ class TestPower:
     def test_achieved_power_skips_single_level_factor(self):
         # A one-level factor is skipped (continue) -> line 116.
         matrix = DesignMatrix(
-            runs=[_run(1, A=0, S=0), _run(2, A=1, S=0)],
+            runs=[_run(1, A=0, S=0), _run(2, A=1, S=0), _run(3, A=0, S=0), _run(4, A=1, S=0)],
             factor_names=["A", "S"],
             operation="full_factorial",
         )

@@ -51,7 +51,7 @@ for the canonical, always-up-to-date list.
 | `doe report`   | Re-render the HTML report without the console summary. |
 | `doe optimize` | Recommend the optimum factor settings (single or multi-response). |
 | `doe predict` | The fitted model's value at settings you name, or over a grid of two factors, each with a prediction or confidence interval; as a table or JSON. |
-| `doe power`    | Prospective power analysis from `--sigma` and `--delta` (or post-hoc from results). |
+| `doe power`    | Prospective power analysis from `--sigma` and `--delta` (or sigma estimated from the results: pure error when there are replicates, else the main-effects residual). |
 | `doe sensitivity` | Sobol first-order + total-order indices on the fitted RSM. |
 | `doe knee` | (Via `doe analyze --knee`.) Detect saturation / breakpoints in response curves. |
 

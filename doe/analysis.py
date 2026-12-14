@@ -214,7 +214,10 @@ def analyze(
 
         # Achieved-power retrospective from the actual residual MS.
         achieved_power_result = None
-        if anova_table and anova_table.error_row and anova_table.error_row.df > 0:
+        # Lenth's pseudo standard error is not a residual MS with real error
+        # df, so no power is reported from it.
+        if (anova_table and anova_table.error_row and anova_table.error_row.df > 0
+                and anova_table.error_method != "lenth"):
             try:
                 from .power import achieved_power as _achieved_power
                 achieved_power_result = _achieved_power(
