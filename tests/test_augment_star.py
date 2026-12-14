@@ -36,7 +36,24 @@ def _cfg(factors, operation="full_factorial", replicate_center=0):
 
 
 def _new_runs(augmented, base):
-    return augmented.runs[len(base.runs):]
+    """The augmented runs in the order augment builds them, before it
+    randomises the new block's run order (DOE-017): each starred factor's
+    low then high star point, factor by factor, then the centre runs."""
+    return _star_order(augmented.runs[len(base.runs):])
+
+
+def _star_order(runs):
+    from collections import Counter
+    names = list(runs[0].factor_values)
+    centre = {n: Counter(r.factor_values[n] for r in runs).most_common(1)[0][0]
+              for n in names}
+
+    def key(run):
+        for i, n in enumerate(names):
+            if run.factor_values[n] != centre[n]:
+                return (i, float(run.factor_values[n]))
+        return (len(names), 0.0)
+    return sorted(runs, key=key)
 
 
 def _screen():
@@ -254,6 +271,37 @@ def test_predictor_predicts_the_average_over_blocks():
     assert p.predicted == pytest.approx(55.0)
 
 
+def test_quadratic_column_count_counts_the_block_columns():
+    # The count of the columns the quadratic fit really has (DOE-023)
+    # includes the block term the fit adds.
+    from doe.optimize import quadratic_column_count
+    cfg, matrix, responses = _blocked_ccd()
+    model = fit_rsm(matrix.runs, responses, matrix.factor_names, cfg.factors,
+                    model_type="quadratic")
+    n = quadratic_column_count(matrix.runs, matrix.factor_names, cfg.factors)
+    assert n == len(model.coefficients) == 6 + 1
+
+
+def test_lack_of_fit_pure_error_is_within_a_block():
+    # With a block term, a replicate is a run at the same settings in the
+    # same block: the block shift is in the model, not in the pure error.
+    from scipy.stats import f as f_dist
+
+    from doe.optimize import lack_of_fit_p
+    factors = [Factor("x", ["-1", "1"], type="continuous")]
+    xs = ["-1", "1", "0", "0"]
+    runs = [ExperimentRun(run_id=i + 1, block_id=1 + i // 4,
+                          factor_values={"x": xs[i % 4]}) for i in range(8)]
+    y = dict(zip(range(1, 9), [1.0, 5.0, 3.4, 3.0, 11.2, 15.0, 13.0, 13.6]))
+    model = fit_rsm(runs, y, ["x"], factors)
+    assert model.blocks == [1, 2]
+    ss_res = sum(r ** 2 for r in model.diagnostics.residuals)
+    ss_pe = 0.4 ** 2 / 2 + 0.6 ** 2 / 2
+    # 8 runs in 6 (block, setting) cells, 3 terms: df_pe 2, df_lof 3.
+    expected = f_dist.sf(((ss_res - ss_pe) / 3) / (ss_pe / 2), 3, 2)
+    assert lack_of_fit_p(model, runs, y, ["x"]) == pytest.approx(expected)
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -283,21 +331,25 @@ def test_cli_star_points_options(tmp_path, monkeypatch, capsys):
         {"name": "engine", "type": "categorical", "levels": ["a", "b"]},
     ])
     output = str(tmp_path / "aug.sh")
-    _run(monkeypatch, ["augment", "--config", cfg, "--type", "star_points",
-                       "--output", output])
-    out = capsys.readouterr().out
-    assert "Error: star points at alpha = 1.189" in out
+    with pytest.raises(SystemExit) as exc:
+        _run(monkeypatch, ["augment", "--config", cfg, "--type", "star_points",
+                           "--output", output])
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "Error: star points at alpha = 1.189" in err
     assert not os.path.exists(output)
 
     _run(monkeypatch, ["augment", "--config", cfg, "--type", "star_points",
                        "--out-of-range", "clamp", "--center", "1", "--output", output])
-    out = capsys.readouterr().out
+    captured = capsys.readouterr()
+    out = captured.out
     assert "Augmented design: 4 original + 3 new = 7 total runs" in out
     assert "Note: engine is not starred: held at a" in out
-    assert "Warning: star point jobs = 0 is outside" in out
+    assert "Warning: star point jobs = 0 is outside" in captured.err
     with open(os.path.join(out_dir, "design_matrix.json")) as f:
         saved = json.load(f)
-    assert [r["factor_values"]["jobs"] for r in saved["runs"][4:]] == ["1", "17", "8"]
+    # The new block's run order is randomised (DOE-017).
+    assert sorted(r["factor_values"]["jobs"] for r in saved["runs"][4:]) == ["1", "17", "8"]
 
 
 def test_cli_center_points_warns_of_confounding(tmp_path, monkeypatch, capsys):
@@ -307,8 +359,8 @@ def test_cli_center_points_warns_of_confounding(tmp_path, monkeypatch, capsys):
     ])
     _run(monkeypatch, ["augment", "--config", cfg, "--type", "center_points",
                        "--output", str(tmp_path / "aug.sh")])
-    out = capsys.readouterr().out
-    assert "Warning: block 2 is confounded with curvature" in out
+    err = capsys.readouterr().err
+    assert "Warning: block 2 is confounded with curvature" in err
 
 
 def test_augment_metadata_is_json():

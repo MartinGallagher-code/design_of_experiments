@@ -13,11 +13,12 @@ import numpy as np
 if TYPE_CHECKING:
     from .rsm import ModelDiagnostics
 
+from .mixture import is_mixture_operation, scheffe_form
 from .models import (
     AnalysisReport, AnovaRow, AnovaTable,
     CrossValidation, DesignMatrix, DOEConfig,
     EffectResult, ExperimentRun, Factor, InteractionEffect, KneePointResult,
-    ModelAdequacy, OrdinalTrendResult, ResponseAnalysis, StationaryPoint,
+    LenthAnalysis, LenthEffect, ModelAdequacy, OrdinalTrendResult, ResponseAnalysis, StationaryPoint,
 )
 
 
@@ -145,9 +146,12 @@ def analyze(
         interactions = _compute_interaction_effects(valid_runs, responses, factor_names)
         summary_stats = _compute_summary_stats(valid_runs, responses, factor_names)
 
-        # ANOVA table — split-plot designs need a two-error path
+        # ANOVA table — split-plot designs need a two-error path. None for a
+        # mixture: its components add to 1, so they are not separate factors
+        # with effects to test; the Scheffé fit below tests its terms instead.
+        mixture = is_mixture_operation(cfg.operation)
         anova_table = None
-        if len(valid_runs) > len(factor_names):
+        if len(valid_runs) > len(factor_names) and not mixture:
             try:
                 if cfg.operation == "split_plot":
                     anova_table = _compute_split_plot_anova(
@@ -159,6 +163,9 @@ def analyze(
                     )
             except Exception:
                 pass  # graceful fallback if ANOVA fails
+
+        if anova_table:
+            _effect_errors_from_anova(effects, summary_stats, anova_table)
 
         # Ordinal trend analysis
         ms_error = 0.0
@@ -175,6 +182,9 @@ def analyze(
         if detect_knee:
             knee_results = _detect_knee_points(
                 valid_runs, responses, cfg.factors, factor_names, resp.name,
+                plot_dir=None if no_plots else processed_dir,
+                plot_paths=knee_point_plot_paths,
+                response_unit=resp.unit,
             )
             if knee_results:
                 knee_point_results[resp.name] = knee_results
@@ -192,6 +202,10 @@ def analyze(
                 model_adequacy.model_type if model_adequacy else "linear",
                 k_folds=cv_folds,
             )
+            if mixture:
+                # The unconstrained surface's stationary point ignores the
+                # components' sum, so it is no point of the mixture.
+                stationary_point = None
         else:
             model_adequacy, stationary_point = None, None
             cross_validation = None
@@ -199,12 +213,10 @@ def analyze(
         # Mixture-design Scheffé canonical fit (when the operation is mixture-style).
         scheffe = None
         try:
-            from .mixture import fit_scheffe, is_mixture_operation
-            if is_mixture_operation(cfg.operation):
+            from .mixture import fit_scheffe
+            if mixture:
                 # Quadratic when the design supports it, else linear.
-                q = len(factor_names)
-                n_quad = q + q * (q - 1) // 2
-                form = "quadratic" if len(valid_runs) >= n_quad + 1 else "linear"
+                form = scheffe_form(len(factor_names), len(valid_runs))
                 scheffe = fit_scheffe(
                     valid_runs, responses, factor_names,
                     response_name=resp.name, model_form=form,
@@ -214,7 +226,10 @@ def analyze(
 
         # Achieved-power retrospective from the actual residual MS.
         achieved_power_result = None
-        if anova_table and anova_table.error_row and anova_table.error_row.df > 0:
+        # Lenth's pseudo standard error is not a residual MS with real error
+        # df, so no power is reported from it.
+        if (anova_table and anova_table.error_row and anova_table.error_row.df > 0
+                and anova_table.error_method != "lenth"):
             try:
                 from .power import achieved_power as _achieved_power
                 achieved_power_result = _achieved_power(
@@ -274,8 +289,10 @@ def analyze(
                 except ImportError:
                     pass  # scipy not available
 
-                # RSM surface plots for designs with continuous factors
-                rsm_paths = plot_rsm_surface(
+                # RSM surface plots for designs with continuous factors. Not
+                # for a mixture: a surface over two components' box, the
+                # others held, is almost nowhere a mixture.
+                rsm_paths = [] if mixture else plot_rsm_surface(
                     valid_runs, responses, cfg.factors, factor_names,
                     resp.name, processed_dir, response_unit=resp.unit,
                 )
@@ -462,29 +479,28 @@ def _compute_main_effects(
             all_means = [sum(vals) / len(vals) for vals in level_responses.values()]
             effect = max(all_means) - min(all_means)
 
-        all_vals = [v for vals in level_responses.values() for v in vals]
-        n = len(all_vals)
-        mean = sum(all_vals) / n
-        variance = sum((v - mean) ** 2 for v in all_vals) / max(n - 1, 1)
-        std_error = math.sqrt(variance / n)
-
-        # Compute 95% confidence intervals for 2-level factors
+        # Standard error of the effect, and its 95% confidence interval, for
+        # 2-level factors: the effect is a difference of two means, so its
+        # SE is the pooled within-level SD times sqrt(1/n_low + 1/n_high).
+        # A factor with 3+ levels reports a range of means, which has no
+        # standard error, so it gets None (shown as a dash).
+        std_error: float | None = None
         ci_low = 0.0
         ci_high = 0.0
-        if _has_scipy and len(levels) == 2:
+        if len(levels) == 2:
             n_low = len(level_responses[levels[0]])
             n_high = len(level_responses[levels[1]])
-            # Pooled standard error
             var_low = sum((v - low_mean) ** 2 for v in level_responses[levels[0]]) / max(n_low - 1, 1)
             var_high = sum((v - high_mean) ** 2 for v in level_responses[levels[1]]) / max(n_high - 1, 1)
             df = n_low + n_high - 2
             if df > 0:
                 pooled_var = ((n_low - 1) * var_low + (n_high - 1) * var_high) / df
                 pooled_se = math.sqrt(pooled_var)
-                se_effect = pooled_se * math.sqrt(1.0 / n_low + 1.0 / n_high)
-                t_crit = t_dist.ppf(0.975, df)
-                ci_low = effect - t_crit * se_effect
-                ci_high = effect + t_crit * se_effect
+                std_error = pooled_se * math.sqrt(1.0 / n_low + 1.0 / n_high)
+                if _has_scipy:
+                    t_crit = t_dist.ppf(0.975, df)
+                    ci_low = effect - t_crit * std_error
+                    ci_high = effect + t_crit * std_error
 
         effects.append(EffectResult(
             factor_name=factor_name,
@@ -555,6 +571,47 @@ def _compute_interaction_effects(
         ix.pct_contribution = abs(ix.interaction_effect) / total_abs * 100
 
     return sorted(interactions, key=lambda ix: abs(ix.interaction_effect), reverse=True)
+
+
+def _effect_errors_from_anova(
+    effects: list[EffectResult],
+    summary_stats: dict[str, dict[str, dict[str, float | int]]],
+    anova: AnovaTable,
+) -> None:
+    """Base each two-level effect's Std Error and 95% CI on the ANOVA's error.
+
+    The effect is a difference of two level means, so its standard error is
+    ``sigma * sqrt(1/n_low + 1/n_high)``.  sigma comes from the ANOVA's error
+    mean square (pooled residual or pure error) on its df; in a saturated
+    design, from Lenth's PSE (which estimates ``2 * sigma / sqrt(n)``) on
+    ``m / 3`` df.  With neither, the within-level estimate from
+    ``_compute_main_effects`` stays.
+    """
+    df: float
+    if anova.error_method == "split_plot":
+        return  # two error strata: no single sigma for every factor
+    if anova.error_row and anova.error_row.df > 0 and anova.error_row.ms > 0:
+        sigma = math.sqrt(anova.error_row.ms)
+        df = anova.error_row.df
+    elif anova.lenth and anova.lenth.pse > 0 and anova.total_row:
+        sigma = anova.lenth.pse * math.sqrt(anova.total_row.df + 1) / 2.0
+        df = anova.lenth.df
+    else:
+        return
+    try:
+        from scipy.stats import t as t_dist
+        t_crit: float | None = float(t_dist.ppf(0.975, df))
+    except ImportError:
+        t_crit = None
+    for e in effects:
+        levels = summary_stats.get(e.factor_name, {})
+        if len(levels) != 2:
+            continue
+        n_low, n_high = (int(v["n"]) for v in levels.values())
+        e.std_error = sigma * math.sqrt(1.0 / n_low + 1.0 / n_high)
+        if t_crit is not None:
+            e.ci_low = e.main_effect - t_crit * e.std_error
+            e.ci_high = e.main_effect + t_crit * e.std_error
 
 
 def _compute_summary_stats(
@@ -771,11 +828,13 @@ def _compute_anova(
     factor_names: list[str],
     factors: list[Factor],
 ) -> AnovaTable:
-    """Compute ANOVA table using Type I (sequential) SS decomposition.
+    """Compute the ANOVA table from a sequential (Type I) least-squares fit.
 
-    For unreplicated designs, uses Lenth's pseudo-standard-error to construct
-    an error estimate from the median of absolute effects (same approach as
-    R's FrF2 package).
+    The sums of squares are extra sums of squares, so the term rows plus the
+    residual add up to the total for any design.  With replicated settings
+    the residual splits into lack of fit and pure error.  A saturated design
+    (no residual df) gets no F tests: its effects are judged by Lenth's
+    pseudo standard error instead (``AnovaTable.lenth``).
     """
 
     try:
@@ -809,156 +868,66 @@ def _compute_anova(
 
     has_replicates = any(c > 1 for c in setting_counts.values())
 
+    # Model terms, in the order their sequential (Type I) sums of squares
+    # are taken: Block, main effects, two-factor interactions, then pure
+    # quadratic terms.  Each term's SS is the extra sum of squares it adds
+    # to a least-squares fit of the terms before it, so the rows plus the
+    # residual add up to the total for any design, orthogonal or not.
+    terms = _anova_model_terms(valid_runs, factor_names, factors)
+    fits, basis = _sequential_fit(terms, y)
 
-    # Compute SS for each factor using Type I approach
-    # Build X column by column, compute sequential SS
     anova_rows: list[AnovaRow] = []
-
-    # Block effect: when the design was split into more than one block,
-    # absorb that variance into its own ANOVA term so it doesn't leak
-    # into the residual MS used as the F-test denominator.
-    block_ids = sorted({r.block_id for r in valid_runs})
-    ss_block = 0.0
-    if len(block_ids) > 1:
-        block_groups: dict[int, list[float]] = {}
-        for run in valid_runs:
-            block_groups.setdefault(run.block_id, []).append(responses[run.run_id])
-        for vals in block_groups.values():
-            if vals:
-                block_mean = sum(vals) / len(vals)
-                ss_block += len(vals) * (block_mean - grand_mean) ** 2
-        df_block = len(block_ids) - 1
-        ms_block = ss_block / df_block if df_block > 0 else 0.0
+    aliased_terms: list[str] = []
+    for fit in fits:
+        if fit.df == 0:
+            aliased_terms.append(fit.name)
+            continue
         anova_rows.append(AnovaRow(
-            source="Block", df=df_block, ss=ss_block, ms=ms_block,
+            source=fit.name, df=fit.df, ss=fit.ss, ms=fit.ss / fit.df,
         ))
 
-    # Identify factor levels for each factor
-    factor_level_map: dict[str, list[str]] = {}
-    for fname in factor_names:
-        levels: set[str] = set()
-        for run in valid_runs:
-            levels.add(run.factor_values[fname])
-        factor_level_map[fname] = sorted(levels)
-
-    # Compute SS for each main effect factor. Start ss_model at the block
-    # SS so the residual error is computed correctly when a block term
-    # is present.
-    ss_model = ss_block
-    for fname in factor_names:
-        level_list = factor_level_map[fname]
-        df_factor = len(level_list) - 1
-
-        # Group responses by level
-        level_vals: dict[str, list[float]] = {}
-        for run in valid_runs:
-            lv = run.factor_values[fname]
-            level_vals.setdefault(lv, []).append(responses[run.run_id])
-
-        # SS = sum over levels of n_i * (mean_i - grand_mean)^2
-        ss_factor = 0.0
-        for lv, vals in level_vals.items():
-            lv_mean = sum(vals) / len(vals)
-            ss_factor += len(vals) * (lv_mean - grand_mean) ** 2
-
-        ss_model += ss_factor
-        ms_factor = ss_factor / df_factor if df_factor > 0 else 0.0
-
-        anova_rows.append(AnovaRow(
-            source=fname,
-            df=df_factor,
-            ss=ss_factor,
-            ms=ms_factor,
-        ))
-
-    # Compute interaction SS for 2-level factor pairs
-    two_level_factors = [f for f in factor_names if len(factor_level_map[f]) == 2]
-    from itertools import combinations
-    for fa, fb in combinations(two_level_factors, 2):
-        levels_a = factor_level_map[fa]
-        levels_b = factor_level_map[fb]
-
-        # Group by (level_a, level_b) combination
-        combo_vals: dict[tuple[str, str], list[float]] = {}
-        for run in valid_runs:
-            key = (run.factor_values[fa], run.factor_values[fb])
-            combo_vals.setdefault(key, []).append(responses[run.run_id])
-
-        # SS_interaction = SS_AB_total - SS_A - SS_B
-        # where SS_AB_total = sum n_ij * (mean_ij - grand_mean)^2
-        ss_ab_total = 0.0
-        for key, vals in combo_vals.items():
-            combo_mean = sum(vals) / len(vals)
-            ss_ab_total += len(vals) * (combo_mean - grand_mean) ** 2
-
-        # Get individual SS for A and B
-        ss_a = 0.0
-        for lv in levels_a:
-            vals_a = []
-            for run in valid_runs:
-                if run.factor_values[fa] == lv:
-                    vals_a.append(responses[run.run_id])
-            if vals_a:
-                ss_a += len(vals_a) * (sum(vals_a) / len(vals_a) - grand_mean) ** 2
-
-        ss_b = 0.0
-        for lv in levels_b:
-            vals_b = []
-            for run in valid_runs:
-                if run.factor_values[fb] == lv:
-                    vals_b.append(responses[run.run_id])
-            if vals_b:
-                ss_b += len(vals_b) * (sum(vals_b) / len(vals_b) - grand_mean) ** 2
-
-        ss_interaction = max(0.0, ss_ab_total - ss_a - ss_b)
-        df_interaction = 1  # (2-1)(2-1) = 1
-        ms_interaction = ss_interaction / df_interaction if df_interaction > 0 else 0.0
-        ss_model += ss_interaction
-
-        anova_rows.append(AnovaRow(
-            source=f"{fa}*{fb}",
-            df=df_interaction,
-            ss=ss_interaction,
-            ms=ms_interaction,
-        ))
-
-    # Error estimation
-    ss_error = max(0.0, ss_total - ss_model)
     df_model = sum(row.df for row in anova_rows)
+    ss_model = sum(row.ss for row in anova_rows)
     df_error = n - 1 - df_model
+    # Residual SS straight from the fit's residuals (not total minus the
+    # model terms), so nothing is clamped to hide an over-count.
+    resid = y - basis @ (basis.T @ y)
+    ss_error = float(resid @ resid)
 
     error_method = "pooled"
     lack_of_fit_row = None
     pure_error_row = None
+    lenth = None
+    ms_error = 0.0
 
     if has_replicates:
-        # Pure error from replicates
+        # Pure error from replicates: the scatter of runs at the same
+        # settings (and block) about their own mean.
         ss_pure_error = 0.0
         df_pure_error = 0
-        for key, vals in setting_responses.items():
+        for vals in setting_responses.values():
             if len(vals) > 1:
                 group_mean = sum(vals) / len(vals)
                 ss_pure_error += sum((v - group_mean) ** 2 for v in vals)
                 df_pure_error += len(vals) - 1
 
-        ss_lack_of_fit = max(0.0, ss_error - ss_pure_error)
-        n_unique = len(setting_responses)
-        df_lack_of_fit = max(0, n_unique - 1 - df_model)
-
-        ms_pure_error = ss_pure_error / df_pure_error if df_pure_error > 0 else 0.0
-        ms_lack_of_fit = ss_lack_of_fit / df_lack_of_fit if df_lack_of_fit > 0 else 0.0
-
-        # Lack-of-fit F-test
-        lof_f = ms_lack_of_fit / ms_pure_error if ms_pure_error > 0 else None
-        lof_p = None
-        if lof_f is not None and _has_scipy and df_lack_of_fit > 0 and df_pure_error > 0:
-            lof_p = float(f_dist.sf(lof_f, df_lack_of_fit, df_pure_error))
-
-        lack_of_fit_row = AnovaRow(
-            source="Lack of Fit", df=df_lack_of_fit,
-            ss=ss_lack_of_fit, ms=ms_lack_of_fit,
-            f_value=lof_f, p_value=lof_p,
-        )
+        # Every model column is a function of the run's settings (and
+        # block), so the residual always contains the pure error: lack of
+        # fit is what is left over.  It is >= 0 up to rounding only.
+        df_lack_of_fit = df_error - df_pure_error
+        ms_pure_error = ss_pure_error / df_pure_error
+        if df_lack_of_fit > 0:
+            ss_lack_of_fit = max(0.0, ss_error - ss_pure_error)
+            ms_lack_of_fit = ss_lack_of_fit / df_lack_of_fit
+            lof_f = ms_lack_of_fit / ms_pure_error if ms_pure_error > 0 else None
+            lof_p = None
+            if lof_f is not None and _has_scipy:
+                lof_p = float(f_dist.sf(lof_f, df_lack_of_fit, df_pure_error))
+            lack_of_fit_row = AnovaRow(
+                source="Lack of Fit", df=df_lack_of_fit,
+                ss=ss_lack_of_fit, ms=ms_lack_of_fit,
+                f_value=lof_f, p_value=lof_p,
+            )
         pure_error_row = AnovaRow(
             source="Pure Error", df=df_pure_error,
             ss=ss_pure_error, ms=ms_pure_error,
@@ -973,20 +942,20 @@ def _compute_anova(
         ms_error = ss_error / df_error
         error_method = "pooled"
     else:
-        # Unreplicated design — use Lenth's pseudo-standard-error
-        all_effects = [row.ms for row in anova_rows if row.df == 1]
-        if all_effects:
-            s0 = 1.5 * float(np.median(np.abs(all_effects)))
-            # Trim effects larger than 2.5*s0 and recompute
-            trimmed = [e for e in all_effects if abs(e) < 2.5 * s0]
-            pse = 1.5 * float(np.median(np.abs(trimmed))) if trimmed else s0
-            ms_error = pse
-            # Approximate df using Lenth's method: df ≈ n_effects / 3
-            df_error = max(1, len(all_effects) // 3)
-            ss_error = ms_error * df_error
-        else:
-            ms_error = 0.0
-            df_error = 0
+        # Saturated design: no residual degrees of freedom, so no F tests.
+        # Judge the effects themselves with Lenth's pseudo standard error.
+        named: list[tuple[str, float]] = []
+        others: list[float] = []
+        for fit in fits:
+            if fit.name == "Block" or fit.df == 0:
+                continue
+            if fit.df == 1:
+                named.append((fit.name, fit.effects[0]))
+            else:
+                others.extend(fit.effects)
+        lenth = lenth_analysis(named, others)
+        ss_error = max(0.0, ss_total - ss_model)
+        df_error = 0
         error_method = "lenth"
 
     # Compute F-values and p-values for each term
@@ -997,7 +966,7 @@ def _compute_anova(
                 row.p_value = float(f_dist.sf(row.f_value, row.df, df_error))
 
     error_row = AnovaRow(
-        source="Error" if error_method != "lenth" else "Error (Lenth PSE)",
+        source="Error" if error_method != "lenth" else "Residual",
         df=df_error,
         ss=ss_error,
         ms=ms_error,
@@ -1016,6 +985,178 @@ def _compute_anova(
         lack_of_fit_row=lack_of_fit_row,
         pure_error_row=pure_error_row,
         error_method=error_method,
+        lenth=lenth,
+        aliased_terms=aliased_terms,
+    )
+
+
+class _TermFit:
+    """One model term's share of a sequential least-squares fit."""
+
+    def __init__(
+        self, name: str, df: int, ss: float, effects: list[float],
+    ) -> None:
+        self.name = name
+        self.df = df
+        self.ss = ss
+        # Orthogonalised contrasts on the effect scale (2 * q'y / sqrt(n)):
+        # for an orthogonal two-level design, the classic high-minus-low
+        # effect; independent with equal variance 4*sigma^2/n in any design.
+        self.effects = effects
+
+
+def _anova_model_terms(
+    runs: list[ExperimentRun],
+    factor_names: list[str],
+    factors: list[Factor],
+) -> list[tuple[str, np.ndarray]]:
+    """Build the ANOVA model's columns, one block of columns per term.
+
+    A factor with numeric levels enters as a coded linear column, plus a quadratic column when it was run at three
+    or more levels; any other factor enters as indicator columns for its
+    levels after the first.  Two-factor interactions are formed for pairs of
+    factors that each have a single main-effect column.
+    """
+    n = len(runs)
+    factor_map = {f.name: f for f in factors}
+    terms: list[tuple[str, np.ndarray]] = []
+
+    block_ids = sorted({r.block_id for r in runs})
+    if len(block_ids) > 1:
+        cols = [[1.0 if r.block_id == b else 0.0 for r in runs] for b in block_ids[1:]]
+        terms.append(("Block", np.array(cols).T))
+
+    main_cols: dict[str, np.ndarray] = {}
+    quadratic: list[tuple[str, np.ndarray]] = []
+    for fname in factor_names:
+        raw = [r.factor_values[fname] for r in runs]
+        levels = sorted(set(raw), key=_numeric_sort_key)
+        fac = factor_map.get(fname)
+        # Numeric unless declared categorical and run only at its declared
+        # levels: a CCD or Box-Behnken run at centre or axial settings that
+        # are not among a factor's declared levels has treated it as numeric.
+        numeric = (
+            fac is None or fac.type != "categorical"
+            or not set(levels) <= set(fac.levels)
+        )
+        values: list[float] = []
+        if numeric:
+            try:
+                values = [float(v) for v in raw]
+            except ValueError:
+                numeric = False
+        if numeric and len(levels) > 1:
+            lo, hi = min(values), max(values)
+            x = (np.array(values) - (lo + hi) / 2.0) / ((hi - lo) / 2.0)
+            terms.append((fname, x.reshape(n, 1)))
+            main_cols[fname] = x
+            if len(levels) >= 3:
+                quadratic.append((f"{fname}^2", (x ** 2).reshape(n, 1)))
+        elif len(levels) <= 1:
+            # A factor held at one level estimates nothing.
+            terms.append((fname, np.zeros((n, 0))))
+        else:
+            ind = np.array([[1.0 if v == lv else 0.0 for v in raw] for lv in levels[1:]]).T
+            terms.append((fname, ind))
+            if len(levels) == 2:
+                main_cols[fname] = 2.0 * ind[:, 0] - 1.0
+
+    from itertools import combinations
+    for fa, fb in combinations([f for f in factor_names if f in main_cols], 2):
+        terms.append((f"{fa}*{fb}", (main_cols[fa] * main_cols[fb]).reshape(n, 1)))
+    terms.extend(quadratic)
+    return terms
+
+
+def _sequential_fit(
+    terms: list[tuple[str, np.ndarray]], y: np.ndarray,
+) -> tuple[list[_TermFit], np.ndarray]:
+    """Sequential (extra-sum-of-squares) decomposition of *y* over *terms*.
+
+    Each term's columns are orthogonalised against the intercept and every
+    term before it; the directions that remain carry that term's degrees of
+    freedom and sum of squares.  A term with nothing left (aliased with the
+    terms before it) gets df 0.  Also returns the orthonormal basis of the
+    whole fit, for the residual.
+    """
+    n = len(y)
+    basis = np.ones((n, 1)) / math.sqrt(n)
+    fits: list[_TermFit] = []
+    for name, cols in terms:
+        if cols.shape[1] == 0:
+            fits.append(_TermFit(name, 0, 0.0, []))
+            continue
+        resid = cols - basis @ (basis.T @ cols)
+        resid = resid - basis @ (basis.T @ resid)  # second pass for accuracy
+        tol = 1e-8 * math.sqrt(n) * max(1.0, float(np.abs(cols).max()))
+        if cols.shape[1] == 1:
+            # One column: its own direction, so the contrast keeps the
+            # column's sign (high minus low).
+            norm = float(np.linalg.norm(resid))
+            keep = resid / norm if norm > tol else resid[:, :0]
+        else:
+            u, s, _ = np.linalg.svd(resid, full_matrices=False)
+            keep = u[:, s > tol]
+        contrasts = keep.T @ y
+        basis = np.hstack([basis, keep])
+        fits.append(_TermFit(
+            name, int(keep.shape[1]), float(np.sum(contrasts ** 2)),
+            [float(2.0 * c / math.sqrt(n)) for c in contrasts],
+        ))
+    return fits, basis
+
+
+def lenth_analysis(
+    effects: list[tuple[str, float]],
+    other_contrasts: list[float] | None = None,
+) -> LenthAnalysis | None:
+    """Lenth's (1989) method on the effects of an unreplicated design.
+
+    ``s0 = 1.5 * median|c|``; the pseudo standard error is
+    ``PSE = 1.5 * median{|c| : |c| < 2.5 * s0}``.  With ``m`` effects and
+    ``d = m / 3`` degrees of freedom, the margin of error is
+    ``ME = t(0.975, d) * PSE`` and the simultaneous margin of error is
+    ``SME = t(gamma, d) * PSE`` with ``gamma = (1 + 0.95 ** (1/m)) / 2``.
+
+    *effects* are the named effects to judge; *other_contrasts* are further
+    contrasts (from terms with more than one df) used only for the PSE.
+    Returns None when there are no effects at all.
+    """
+    contrasts = [e for _, e in effects] + list(other_contrasts or [])
+    m = len(contrasts)
+    if m == 0:
+        return None
+    abs_c = np.abs(np.array(contrasts))
+    s0 = 1.5 * float(np.median(abs_c))
+    trimmed = abs_c[abs_c < 2.5 * s0]
+    pse = 1.5 * float(np.median(trimmed)) if trimmed.size else s0
+    d = m / 3.0
+
+    me = sme = None
+    t_sf = None
+    try:
+        from scipy.stats import t as t_dist
+        me = float(t_dist.ppf(0.975, d)) * pse
+        gamma = (1.0 + 0.95 ** (1.0 / m)) / 2.0
+        sme = float(t_dist.ppf(gamma, d)) * pse
+        t_sf = t_dist.sf
+    except ImportError:
+        pass
+
+    judged: list[LenthEffect] = []
+    for term, effect in effects:
+        t_ratio = effect / pse if pse > 0 else None
+        p_value = None
+        if t_ratio is not None and t_sf is not None:
+            p_value = float(2.0 * t_sf(abs(t_ratio), d))
+        judged.append(LenthEffect(
+            term=term, effect=effect, t_ratio=t_ratio, p_value=p_value,
+            active=me is not None and abs(effect) > me,
+            simultaneously_active=sme is not None and abs(effect) > sme,
+        ))
+    return LenthAnalysis(
+        pse=pse, df=d, n_effects=m,
+        margin_of_error=me, simultaneous_margin=sme, effects=judged,
     )
 
 
@@ -1125,9 +1266,17 @@ def _detect_knee_points(
     factors: list[Factor],
     factor_names: list[str],
     response_name: str,
+    plot_dir: str | None = None,
+    plot_paths: dict[str, str] | None = None,
+    response_unit: str = "",
 ) -> list[KneePointResult]:
-    """Detect saturation/knee points for ordinal/continuous factors with 3+ levels."""
-    from .knee import detect_knee_point
+    """Detect saturation/knee points for ordinal/continuous factors with 3+ levels.
+
+    With *plot_dir*, each knee found is also drawn to
+    ``knee_<response>_<factor>.png`` there and its path recorded in
+    *plot_paths* under ``"<factor> -> <response>"``.
+    """
+    from .knee import detect_knee_point, plot_knee_point
 
     factor_map = {f.name: f for f in factors}
     results = []
@@ -1171,6 +1320,18 @@ def _detect_knee_points(
                 segment1_slope=knee.segment1_slope,
                 segment2_slope=knee.segment2_slope,
             ))
+            if plot_dir is not None and plot_paths is not None:
+                os.makedirs(plot_dir, exist_ok=True)
+                safe = "_".join(
+                    n.replace("/", "_").replace(" ", "_") for n in (response_name, fname)
+                )
+                path = os.path.join(plot_dir, f"knee_{safe}.png")
+                plot_knee_point(
+                    factor_values, response_values, knee, path,
+                    factor_name=fname, response_name=response_name,
+                    factor_unit=factor.unit, response_unit=response_unit,
+                )
+                plot_paths[f"{fname} -> {response_name}"] = path
 
     return results
 

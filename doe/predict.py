@@ -4,7 +4,9 @@
 
 ``doe predict`` fits the model ``doe optimize`` would use for a response
 (``optimize.choose_model``) and gives its value at points named with
-``--at``, or over a grid of two factors, each with an interval.
+``--at``, or over a grid of two factors, each with an interval. For a
+mixture design that is the Scheffé model (``doe.mixture``), and a point
+whose proportions do not add to 1 is flagged as an extrapolation.
 
 For an ordinary least-squares fit to ``n`` runs, with ``r`` independent
 terms (the rank of the design matrix ``X``) and residual standard deviation
@@ -40,6 +42,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .levels import format_level, is_whole_number
+from .mixture import is_mixture_operation, proportions, scheffe_form, scheffe_labels, scheffe_row
 from .models import ExperimentRun, Factor
 from .optimize import choose_model
 from .rsm import RSMModel, _build_design_matrix
@@ -178,15 +181,32 @@ class Predictor:
         responses: dict[int, float],
         factor_names: list[str],
         factors: list[Factor],
+        operation: str = "",
     ) -> None:
         self.factor_names = list(factor_names)
         self.factor_map = {f.name: f for f in factors}
-        self.model: RSMModel
-        self.model, self.label = choose_model(valid_runs, responses, factor_names, factors)
-        X, self.terms = _build_design_matrix(valid_runs, factor_names, factors, self.label,
-                                             blocks=self.model.blocks)
-        self.beta = np.array([self.model.coefficients[t] for t in self.terms])
+        # The block ids the response surface has a term for (none for a
+        # mixture's Scheffé model, or runs in one block).
+        self.blocks: list[int] = []
         y = np.array([responses[r.run_id] for r in valid_runs], dtype=float)
+        # A mixture is predicted from its Scheffé model, the one doe optimize
+        # searches the simplex with: no intercept, so its residual degrees of
+        # freedom are n minus the Scheffé terms, not the response surface's.
+        self.mixture_form = (scheffe_form(len(factor_names), len(valid_runs))
+                             if is_mixture_operation(operation) else None)
+        if self.mixture_form is not None:
+            self.label = f"Scheffé {self.mixture_form}"
+            self.terms = scheffe_labels(self.factor_names, self.mixture_form)
+            X = np.array([self._row({n: float(r.factor_values[n]) for n in factor_names})
+                          for r in valid_runs])
+            self.beta = np.linalg.lstsq(X, y, rcond=None)[0]
+        else:
+            model: RSMModel
+            model, self.label = choose_model(valid_runs, responses, factor_names, factors)
+            self.blocks = model.blocks
+            X, self.terms = _build_design_matrix(valid_runs, factor_names, factors, self.label,
+                                                 blocks=self.blocks)
+            self.beta = np.array([model.coefficients[t] for t in self.terms])
         self.n_runs = len(y)
 
         # The same rank lstsq gives (rcond=None): singular values below
@@ -231,13 +251,16 @@ class Predictor:
         Block 0 is none of the design's blocks (they count from 1), so with
         a block term the prediction is the average over the blocks.
         """
+        if self.mixture_form is not None:
+            return scheffe_row([float(settings[n]) for n in self.factor_names],
+                               self.mixture_form)
         run = ExperimentRun(run_id=0, block_id=0, factor_values={
             name: value if isinstance(value, str) else repr(value)
             for name, value in settings.items()
         })
         X, _ = _build_design_matrix([run], self.factor_names,
                                     list(self.factor_map.values()), self.label,
-                                    blocks=self.model.blocks)
+                                    blocks=self.blocks)
         return X[0]
 
     def predict(self, settings: dict[str, float | str], level: float) -> Prediction:
@@ -258,9 +281,19 @@ class Predictor:
                 extrapolation.append(
                     f"{name} = {format_setting(value)} is outside the runs' range, "
                     f"{format_setting(low)} to {format_setting(high)}")
-            if is_whole_number(factor) and not value.is_integer():
+            # A mixture's components are proportions, never rounded (design.py).
+            if (is_whole_number(factor) and not value.is_integer()
+                    and self.mixture_form is None):
                 notes.append(f"{name} takes whole numbers, so "
                              f"{format_setting(value)} is not a setting it can run")
+        if self.mixture_form is not None:
+            total = float(np.sum(proportions(
+                [float(settings[n]) for n in self.factor_names],
+                [self.factor_map[n] for n in self.factor_names])))
+            if abs(total - 1.0) > 1e-6:
+                extrapolation.append(
+                    f"the components' proportions add to {total:.6g}, not 1, so the "
+                    f"point is not a mixture of them (it is off the simplex)")
 
         projected = self._v @ (self._v.T @ x0)
         if np.linalg.norm(x0 - projected) > _ESTIMABLE_TOL * max(1.0, float(np.linalg.norm(x0))):

@@ -404,7 +404,8 @@ def test_augment_star_points_mixed_factors():
     # and 2 centre runs share their block.
     new = augmented.runs[len(matrix.runs):]
     assert len(new) == 4 + 2
-    assert [r.factor_values["A"] for r in new] == ["0", "10", "5", "5", "5", "5"]
+    # The new block's run order is randomised (DOE-017).
+    assert sorted(r.factor_values["A"] for r in new) == ["0", "10", "5", "5", "5", "5"]
     assert {r.factor_values["C"] for r in new} == {"a"}
     assert {r.factor_values["D"] for r in new} == {"x"}
     assert augmented.metadata["notes"] == ["C is not starred: held at a",
