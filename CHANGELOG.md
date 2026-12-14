@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.6] — 2026-12-14
+
+Seven gaps found while merging DOE-010 to DOE-027 (shared_tools ticket
+DOE-028).
+
+### Fixed
+
+- `doe optimize` reads the design from, and names in its "No results found"
+  message, the directory it searches (`--results-dir`, or the latest
+  session), not the config's `out_directory`.
+- `doe optimize` honours the config's `constraints` on a mixture design, as
+  the docs say. When the simplex optimum breaks one it says so, names the
+  constraint and the unconstrained settings, and reports the best point of
+  the simplex lattice that satisfies every constraint under `Mixture optimum
+  within the constraints` (or says there is none). `--multi` on a mixture
+  recommends only feasible lattice points and notes when an infeasible one
+  had a higher desirability.
+- A constrained surface optimum with indicator-coded (categorical) factors
+  keeps the note "at the best of the N combinations of the levels of ...".
+- The lack-of-fit test counts the rank of the model matrix, not its
+  coefficients, so a rank-deficient fit gets the right lack-of-fit degrees
+  of freedom.
+- Cross-validation predicts each held-out run with the training fit's block
+  term, so a blocked design's predictions carry their block's shift.
+- The exact resolution search (`shortest_word_length`) finds the defining
+  words by Gaussian elimination over GF(2): a full factorial, which has
+  none, is answered at once instead of by trying every set of its columns,
+  and a regular fraction's 2^p words are listed directly.
+
+### Tests
+
+- `test_serve_basic_server` serves one real request on a free port and
+  closes the server, instead of leaving one running on a fixed port.
+- The CLI tests run in their own temporary directory, so none writes
+  `./results/design_matrix.json` into the repository; `tests/conftest.py`
+  fails any test that does.
+
 ## [0.8.5] — 2026-12-14
 
 The API and configuration docs match the code (shared_tools ticket DOE-025).

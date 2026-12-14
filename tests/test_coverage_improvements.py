@@ -444,38 +444,53 @@ class TestServe:
         assert "trend.html" in html
         assert "session_with_trend" in html
 
-    def test_serve_basic_server(self, temp_dir):
-        """Test basic server startup and shutdown."""
-        # Create a session directory with a report
+    def test_serve_basic_server(self, temp_dir, monkeypatch, capsys):
+        """A real server on a free port answers one request, then stops.
+
+        serve() blocks in serve_forever, so it is replaced by a version that
+        handles a single request and then stops as Ctrl-C would: the server
+        is closed before the test ends, leaving nothing on the port
+        (shared_tools DOE-028).
+        """
+        import socketserver
+        import urllib.request
+
         session_dir = temp_dir / "session_1"
         session_dir.mkdir()
         (session_dir / "report.html").write_text("<html><body>Test</body></html>")
 
-        # Try to start server in a thread
-        server_ready = threading.Event()
-        server_stopped = threading.Event()
-        exception_holder = []
+        ready = threading.Event()
+        address = {}
+        servers = []
+
+        def one_request(self):
+            servers.append(self)
+            address["port"] = self.server_address[1]
+            ready.set()
+            self.handle_request()
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(socketserver.TCPServer, "serve_forever", one_request)
+        errors = []
 
         def run_server():
             try:
-                # Use a random high port to avoid conflicts
-                port = 18000 + os.getpid() % 1000
-                serve(str(temp_dir), host="127.0.0.1", port=port)
-            except KeyboardInterrupt:
-                pass
+                serve(str(temp_dir), host="127.0.0.1", port=0)
             except Exception as e:
-                exception_holder.append(e)
-            finally:
-                server_stopped.set()
+                errors.append(e)
+                ready.set()
 
         thread = threading.Thread(target=run_server, daemon=True)
         thread.start()
-
-        # Give server time to start, then stop it
-        time.sleep(0.5)
-
-        # The serve() function blocks, so we can't really test it without mocking
-        # Just verify the directory check passed
+        assert ready.wait(10)
+        assert not errors
+        with urllib.request.urlopen(f"http://127.0.0.1:{address['port']}/", timeout=10) as r:
+            body = r.read().decode()
+        thread.join(10)
+        assert not thread.is_alive()
+        assert "session_1/report.html" in body
+        assert "Stopped." in capsys.readouterr().out
+        assert servers[0].socket.fileno() == -1  # closed by serve()
 
 
 class TestDoeHandler:

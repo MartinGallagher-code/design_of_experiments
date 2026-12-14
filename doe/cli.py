@@ -737,11 +737,12 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "optimize":
         cfg = load_config(args.config)
-        matrix = _load_or_generate(cfg)
+        results_dir = _resolve_results_dir(cfg, args.results_dir)
+        matrix = _load_or_generate(cfg, results_dir=results_dir)
         try:
-            _run_optimize(matrix, cfg, args)
+            _run_optimize(matrix, cfg, args, results_dir)
         except FileNotFoundError:
-            _no_results_message(cfg, matrix)
+            _no_results_message(cfg, matrix, results_dir)
 
     elif args.command == "predict":
         status = _run_predict(args)
@@ -1090,8 +1091,15 @@ def _print_no_results(cfg: DOEConfig, matrix: DesignMatrix,
     print(f"  doe analyze --config config.json --partial")
 
 
-def _run_optimize(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace) -> None:
-    """Run the optimize subcommand (steepest, multi, or single-response)."""
+def _run_optimize(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace,
+                  results_dir: str | None = None) -> None:
+    """Run the optimize subcommand (steepest, multi, or single-response).
+
+    *results_dir* is the directory already resolved from --results-dir (or
+    the latest session); resolved here when not given.
+    """
+    if results_dir is None:
+        results_dir = _resolve_results_dir(cfg, args.results_dir)
     from doe.mixture import is_mixture_operation
     if args.steepest and is_mixture_operation(cfg.operation):
         print("Steepest ascent is not defined for a mixture design: its components "
@@ -1105,7 +1113,6 @@ def _run_optimize(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
             targets = [r for r in cfg.responses if r.name == args.response]
             if not targets:
                 raise CommandError(f"response '{args.response}' not found in config.")
-        results_dir = _resolve_results_dir(cfg, args.results_dir)
         all_data = _load_all_results(matrix.runs, results_dir, partial=args.partial)
         for resp in targets:
             responses = {}
@@ -1144,11 +1151,9 @@ def _run_optimize(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
             # to trade off, so --response is not applied here.
             print(f"Note: --response {args.response} does not apply to --multi, "
                   "which combines every response; it is ignored.")
-        results_dir = _resolve_results_dir(cfg, args.results_dir)
         multi_objective(matrix, cfg, results_dir=results_dir, partial=args.partial)
     else:
         from doe.optimize import recommend
-        results_dir = _resolve_results_dir(cfg, args.results_dir)
         recommend(matrix, cfg, results_dir=results_dir, response_name=args.response, partial=args.partial)
 
 

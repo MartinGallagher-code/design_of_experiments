@@ -265,6 +265,16 @@ def shortest_word_length(coded: np.ndarray, start: int = 1) -> int | None:
     the design in ±1 coding, one column per factor. Words shorter than
     *start* are not looked for. Returns ``None`` when no word of length
     *start* or more exists, as in a full factorial.
+
+    The words are a vector space over GF(2): a set of columns is a word
+    when the XOR of their bit patterns is 0 or all ones, which is linear in
+    the set. Gaussian elimination finds a basis of that space, of dimension
+    d (the number of generators of a regular fraction). With d = 0 there is
+    no word at all, so a full factorial is answered at once rather than by
+    trying all 2^k sets of its k columns; with d up to ``_WORD_SPACE_LIMIT``
+    the 2^d words are listed and the shortest kept. Only a larger space
+    (many generators, so few runs for the factors, where a short word turns
+    up quickly) is searched set by set, shortest first.
     """
     n_runs, n_cols = coded.shape
     # A ±1 column is a bit pattern (bit set where the entry is -1); the
@@ -273,6 +283,19 @@ def shortest_word_length(coded: np.ndarray, start: int = 1) -> int | None:
     patterns = [int("".join("1" if v < 0 else "0" for v in coded[:, j]), 2)
                 for j in range(n_cols)]
     all_ones = (1 << n_runs) - 1
+    words = _word_basis(patterns, all_ones)
+    if not words:
+        return None
+    if len(words) <= _WORD_SPACE_LIMIT:
+        shortest: int | None = None
+        word = 0
+        for i in range(1, 1 << len(words)):
+            # Gray code: each word differs from the last by one basis word.
+            word ^= words[(i & -i).bit_length() - 1]
+            length = bin(word).count("1")
+            if length >= start and (shortest is None or length < shortest):
+                shortest = length
+        return shortest
     for size in range(max(1, start), n_cols + 1):
         for combo in combinations(patterns, size):
             product = 0
@@ -281,6 +304,36 @@ def shortest_word_length(coded: np.ndarray, start: int = 1) -> int | None:
             if product in (0, all_ones):
                 return size
     return None
+
+
+# The largest word space (2^d words) shortest_word_length lists in full.
+_WORD_SPACE_LIMIT = 16
+
+
+def _word_basis(patterns: list[int], all_ones: int) -> list[int]:
+    """A basis of the defining words of columns with bit *patterns*, each
+    word a bit mask of the columns in it (bit j for column j).
+
+    Gaussian elimination over GF(2), with the all-ones pattern in the basis
+    from the start (and in no word's mask), so a set whose XOR is all ones
+    counts as a word as well as one whose XOR is 0. Each column that reduces
+    to nothing gives a word: itself and the earlier columns it reduced by.
+    """
+    basis: dict[int, tuple[int, int]] = {all_ones.bit_length(): (all_ones, 0)}
+    words = []
+    for j, pattern in enumerate(patterns):
+        vector, mask = pattern, 1 << j
+        while vector:
+            top = vector.bit_length()
+            if top not in basis:
+                basis[top] = (vector, mask)
+                break
+            pivot, pivot_mask = basis[top]
+            vector ^= pivot
+            mask ^= pivot_mask
+        else:
+            words.append(mask)
+    return words
 
 
 def roman_numeral(n: int) -> str:

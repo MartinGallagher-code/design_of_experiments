@@ -148,10 +148,14 @@ the box of their ranges is not a mixture. So for these designs:
   exactly: the best of the model's stationary points on each face of the
   simplex (each vertex, edge, ... and the whole simplex), with each
   component's setting and proportion. It prints no response surface, surface
-  optimum or factor importance.
+  optimum or factor importance. When that point breaks one of the config's
+  `constraints`, it says so, names the constraint and the unconstrained
+  settings, and reports the best point of the simplex lattice below that
+  satisfies every constraint, under `Mixture optimum within the constraints`.
 - `doe optimize --multi` maximises the desirability of the responses'
   Scheffé predictions over a fine simplex lattice (step 1/m, the finest
-  with no more than 20,000 points, m at most 100).
+  with no more than 20,000 points, m at most 100), recommending only points
+  that satisfy the constraints.
 - `doe optimize --steepest` says that a path of steepest ascent is not
   defined for a mixture, and does nothing else.
 - `doe predict` predicts from the Scheffé model, with its residual degrees of

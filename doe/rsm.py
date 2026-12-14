@@ -282,10 +282,16 @@ def predict_runs(
     factor_names: list[str],
     factors: list[Factor],
     model_type: str,
+    blocks: list[int] | None = None,
 ) -> np.ndarray:
     """The fitted surface's value at each run's settings: the runs coded and
-    expanded as the fit's design matrix, times the coefficients."""
-    X, names = _build_design_matrix(runs, factor_names, factors, model_type)
+    expanded as the fit's design matrix, times the coefficients.
+
+    *blocks* are the fit's block ids (``RSMModel.blocks``): with them each
+    run gets its block's shift, as in the fit; without them, or for a run in
+    none of them, the average over the blocks."""
+    X, names = _build_design_matrix(runs, factor_names, factors, model_type,
+                                    blocks=blocks)
     return np.asarray(X @ np.array([coefficients.get(n, 0.0) for n in names]), dtype=float)
 
 
@@ -512,8 +518,21 @@ def optimize_surface(
     return {**constrained, "converged": False, "accepted": True,
             "reason": (f"The unconstrained optimum ({unconstrained}) breaks the "
                        f"constraint {broken!r}; this is the best point found that "
-                       "satisfies every constraint"),
+                       "satisfies every constraint"
+                       f"{_levels_note(factor_names, factors)}"),
             **extra}
+
+
+def _levels_note(factor_names: list[str], factors: list[Factor]) -> str:
+    """``_optimize_levels``' note on the combinations of the levels of the
+    indicator-coded factors it tried, or "" when there are none."""
+    factor_map = {f.name: f for f in factors}
+    fixed = [f for f in factor_names if _is_indicator_coded(factor_map[f])]
+    if not fixed:
+        return ""
+    n_combos = int(np.prod([len(set(factor_map[f].levels)) for f in fixed]))
+    return (f"; at the best of the {n_combos} combinations "
+            f"of the levels of {', '.join(fixed)}")
 
 
 def _optimize_levels(
@@ -561,13 +580,11 @@ def _optimize_levels(
     settings = cast("dict[str, str]", best["optimal_settings"])
     if free and not settings:
         return best  # no restart returned a point at any combination
-    n_combos = int(np.prod([len(lv) for lv in level_lists]))
     out = dict(best)
     out["optimal_settings"] = {
         f: best_levels[f] if f in best_levels else settings[f] for f in factor_names
     }
-    out["reason"] = (f"{best['reason']}; at the best of the {n_combos} combinations "
-                     f"of the levels of {', '.join(fixed)}")
+    out["reason"] = f"{best['reason']}{_levels_note(factor_names, factors)}"
     return out
 
 
@@ -1049,8 +1066,11 @@ def compute_cross_validation(
         except Exception:
             continue
         # Predict each test run, coded and expanded as the fit's design matrix.
+        # With the training fit's block term, so a held-out run gets its
+        # block's shift, as the run itself had.
         fold_preds = predict_runs(train_model.coefficients, test_runs,
-                                  factor_names, factors, model_type)
+                                  factor_names, factors, model_type,
+                                  blocks=train_model.blocks)
         preds: list[float] = []
         actuals: list[float] = []
         held_ids: list[int] = []
