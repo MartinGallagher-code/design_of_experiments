@@ -136,9 +136,10 @@ def _parse_responses(raw: list[Any]) -> list[ResponseVar]:
 
 
 def _parse_runner(raw: dict[str, Any]) -> RunnerConfig:
+    # A "result_file" key (doehelper 0.6.2 and earlier wrote one) is ignored:
+    # results are always run_<id>.json.
     return RunnerConfig(
         arg_style=raw.get("arg_style", "double-dash"),
-        result_file=raw.get("result_file", "json"),
     )
 
 

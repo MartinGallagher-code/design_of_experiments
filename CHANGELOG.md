@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] — 2026-12-14
+
+Every config key does what the manual says (shared_tools ticket DOE-024).
+
+### Fixed
+
+- `adaptive.stopping_power_threshold` was read and never used. `next-batch`
+  now stops when the power to detect the largest fitted effect (the F test
+  for that factor in a first-order model, alpha 0.05) reaches it.
+- `adaptive.stopping_effect_threshold` compared the spread of level means,
+  so every setting an adaptive batch added was a single-run "level" of its
+  own and the spread only grew: on eleven settings of a flat response
+  `y = 5 ± 1` it saw an effect of 2 and never stopped at a threshold of 1.
+  It now uses the fitted effect: the change from a numeric factor's lowest
+  level to its highest in a first-order model of every run (0
+  there), or the spread of a categorical factor's fitted level effects.
+- `next-batch` counted a call that recommended stopping as a phase, so
+  after `stopping_max_phases = 2` it reported 3 phases, then 4. A stopping
+  call no longer moves the count, and a later call that does not stop
+  clears the saved stop flag.
+- Factor and response `description` were stored and shown nowhere. `doe info`
+  (and `doe generate --dry-run`) prints them, and the report's Design
+  Summary has a Description column and a Responses table.
+
+### Removed
+
+- `runner.result_file`: nothing read it (results are always
+  `run_<id>.json`). `scaffold-config` no longer writes it and
+  `RunnerConfig` no longer has it; configs that still carry it load as
+  before, the key ignored.
+
 ## [0.6.2] — 2026-12-09
 
 Settings are decoded over a factor's whole range, as the fit coded them

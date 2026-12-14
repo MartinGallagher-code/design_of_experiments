@@ -48,6 +48,9 @@ short form (`["name", "lo", "hi", ...]`).
 }
 ```
 
+A factor's or response's `description` is shown by `doe info` (and
+`doe generate --dry-run`) and in the report's Design Summary.
+
 ### Whole-number factors (`dtype`)
 
 A factor that counts things (threads, queue depth, jobs) must be given
@@ -161,7 +164,9 @@ Banned: attribute access, function calls, imports.
 | Key            | Type   | Default       | Notes |
 |----------------|--------|---------------|-------|
 | `arg_style`    | string | `double-dash` | `double-dash` (`--name value`), `env` (`NAME=value`), `positional`. |
-| `result_file`  | string | `json`        | Reserved for future result formats. |
+
+Results are always read from `run_<id>.json`. Configs written by doehelper
+0.6.2 and earlier carry a `result_file` key here; it is ignored.
 
 ## `adaptive`
 
@@ -177,3 +182,23 @@ Optional. Required for `doe next-batch` to do anything useful.
   "stopping_max_phases":      10
 }
 ```
+
+Each `doe next-batch` checks the stopping rules first. When one is met it
+prints `Stopping recommended: <reason>` and generates nothing; that call is
+not a phase. A rule set to `0` is off.
+
+| Key | Stops when |
+|-----|------------|
+| `stopping_max_phases` | this many batches have been generated. |
+| `stopping_effect_threshold` | the largest fitted effect is below this, in the response's units. |
+| `stopping_power_threshold` | the power to detect the largest fitted effect has reached this (0 to 1). |
+
+The effect and power rules fit a first-order model to every run so far, for
+the response `next-batch` works on. A numeric factor's effect is the fitted
+change from its lowest level to its highest, so the settings adaptive
+batches add in between do not count as levels of their own; a categorical
+factor's is the spread of its fitted level effects. The power is that of the
+model's F test for the factor with the largest effect (alpha 0.05), taking
+the fitted effect as the true one. Neither rule fires until there are more
+runs than model terms, and the power rule needs at least one degree of
+freedom left for error.

@@ -245,7 +245,6 @@ def _blank_config_template() -> dict[str, Any]:
         "runner": {
             "arg_style": "double-dash",
             "_arg_style_options": "double-dash | env | positional",
-            "result_file": "json",
             "_help": (
                 "arg_style controls how the runner passes factor values to "
                 "test_script. double-dash: --name value. env: NAME=value. "
