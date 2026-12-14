@@ -2,10 +2,10 @@
 
 ## Scenario
 
-You are tuning parallel I/O performance for a scientific application writing 100 GB checkpoint files to a Lustre filesystem. Five factors control striping, aggregation, and buffering behavior. A fractional factorial design (2^{5-1} = 16 runs) halves the full factorial cost while still estimating all main effects.
+You are tuning parallel I/O performance for a scientific application writing 100 GB checkpoint files to a Lustre filesystem. Five factors control striping, aggregation, and buffering behavior. A fractional factorial design (2^{5-2} = 8 runs) cuts the full factorial to a quarter while still estimating all main effects, at resolution III: each main effect is aliased with two-factor interactions.
 
 **This use case demonstrates:**
-- Fractional factorial design (resolution V, 5 factors in 16 runs)
+- Fractional factorial design (resolution III, 5 factors in 8 runs)
 - Lustre filesystem tuning for HPC workloads
 - Both write and read bandwidth as dual responses
 - Effect of collective I/O on parallel file access

@@ -171,7 +171,8 @@ def test_best_generator_choice_candidate_cap():
     base = ["a", "b", "c", "d", "e"]
     pool = _interaction_pool(base)  # 26 interactions
     # C(26, 2) == 325 > 200 -> the break at MAX_CANDIDATES fires.
-    result = _best_generator_choice(base, pool, 2, ["A", "B", "C", "D", "E"])
+    # Five base factors plus two generated ones: seven factor names.
+    result = _best_generator_choice(base, pool, 2, list("ABCDEFG"))
     assert len(result) == 2
     assert all(gen in pool for gen in result)
 
@@ -217,23 +218,23 @@ def test_alias_score_delegates():
 # ---------------------------------------------------------------------------
 
 def test_fractional_factorial_alias_info_list(monkeypatch):
-    """Lines 442-443: fracfact_aliasing returning a list is stored directly."""
-    import pyDOE3
+    """An alias map returned as a bare list is stored directly."""
+    from doe import aliasing
 
-    monkeypatch.setattr(pyDOE3, "fracfact_aliasing", lambda mat: ["a=bcd", "b=acd"])
+    monkeypatch.setattr(aliasing, "fracfact_alias_map", lambda mat: ["a=bcd", "b=acd"])
     cfg = _cfg([Factor(n, ["1", "2"]) for n in "ABCD"], "fractional_factorial")
     _fractional_factorial(cfg)
     assert cfg._alias_structure == ["a=bcd", "b=acd"]
 
 
 def test_fractional_factorial_alias_info_raises(monkeypatch):
-    """Lines 444-445: an exception in alias analysis is swallowed."""
-    import pyDOE3
+    """An exception in alias analysis is swallowed."""
+    from doe import aliasing
 
     def boom(_mat):
         raise RuntimeError("alias analysis failed")
 
-    monkeypatch.setattr(pyDOE3, "fracfact_aliasing", boom)
+    monkeypatch.setattr(aliasing, "fracfact_alias_map", boom)
     cfg = _cfg([Factor(n, ["1", "2"]) for n in "ABCD"], "fractional_factorial")
     runs = _fractional_factorial(cfg)
     assert cfg._alias_structure is None
@@ -387,8 +388,8 @@ def test_augment_fold_over_multilevel_passthrough():
 
 
 def test_augment_star_points_mixed_factors():
-    """Lines 942-969: star-point augmentation across continuous, bad-continuous,
-    and categorical factors."""
+    """Star-point augmentation across continuous, bad-continuous, and
+    categorical factors: only A and B are starred, the rest held."""
     cfg = _cfg(
         [
             Factor("A", ["0", "10"], type="continuous"),   # numeric main + numeric "other"
@@ -399,9 +400,17 @@ def test_augment_star_points_mixed_factors():
         "full_factorial",
     )
     matrix = generate_design(cfg, seed=1)
-    augmented = augment_design(matrix, cfg, augment_type="star_points")
-    # Two continuous, numeric factors (A, B) each contribute 2 star points.
-    assert len(augmented.runs) == len(matrix.runs) + 4
+    augmented = augment_design(matrix, cfg, augment_type="star_points", alpha="face")
+    # Two continuous, numeric factors (A, B) each contribute 2 star points,
+    # and 2 centre runs share their block.
+    new = augmented.runs[len(matrix.runs):]
+    assert len(new) == 4 + 2
+    # The new block's run order is randomised (DOE-017).
+    assert sorted(r.factor_values["A"] for r in new) == ["0", "10", "5", "5", "5", "5"]
+    assert {r.factor_values["C"] for r in new} == {"a"}
+    assert {r.factor_values["D"] for r in new} == {"x"}
+    assert augmented.metadata["notes"] == ["C is not starred: held at a",
+                                           "D is not starred: held at x"]
 
 
 def test_augment_center_points_mixed_factors():

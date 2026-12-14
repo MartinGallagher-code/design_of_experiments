@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are formulating the daily ration for a 500 kg moderate-work horse and need to screen five nutritional levers -- hay volume, grain concentrate, mineral supplement, oil supplement, and feeding frequency -- for their effects on body condition score and hoof wall quality. A full factorial across all five factors would require 32 runs of multi-week feeding trials, which is impractical with live animals. A fractional factorial lets you identify the dominant nutritional drivers in half the runs while assuming higher-order interactions between supplements are negligible.
+You are formulating the daily ration for a 500 kg moderate-work horse and need to screen five nutritional levers -- hay volume, grain concentrate, mineral supplement, oil supplement, and feeding frequency -- for their effects on body condition score and hoof wall quality. A full factorial across all five factors would require 32 runs of multi-week feeding trials, which is impractical with live animals. A fractional factorial lets you identify the dominant nutritional drivers in a quarter of the runs (8 instead of 32) while assuming interactions, two-factor ones included, between supplements are negligible (the design is resolution III, so each main effect is aliased with two-factor interactions).
 
 **This use case demonstrates:**
 - Fractional Factorial design

@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are culturing milk kefir in glass jars with whole cow's milk and need to screen five fermentation variables -- milk fat content, fermentation time, grain-to-milk ratio, temperature, and agitation frequency -- to maximize probiotic diversity and taste quality. Each fermentation batch takes 12-48 hours and the grains need recovery time between runs, so a full 32-run factorial is impractical. A fractional factorial identifies which parameters most influence the symbiotic culture's microbial balance and flavor in half the runs, assuming higher-order interactions among these fermentation conditions are negligible.
+You are culturing milk kefir in glass jars with whole cow's milk and need to screen five fermentation variables -- milk fat content, fermentation time, grain-to-milk ratio, temperature, and agitation frequency -- to maximize probiotic diversity and taste quality. Each fermentation batch takes 12-48 hours and the grains need recovery time between runs, so a full 32-run factorial is impractical. A fractional factorial identifies which parameters most influence the symbiotic culture's microbial balance and flavor in a quarter of the runs (8 instead of 32), assuming interactions, two-factor ones included, among these fermentation conditions are negligible (the design is resolution III, so each main effect is aliased with two-factor interactions).
 
 **This use case demonstrates:**
 - Fractional Factorial design

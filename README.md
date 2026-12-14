@@ -127,11 +127,11 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 
 ### Design generation
 - 14 design strategies: full-factorial, fractional factorial (with `--resolution N` to bump run count until the requested resolution is achievable), Plackett-Burman, Latin Hypercube, central composite, Box-Behnken, definitive screening, Taguchi, D-optimal (with interior-point candidate set), mixture simplex-lattice / centroid, linear / log sweep, **split-plot** with role-based whole-plot / subplot factors.
-- **Constraints**: filter generated runs through Python expressions like `"x + y <= 1"` parsed with an AST allow-list.
+- **Constraints**: keep every proposed run (`generate`, `next-batch`, `augment`, `optimize`) inside Python expressions like `"x + y <= 1"`, which may name fixed factors, parsed with an AST allow-list.
 - **Blocking & centre-point replication**: `block_count`, `replicate_center N` per block.
 - **Whole-number factors**: a factor with `"dtype": "int"`, or whole-number levels and no `dtype`, gets whole numbers everywhere doe computes a value: design middles, Latin hypercube samples, optima and next-batch points. `"dtype": "float"` keeps it continuous.
 - **Runner backends**: bash (`--format sh`), Python (`--format py`), parallel thread-pool (`--parallel N`), Slurm sbatch array (`--executor slurm` with full `--slurm-{partition,time,cpus-per-task,mem,max-concurrent}` plumbing).
-- **Sessions**: `--session [PREFIX]` writes each runner invocation to `<out>/<PREFIX>-<TIMESTAMP>/` and updates `<out>/latest`.
+- **Sessions**: `--session [PREFIX]` writes each runner invocation to its own `<out>/<PREFIX>-<TIMESTAMP>/` (`-2`, `-3`, ... when that name is taken; one `<PREFIX>-job<ID>/` per Slurm submission) and updates `<out>/latest`.
 
 ### Running
 - **`doe simulate --func module:fn`** drives the design directly from a Python function — no shell.
@@ -139,14 +139,14 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 - **`doe status`** shows progress.
 
 ### Analysis
-- **ANOVA**: five error paths chosen automatically (pooled / replicates / Lenth's PSE for unreplicated / split-plot two-error / blocked).
+- **ANOVA**: sequential sums of squares that add up for any design; five error paths chosen automatically (pooled / replicates with lack of fit / Lenth's method for saturated designs / split-plot two-error / blocked).
 - **Main effects**, two-factor interactions, ordinal trend decomposition (linear + quadratic for >2-level factors).
 - **Model adequacy**: PRESS / predicted R², Shapiro-Wilk normality, Durbin-Watson, run-order drift, leverage and Cook's distance with the `F(0.5, p, n-p)` cutoff.
 - **Stationary point** classification from Hessian eigenvalues — maximum / minimum / saddle / ridge / rising_ridge with the indeterminate axis surfaced.
 - **Achieved power** from the actual residual MS — per-factor power and minimum detectable effect.
 - **Cross-validation**: k-fold predicted-vs-actual with RMSE / MAE / R²<sub>cv</sub>.
 - **Alias structure** for fractional-factorial / Plackett-Burman.
-- **Scheffé canonical form** for mixture designs.
+- **Scheffé canonical form** for mixture designs, which `doe optimize` searches on the simplex (components ≥ 0, adding to 1) and `doe predict` predicts from.
 - **Knee-point detection** for saturating curves.
 - **Sobol sensitivity** (`doe sensitivity`) — first-order and total-order indices on the fitted RSM via Saltelli sampling.
 
@@ -190,8 +190,7 @@ The tool is driven by a JSON configuration file. Here is a full example:
         {"name": "cost",  "optimize": "minimize", "unit": "USD", "description": "Production cost", "weight": 1.0}
     ],
     "runner": {
-        "arg_style": "double-dash",
-        "result_file": "json"
+        "arg_style": "double-dash"
     },
     "settings": {
         "block_count": 1,
@@ -223,11 +222,16 @@ Each factor can be specified as a dict or a legacy array:
 |-------|----------|-------------|
 | `name` | Yes | Unique factor name |
 | `levels` | Yes | At least 2 levels |
-| `type` | No | `categorical` (default), `continuous`, or `ordinal` |
+| `type` | When the levels are numbers | `continuous`, `ordinal`, or `categorical`; without it, numeric levels are an error and other levels are `categorical` |
 | `unit` | No | Unit of measurement |
 | `description` | No | Human-readable description |
 
-**Legacy array format**: `["factor_name", "level1", "level2", ...]`
+**Legacy array format**: `["factor_name", "level1", "level2", ...]` (always categorical)
+
+A key the loader does not know (say `operaton` or `optimise`) is reported
+with a "did you mean" suggestion and ignored; add `--strict` to any command
+that takes `--config` to make it an error. Keys beginning with `_` are
+comments.
 
 #### `fixed_factors` (optional)
 Key-value pairs passed to every run unchanged:
@@ -251,7 +255,6 @@ If omitted, defaults to a single response named `"response"`.
 | Field | Default | Description |
 |-------|---------|-------------|
 | `arg_style` | `double-dash` | How factors are passed to the test script: `double-dash` (`--name value`), `env` (environment variables), or `positional` |
-| `result_file` | `json` | Result file format |
 
 #### `settings` (required)
 | Field | Default | Description |
@@ -262,6 +265,8 @@ If omitted, defaults to a single response named `"response"`.
 | `out_directory` | `results` | Directory for per-run result JSON files |
 | `processed_directory` | the results directory | Directory for the analysis plots and `report.html` |
 | `lhs_samples` | `0` (auto) | Number of LHS samples; `0` = `max(10, 2 * n_factors)`. Also used as `n_runs` for D-optimal designs. |
+
+`sweep_points`, `min_resolution`, `replicate_center` and `whole_plot_replicates` are in the full key list, [docs/config.md](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/docs/config.md).
 
 ## Supported Design Operations
 
@@ -315,15 +320,17 @@ Computes main effects, interaction effects, ANOVA table, and generates plots inc
 | Flag | Description |
 |------|-------------|
 | `--config` | Path to JSON config file (required) |
-| `--results-dir` | Override `out_directory` from config |
+| `--results-dir` | Override `out_directory` from config; `report.html` is then written there, beside the results |
 | `--no-plots` | Skip generating plot images |
 | `--csv` | Export results to CSV files in the specified directory |
 | `--partial` | Analyze only completed runs, skip missing results |
 
 ### `info` — Display design summary
 ```
-doe info --config FILE
+doe info --config FILE [--seed N]
 ```
+
+`--seed N` makes the run order (and a Latin hypercube's points) repeatable: it shows the design `doe generate --seed N` builds. Without it they change on every call.
 
 Shows design matrix, factor details, alias structure (for fractional factorials), and design evaluation metrics (D-efficiency, A-efficiency, G-efficiency).
 
@@ -336,9 +343,9 @@ doe optimize --config FILE [--results-dir DIR] [--response NAME] [--multi] [--st
 |------|-------------|
 | `--config` | Path to JSON config file (required) |
 | `--results-dir` | Override `out_directory` from config |
-| `--response` | Optimize for a specific response (default: all) |
-| `--multi` | Multi-objective optimization using Derringer-Suich desirability functions |
-| `--steepest` | Show steepest ascent/descent pathway for sequential experimentation |
+| `--response` | Optimize for a specific response (default: all); with `--steepest`, show only that response's path |
+| `--multi` | Multi-objective optimization using Derringer-Suich desirability functions (combines every response, so `--response` does not apply; it is ignored with a note) |
+| `--steepest` | Show steepest ascent (for a response to maximise) or descent (to minimise) pathway for sequential experimentation |
 | `--partial` | Analyze only completed runs |
 
 ### `predict` — The model's value at given settings, with an interval
@@ -372,7 +379,7 @@ format.
 doe power --config FILE [--sigma FLOAT] [--delta FLOAT] [--alpha FLOAT] [--results-dir DIR] [--partial]
 ```
 
-Computes statistical power for detecting effects of a given size. If `--sigma` is omitted and results are available, sigma is estimated from residuals.
+Computes statistical power for detecting effects of a given size. `delta` is the difference between two level means; power uses the one-way ANOVA non-centrality `r * delta^2 / (2 * sigma^2)` with `r` runs per level, and the error df the main-effects model leaves (a saturated design is reported as having no power figure, not given an invented df). If `--sigma` is omitted and results are available, sigma is estimated from pure error when the design has replicates, otherwise from the residual of the main-effects model; the output says which, and a zero estimate is refused.
 
 | Flag | Description |
 |------|-------------|
@@ -383,15 +390,22 @@ Computes statistical power for detecting effects of a given size. If `--sigma` i
 
 ### `augment` — Extend an existing design
 ```
-doe augment --config FILE --type TYPE [--output FILE] [--format sh|py] [--seed N]
+doe augment --config FILE --type TYPE [--alpha A] [--out-of-range MODE] [--center N] [--output FILE] [--format sh|py] [--seed N]
 ```
+
+The new runs go in a new block, and the response-surface fit has a block
+term whenever the runs span more than one block.
 
 | Flag | Description |
 |------|-------------|
 | `--config` | Path to JSON config file (required) |
-| `--type` | Augmentation type: `fold_over`, `star_points`, or `center_points` |
+| `--type` | Augmentation type: `fold_over`, `star_points`, `center_points` or `d_optimal` |
+| `--alpha` | `star_points`: distance of each star point from the centre in coded units: `rotatable` ((2^k)^(1/4) over the k numeric factors; default), `face` (1) or a number |
+| `--out-of-range` | `star_points`: a star point below what its factor can take (below 0, or below 1 for positive whole numbers) is `refuse`d (default), `clamp`ed to the lowest level, or `allow`ed; both with a warning |
+| `--center` | Centre runs in the new block (default: 3 for `center_points`, 2 for `star_points`) |
 | `--output` | Output script path (default: `run_experiments_augmented.sh`) |
 | `--format` | Script format: `sh` or `py` (default: `sh`) |
+| `--seed` | Random seed for the new runs' order, which is randomised as one new block (and, for `d_optimal`, the starting subset); without one the order changes on each call |
 
 ### `report` — Generate interactive HTML report
 ```
@@ -409,18 +423,25 @@ Generates a self-contained HTML report with embedded plots, ANOVA tables, optimi
 
 ### `record` — Interactively record results
 ```
-doe record --config FILE --run N|all [--seed N]
+doe record --config FILE --run N|all [--seed N] [--results-dir DIR]
 ```
 
 ### `status` — Show experiment progress
 ```
-doe status --config FILE [--seed N]
+doe status --config FILE [--seed N] [--results-dir DIR]
 ```
 
 ### `export-worksheet` — Export design as printable worksheet
 ```
-doe export-worksheet --config FILE [--format csv|markdown] [--output FILE] [--seed N]
+doe export-worksheet --config FILE [--format csv|markdown] [--output FILE] [--seed N] [--results-dir DIR]
 ```
+
+`record`, `status`, `export-worksheet`, `export-data` and `calibrate` use the
+same results directory as `analyze`: `--results-dir` when given, else
+`<out_directory>/latest` when a `--session` run made it, else `out_directory`
+(or `results`).
+
+`record`, `status`, `export-worksheet`, `export-data`, `simulate` and `calibrate` read the design saved by `doe generate` (`design_matrix.json`). Their `--seed` is used only when that file is missing, to rebuild the design: give the seed you passed to `doe generate` and the run IDs match. With a saved design a seed is reported as ignored.
 
 ## Test Script Protocol
 
@@ -438,10 +459,10 @@ Example output (`run_1.json`):
 
 The `analyze` command computes:
 
-- **ANOVA table**: Sum of squares decomposition, F-tests, and p-values for each factor and interaction. Uses Lenth's pseudo-standard-error for unreplicated designs (same approach as R's FrF2 package). Includes lack-of-fit test when replicates are available.
+- **ANOVA table**: Sequential (Type I) sums of squares from a least-squares fit, which add up to the total for any design, with F-tests and p-values for each factor, interaction and (for factors run at 3+ numeric levels) quadratic term. With replicates, the residual splits into lack of fit and pure error. A saturated design (no residual df) gets no F tests: its effects are judged by Lenth's pseudo-standard-error, margin of error and simultaneous margin on the effects. Terms aliased with earlier ones are named, not tested.
 - **Main effects**: For 2-level factors, `mean(high) - mean(low)`. For >2 levels, `max(means) - min(means)`.
 - **Interaction effects**: Two-factor interactions for all pairs of 2-level factors.
-- **Confidence intervals**: 95% CI on main effects using the t-distribution.
+- **Confidence intervals**: each 2-level effect's standard error and 95% CI, from the ANOVA's error estimate, using the t-distribution.
 - **Summary statistics**: Per-factor, per-level: count, mean, std, min, max.
 - **Model diagnostics**: Residuals vs fitted, normal probability plot of residuals, residuals vs run order, predicted vs actual. Includes PRESS statistic and predicted R².
 - **Pareto chart**: Horizontal bar chart of effect magnitudes with cumulative contribution line.
@@ -493,22 +514,39 @@ design_of_experiments/
 │   ├── cli.py              # CLI entry point (argparse, subcommands)
 │   ├── models.py           # Dataclasses (Factor, DOEConfig, DesignMatrix, AnovaTable, etc.)
 │   ├── config.py           # JSON config loading and validation
-│   ├── design.py           # Design matrix generation (11 design types + augmentation)
+│   ├── design.py           # Design matrix generation (design types + augmentation)
+│   ├── aliasing.py         # Alias / confounding structure of two-level designs
+│   ├── constraints.py      # Constraint expressions that filter generated runs
+│   ├── levels.py           # Whole-number factors
 │   ├── codegen.py          # Runner script generation (Jinja2)
+│   ├── runner.py           # Helpers for user-written Python test scripts
+│   ├── simulate.py         # Drive the design from a Python function (doe simulate)
 │   ├── analysis.py         # Results analysis, ANOVA, plotting, CSV export
 │   ├── rsm.py              # Response surface modeling, surface optimization, steepest ascent
+│   ├── mixture.py          # Scheffé analysis for mixture designs
 │   ├── optimize.py         # Optimization recommendations
 │   ├── predict.py          # Predictions with intervals (doe predict)
-│   └── report.py           # Self-contained HTML report generation
-├── templates/
-│   ├── runner_sh.j2        # Bash runner template (with error recovery)
-│   └── runner_py.j2        # Python runner template (with error recovery)
+│   ├── power.py            # Power calculations (doe power)
+│   ├── sensitivity.py      # Sobol sensitivity indices (doe sensitivity)
+│   ├── knee.py             # Knee-point detection (doe analyze --knee)
+│   ├── adaptive.py         # Adaptive / sequential experimentation (doe next-batch)
+│   ├── bo.py               # Gaussian-process surrogate + Expected Improvement
+│   ├── suggest.py          # Design recommendation (doe suggest)
+│   ├── calibrate.py        # Simulator calibration (doe calibrate)
+│   ├── compare.py          # Compare two result sessions (doe compare)
+│   ├── trend.py            # Multi-session trends (doe trend)
+│   ├── archive.py          # Reproducible session archives (doe archive)
+│   ├── serve.py            # Local HTTP server for browsing sessions (doe serve)
+│   ├── report.py           # Self-contained HTML report generation
+│   ├── templates/          # Jinja2 templates: runner scripts (sh, py, parallel py,
+│   │                       #   Slurm) and test-script scaffolds (sh, py)
+│   └── use_cases/          # The worked use cases (doe init --template NAME)
+├── docs/                   # The manual (MkDocs, published on Read the Docs)
 ├── tests/                  # Test suite (pytest)
-├── website/                # Project website with 220 use case walkthroughs
 ├── pyproject.toml          # Package metadata and build config
 └── .github/workflows/
     ├── ci.yml              # CI pipeline (Python 3.9/3.10/3.11/3.12)
-    └── publish.yml         # PyPI publish on release
+    └── release.yml         # Tag, GitHub release and PyPI publish on a version bump
 ```
 
 ## Development

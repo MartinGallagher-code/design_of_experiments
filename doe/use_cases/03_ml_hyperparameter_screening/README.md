@@ -34,9 +34,9 @@ You are training a deep learning model and need to screen 5 hyperparameters to f
 ## Why Fractional Factorial?
 
 - With 5 factors at 2 levels, full factorial = 32 runs
-- Fractional factorial (Resolution III) uses only 8-16 runs
+- The fractional factorial doe builds here (Resolution III) uses only 8 runs
 - We're *screening* — we just need to know which factors have the largest effects
-- Some main effects are confounded with 2-factor interactions (the trade-off for fewer runs)
+- Every main effect is aliased with at least one two-factor interaction (the trade-off for fewer runs), so two-factor interactions must be negligible too
 - Follow-up experiments can focus on the important factors
 
 ## Running the Demo
@@ -58,14 +58,14 @@ Output:
 Plan      : ML Hyperparameter Screening
 Operation : fractional_factorial
 Factors   : learning_rate, batch_size, dropout, hidden_layers, optimizer
-Base runs : 16
+Base runs : 8
 Blocks    : 1
-Total runs: 16
+Total runs: 8
 Responses : accuracy [maximize] (%), training_time [minimize] (sec)
 Fixed     : epochs=50, dataset=cifar10
 ```
 
-Notice the run count is 16 instead of 32 — the fractional factorial has halved the experiment.
+Notice the run count is 8 instead of 32 — the fractional factorial is a quarter of the full experiment.
 
 ### Step 2: Generate the runner script with a seed
 
@@ -122,7 +122,7 @@ doe report --config config.json \
 | `--seed` | 7 |
 | Fixed factors | epochs, dataset |
 | Multi-response | accuracy (maximize), training_time (minimize) |
-| Run reduction | 16 runs instead of 32 |
+| Run reduction | 8 runs instead of 32 |
 
 ## Files
 

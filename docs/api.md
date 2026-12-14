@@ -63,8 +63,9 @@ holding this `config.json` (the test suite runs them exactly so, in
 from doe.config import load_config
 from doe.models import DOEConfig
 
-# Load and validate a configuration
-cfg: DOEConfig = load_config("config.json")
+# Load and validate a configuration. An unknown key is a warning;
+# strict_keys=True makes it an error (ValueError), as the CLI's --strict does.
+cfg: DOEConfig = load_config("config.json", strict_keys=True)
 
 # Access configuration properties
 print(cfg.factors)           # list[Factor]
@@ -129,6 +130,16 @@ for response_name, analysis in report.results_by_response.items():
             print(f"  {row.source}: SS={row.ss:.3f} p={row.p_value}")
     if analysis.model_adequacy:
         print(f"  R²: {analysis.model_adequacy.r_squared:.3f}")
+    if analysis.achieved_power:
+        # Post-hoc power from the residual MS; per factor, the power at
+        # `delta` and the minimum detectable effect at `target_power`
+        # (error_term/error_ms/error_df are set when a factor is tested
+        # against another error term, as a split-plot's whole-plot factor is)
+        ap = analysis.achieved_power
+        print(f"  sigma={ap.sigma:.3f} alpha={ap.alpha} df_error={ap.df_error}")
+        for entry in ap.per_factor:
+            print(f"  {entry.factor_name}: power={entry.power_at_delta:.2f} "
+                  f"MDE={entry.mde_at_target:.3f}")
 ```
 
 ### Response Surface Modeling
@@ -185,14 +196,21 @@ for step in path:
 ```python
 from doe.report import generate_report
 
-# Generate an interactive HTML report: the design matrix comes first
-generate_report(
+# Generate an interactive HTML report: the design matrix comes first.
+# Optional keywords: filter_factors, include_paths, no_plots (draw and
+# embed no plots), and exclude_run_ids, fit_rsm and cv_folds, which are
+# passed to analyze() as `doe analyze`'s --filter-runs, --no-rsm and
+# --cv-folds set them. It returns the path it wrote.
+report_path = generate_report(
     matrix,
     cfg,
     results_dir="results",
     output_path="report.html",
-    partial=False
+    partial=False,
+    no_plots=True,
+    cv_folds=5,
 )
+print(report_path)
 ```
 
 ## Command-Line Interface

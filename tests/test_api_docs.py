@@ -50,8 +50,11 @@ def test_api_md_examples_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
     # What the examples promise they produced.
     assert os.path.isfile(tmp_path / "report.html")
+    assert namespace["report_path"] == "report.html"
     report = namespace["report"]
     assert "yield" in report.results_by_response  # type: ignore[attr-defined]
+    # The page's analysis block prints achieved power; the CCD leaves error df.
+    assert report.results_by_response["yield"].achieved_power is not None  # type: ignore[attr-defined]
     optimum = namespace["optimum"]
     assert set(optimum) >= {"optimal_settings", "predicted_value", "converged", "accepted", "reason"}  # type: ignore[arg-type]
     model = namespace["model"]
@@ -61,3 +64,15 @@ def test_api_md_examples_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     from doe.config import load_config
     with pytest.warns(DeprecationWarning):
         legacy(load_config("config.json"))  # type: ignore[operator]
+
+
+def test_api_md_strict_keys_example(tmp_path: Path) -> None:
+    """The page loads with strict_keys=True; an unknown key is then an error."""
+    from doe.config import load_config
+
+    config = json.loads(_blocks("json")[0])
+    config["settings"]["operaton"] = "full_factorial"
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="operaton"):
+        load_config(str(path), strict_keys=True)

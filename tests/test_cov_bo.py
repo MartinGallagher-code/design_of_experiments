@@ -93,6 +93,7 @@ class _FakeRSM:
         self.coefficients = {"intercept": 1.0, "A": 0.5, "B": -0.25}
         self.predicted_optimum = {"A": "5.0", "B": "5.0"}
         self.predicted_value = 42.0
+        self.diagnostics = None  # no lack-of-fit test: the verdict is R²'s
 
 
 def _simple_gp(seed=0, n=6):

@@ -5,7 +5,7 @@
 You are tuning hardware and software prefetch parameters for a memory-bound CFD solver running on Intel Xeon 8490H processors, where LLC misses dominate stall cycles across a 256M-point structured grid. Enabling multiple prefetch mechanisms simultaneously can cause cache pollution or bandwidth contention that negates the benefit of either one alone, so understanding their interactions is critical. A Plackett-Burman screening design with six factors efficiently identifies the dominant prefetch knobs and flags important two-factor interactions before committing to a full optimization study.
 
 **This use case demonstrates:**
-- Plackett-Burman screening design (6 factors in 12 runs per block)
+- Plackett-Burman screening design (6 factors in 8 runs per block)
 - Hardware/software prefetch interaction effects
 - Cache hierarchy optimization for memory-bound HPC workloads
 - Trade-off between solver time and cache miss rate
@@ -28,8 +28,8 @@ You are tuning hardware and software prefetch parameters for a memory-bound CFD 
 
 ## Design
 
-Plackett-Burman screening in 12 runs (the nearest multiple of 4 above k+1 = 7),
-replicated in 2 blocks for a total of 24 experimental runs. This design is
+Plackett-Burman screening in 8 runs (the smallest multiple of 4 above k = 6),
+replicated in 2 blocks for a total of 16 experimental runs. This design is
 Resolution III, meaning main effects are aliased with two-factor interactions.
 Follow-up experiments (e.g., a Resolution V fractional factorial) would be needed
 to cleanly separate interactions.

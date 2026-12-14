@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.3] — 2026-12-14
+## [0.8.5] — 2026-12-14
 
 The API and configuration docs match the code (shared_tools ticket DOE-025).
 
@@ -41,6 +41,642 @@ The API and configuration docs match the code (shared_tools ticket DOE-025).
   interactions need be negligible: two-factor ones must be too
   (`184_wool_felting`'s scenario said three-way and higher). `22` and `24`
   no longer tell you to run the nonexistent `doe run`.
+- Brought up to date with 0.8.4 at merge: `docs/api.md` shows
+  `load_config(..., strict_keys=True)`, the `achieved_power` fields
+  `analyze` fills in, and `generate_report`'s keywords and return value,
+  and `tests/test_api_docs.py` runs them; `docs/config.md` documents the
+  legacy `static_settings` key and the `adaptive` defaults (`refine`,
+  `batch_size` 4), and the README's settings table points to it for the
+  keys it leaves out; the scenario lines of `173`, `205` and `246` and
+  `03`'s "Why Fractional Factorial?" list say two-factor interactions
+  must be negligible too, as every main effect of their resolution-III
+  designs is aliased with one.
+
+## [0.8.4] — 2026-12-14
+
+Leftovers found while checking the documentation (shared_tools ticket
+DOE-027).
+
+### Fixed
+
+- `settings.min_resolution` (and `doe generate --resolution`) of 6 or more
+  always fell back to the full factorial, because a design's resolution was
+  never counted above V. It is now the length of the shortest defining
+  word: six factors at Resolution VI take the 32-run half fraction
+  (I = ABCDEF) instead of 64 runs, seven at Resolution VII take 64 instead
+  of 128. The alias-structure note in `doe analyze` and `report.html` names
+  the exact resolution ("Resolution VI: ...").
+- The alias-structure heading wrote a resolution as that many I's
+  ("Resolution IIII", "Resolution IIIII"); it is now in Roman numerals
+  ("Resolution IV", "Resolution V"), on the console and in `report.html`.
+- `doe analyze --results-dir DIR` wrote `report.html` to
+  `processed_directory` or `out_directory`, away from the results it read;
+  it now writes it into `DIR`. Without `--results-dir` nothing changes.
+- `doe optimize --multi` with more than three factors drew its random search
+  grid from NumPy's unseeded global generator, so the same data could give
+  a different recommendation each run. The grid is now drawn from a seeded
+  generator.
+- Coverage could change from run to run: several tests built their design
+  without a seed, so the run order, and with it which runs a test dropped
+  and the rounding noise of exact fits, changed every time. Those tests are
+  now seeded.
+- README: the project tree listed a `website/` directory that does not
+  exist, a top-level `templates/` (it is `doe/templates/`) and a
+  `publish.yml` workflow (it is `release.yml`). It now matches the
+  repository.
+- `augment_design`'s comment said a D-optimal augmentation adds 4 runs by
+  default; it adds `max(4, k + 1)` for k factors, as the code does.
+- A test passed five factor names to a seven-factor generator search.
+
+## [0.8.3] — 2026-12-14
+
+Fractional factorials use the fewest runs the requested resolution allows,
+and Plackett-Burman alias notes say when the aliasing is full (shared_tools
+ticket DOE-026).
+
+### Fixed
+
+- `fractional_factorial` with `min_resolution` (`--resolution`) missed small
+  designs: its generator search tried only the first 200 combinations of
+  interactions, so 11 factors at Resolution IV took 512 runs where 32 do, and
+  15 factors took 8192 runs and about 6 s. When that search falls short, the
+  textbook constructions now supply the generators: the foldover
+  construction (odd-length interactions) puts up to 2^(k-1) factors in 2^k
+  runs at Resolution IV, and a Resolution-V set reaches the known maxima of
+  5, 6, 8, 11, 17 and 23 factors in 16 to 512 runs. Resolution IV now takes
+  32 runs for 9-16 factors (was 128 to 16384); Resolution V takes 128 runs
+  for 10-11 factors (was 256-512) and 256 for 12 (was 1024). Designs the search
+  already got right are unchanged, which covers every shipped template; 16
+  factors without a minimum resolution move from a Resolution-III to a
+  Resolution-IV design in the same 32 runs.
+- The alias map stored with a fractional factorial is computed with bit
+  patterns instead of pyDOE3's column products: the same map, but a
+  15-factor design now builds in about 0.05 s instead of 5 s.
+- The Plackett-Burman alias note always said main effects are "partially
+  correlated" with two-factor interactions. The 8- and 16-run designs are
+  regular fractions, where they are fully aliased; the note now says so,
+  says "partially correlated" for 12 and 20 runs, both for 24 runs, and
+  "clear" for the 4-run design with two factors.
+- `doe suggest` and `doe init` build their fractional factorials through the
+  same search, so they now find these smaller designs too: 11 factors with
+  `--budget 40` get a 32-run Resolution-IV fractional factorial instead of a
+  Plackett-Burman design.
+
+## [0.8.2] — 2026-12-14
+
+`doe suggest` and `doe init` report the designs they build (shared_tools
+ticket DOE-021).
+
+### Fixed
+
+- `doe suggest` estimated run counts with its own formulas, which did not
+  match the design code. Box-Behnken on 3 factors was "13 runs" with
+  `replicate_center: 3`, where `doe generate` built 15 + 3 = 18; the central
+  composite was 2^k + 2k + 5 where the face-centred design holds
+  2^k + 2k + 8 (22 for 3 factors); definitive screening was 2k + 1 also for
+  an even k (2k + 3); the Latin hypercube seed was not written to
+  `lhs_samples`, so the config built 10 runs whatever the estimate said; the
+  3-level full factorial was "3^k runs" but `doe init` wrote two levels per
+  factor. Each candidate is now built with the design code on placeholder
+  factors and counted, so the run count shown is the run count
+  `doe generate` produces. Box-Behnken and the central composite no longer
+  ask for `replicate_center` on top of the centre points they already hold,
+  the Latin hypercube suggestion carries `lhs_samples`, and `doe init`
+  writes three levels per continuous factor for the 3-level full factorial.
+- The budget was not checked: `--factors 7 --budget 4` said "supports 8
+  runs". A design that needs more runs than the budget is now reported as
+  over budget.
+- `doe suggest --categorical` larger than `--factors` (or negative) was
+  accepted; it is now refused, as `doe init` already did.
+- The resolution text came from the run count, not the design: a 2^(4-1)
+  design (resolution IV) and the full 2^3 factorial were both "Resolution
+  III will mix main effects with 2FIs". It now comes from the built
+  design's alias structure, and a design that is the full factorial gets
+  none. Screening suggests the smallest Resolution-IV fractional factorial
+  the budget affords, otherwise Plackett-Burman (so 7 factors in 8 runs is
+  now Plackett-Burman).
+- `doe init --template` printed the suggester's reasoning for its own pick
+  under the heading "'<configured design>' rationale (as configured)". It
+  now describes the configured design (its run count and, for a screening
+  design, its alias structure) and prints the suggester's reasoning under
+  the name of the design it is about.
+- With a response-surface goal and categorical factors, `doe init` wrote
+  the categorical factors into a Box-Behnken or central composite, which
+  cannot decode them; they are now held in `fixed_factors`, as the
+  rationale already advised.
+- Template READMEs that disagreed with their designs: `parallel_io_tuning`
+  said 16 runs at resolution V for a design of 8 runs at resolution III;
+  `ml_hyperparameter_screening` showed 16 runs for 8; the Plackett-Burman
+  templates said "N+1 runs" and "12 runs" for 8; five fractional factorial
+  templates said "half the runs" for a quarter; the definitive screening
+  template's "2k+1 runs" now notes 2k+3 for an even k.
+
+## [0.8.1] — 2026-12-14
+
+Split-plot designs are randomised at both levels and analysed with every
+two-factor interaction (shared_tools ticket DOE-022).
+
+### Fixed
+
+- `doe generate` with `operation: split_plot` never shuffled the whole
+  plots: every seed ran all the whole plots of the first level of the
+  hard-to-change factor (all `ext4` plots), then all of the next (`xfs`).
+  The order of the whole plots is now shuffled with the seed, as well as
+  the order of the runs inside each whole plot; the runs of one whole plot
+  still stay together, and with more than one block the shuffling happens
+  inside each block.
+- With `block_count` above 1, every block reused whole-plot ids 1..k, so
+  the analysis merged whole plots from different blocks into one and gave
+  Whole-Plot Error too few degrees of freedom. Ids are now unique across
+  blocks (block 2 of a 4-plot design has plots 5 to 8), and the analysis
+  keys a whole plot by its block and id, so a design written by 0.6.2 is
+  analysed correctly too.
+- The split-plot ANOVA had no rows for interactions between subplot
+  factors, so their sums of squares and degrees of freedom went into
+  Subplot Error and weakened every subplot test. On a two-oven design
+  with subplot factors x and y and a true x*y effect (SS 64), Subplot
+  Error was 68 on 8 df; it is now 4 on 7 df, with an `x*y` row. The table
+  has a row for every two-factor interaction (whole-plot x subplot and
+  subplot x subplot); interactions of three or more factors are pooled
+  into Subplot Error.
+- Achieved Power judged a split-plot design's whole-plot factor against
+  Subplot Error, the error of the subplot factors, so with the subplot
+  interactions now taken out of that error it looked even surer. It now
+  uses Whole-Plot Error, as the factor's F test does: on a design with 3
+  whole plots per oven level and plot-to-plot noise (Whole-Plot Error MS
+  19.0 on 4 df, Subplot Error 0.15 on 13 df) the oven's power at 2σ is
+  0.06, not 0.99. A note under the table (console and HTML) names that
+  error's MS and df, and `achieved_power_<response>.csv` has a new
+  `error_term` column. With no whole-plot replication the factor shows
+  power 0 and an infinite MDE.
+
+## [0.8.0] — 2026-12-14
+
+Constraints apply to every command that proposes runs, and may name fixed
+factors (shared_tools ticket DOE-019).
+
+### Fixed
+
+- `doe next-batch`, `doe augment` and `doe optimize` ignored `constraints`:
+  only `doe generate` applied them. With block_kb, queue_depth and a fixed
+  jobs = 15 under a 64 MiB in-flight cap, `next-batch --strategy explore`
+  proposed block_kb 839 at queue_depth 51, about 640 MiB in flight.
+  - `next-batch` drops a proposed run that breaks a constraint, says how many
+    it dropped, and asks the strategy again (a larger draw each round, a new
+    seed for `bayesian` and `multi_objective`) until the batch is full; if it
+    cannot fill it, it says how many runs are missing. `refine` centres on
+    the best feasible run measured and redraws an infeasible run; `explore`
+    picks the farthest feasible candidate; `model_guided` proposes the
+    surface's optimum within the constraints.
+  - `augment --type d_optimal` chooses only feasible candidates; fold-over,
+    star and centre runs that break a constraint are dropped and counted
+    (`n_infeasible_dropped` in the design's metadata).
+  - `optimize` searches only the feasible region. When the unconstrained
+    optimum breaks a constraint it prints `Surface optimum within the
+    constraints` with the best feasible point (found by sampling the coded
+    box and a pattern search along the axes and diagonals) and a note naming
+    the constraint and the unconstrained settings. `--multi` recommends only
+    feasible settings and notes when an infeasible point scored higher;
+    `--steepest` stops the path at the first step that would break one.
+  - With a factor of more than two levels coded by its levels (0.7.7), the
+    constrained search runs at every combination of those levels, testing
+    each point's full settings (levels included), and skips a combination
+    at which no point satisfies the constraints.
+- A constraint naming a fixed factor failed with "references unknown
+  factor". Fixed factors are now bound when constraints are evaluated (the
+  fixed value wins where a name is both varied and fixed, as in the runner).
+
+## [0.7.10] — 2026-12-14
+
+`doe augment` star points are rotatable over the numeric factors only and
+stay within the values a factor can take; augmented blocks are modelled
+(shared_tools ticket DOE-015).
+
+### Fixed
+
+- `augment --type star_points` used alpha = sqrt(k) with k counting every
+  factor, categoricals included, and called it rotatable. The rotatable
+  alpha is (2^k)^(1/4) over the k factors that are starred (continuous or
+  ordinal, with numeric levels): 1.682 for three, where it gave 2 with a
+  categorical present.
+- A star point could be written far below anything its factor can take
+  (block_kb = -181, jobs = -5 on a 7-factor screen), with no warning. A
+  point below 0 for a factor whose levels are all positive (below 1 for a
+  whole-number one), or below 0 for one with no negative level, is now
+  refused, naming each point; `--out-of-range clamp` moves it to the
+  factor's lowest level and `--out-of-range allow` writes it, both with a
+  warning.
+- A categorical factor with numbers for levels was put at their midpoint
+  (1.5 for `["1", "2"]`) in star and centre points. It is held at its first
+  level, and `augment` says which factors it held.
+- The response-surface fit ignored blocks, so the new block `augment` puts
+  its runs in was read as a factor effect or as curvature. The fit
+  (`analyze`, `optimize`, `predict`, `report`) now has an effect-coded
+  `Block[b]` term for each block after the first when the runs span more
+  than one; the other coefficients, and every prediction, are the average
+  over the blocks.
+
+### Added
+
+- `augment --alpha rotatable|face|<number>` (default `rotatable`),
+  `--out-of-range refuse|clamp|allow` (default `refuse`) and `--center N`.
+- `augment --type star_points` adds 2 centre runs to the star points' block
+  (`--center` to change), so the block can be told apart from curvature.
+- `augment` warns when the new block is confounded with curvature in a
+  quadratic fit, as centre points alone are when the existing runs have
+  none. Its warnings go to stderr, like `doe`'s other warnings; its notes
+  on held factors go to stdout.
+- With a block term in the response surface, the lack-of-fit test counts
+  a replicate only within a block (as the ANOVA's pure error does), and the
+  count of the quadratic model's columns that decides whether it is fitted
+  includes the block columns. The star points and centre runs `augment`
+  adds share one new block, whose run order is randomised (`--seed N`).
+
+## [0.7.9] — 2026-12-14
+
+Mixture designs are optimised and analysed inside the simplex, with the
+Scheffé model (shared_tools ticket DOE-013).
+
+### Fixed
+
+- `doe optimize` on a `mixture_simplex_lattice` or `mixture_simplex_centroid`
+  design fitted an ordinary response surface, whose intercept the
+  components' sum makes redundant, and searched the box of the components'
+  ranges: it could report an "optimum" with shares adding to 2 (or 0) and a
+  predicted value in the millions, as an "Excellent fit". It now reports the
+  Scheffé model and its best point on the simplex (every component >= 0,
+  the proportions adding to 1), solved exactly face by face, with each
+  component's setting and proportion. `--multi` searches a fine simplex
+  lattice with the Scheffé models; `--steepest` says it is not defined for
+  a mixture.
+- `doe analyze` on a mixture design no longer prints the unconstrained
+  surface's stationary point (off the simplex), the ordinary ANOVA (no F
+  tests, a zero error term) or the achieved power (sigma 0); the Scheffé
+  section, which tests the model's terms, stands in for them.
+- `doe predict` on a mixture design predicts from the Scheffé model with its
+  residual degrees of freedom (runs minus Scheffé terms) instead of the
+  response surface's, and flags a point whose proportions do not add to 1 as
+  an extrapolation.
+- `doe report` (and the report `doe analyze` writes) on a mixture design
+  showed the ordinary response surface's coefficients (an intercept near
+  −1.76 million on the essential-oil example) and a fit-quality line drawn
+  from it, plus response-surface plots over pairs of components. Its
+  optimisation section now shows the Scheffé model and the same simplex
+  optimum as `doe optimize`, without the factor-importance ranking, and no
+  surface plots are drawn or shown for a mixture.
+- A saturated Scheffé fit now lists its coefficients, as its note says.
+- The `doe.mixture` docstring said each Scheffé coefficient is the response
+  at the pure component; that holds only for levels 0 and 1. It now says how
+  the coefficients scale with other units (levels 0 and 100: the pure
+  component predicts 100·β_i).
+
+## [0.7.8] — 2026-12-14
+
+`doe optimize` follows each response's goal (shared_tools ticket DOE-012).
+
+### Fixed
+
+- The predicted optimum "at observed points" was the run with the highest
+  fitted value for every response, so for a response to minimise, such as
+  p99 latency, `doe optimize` and the HTML report named the worst run. It is
+  now the lowest fitted value for `"optimize": "minimize"` and the highest
+  for `"maximize"`. `fit_rsm` takes the goal as a new `direction` argument
+  (default `"maximize"`, as before).
+- `doe optimize --steepest --response NAME` printed a path for every
+  response; it now prints only NAME's, ascending for a response to maximise
+  and descending for one to minimise, and says so when there is no response
+  of that name.
+- `doe optimize --multi --response NAME` ignored `--response` silently. It
+  still combines every response (one alone has nothing to trade off), and now
+  prints a note that `--response` does not apply.
+- The model-quality verdict in `doe optimize` and the report called any model
+  with R² above 0.9 "Excellent fit — surface predictions are reliable", even
+  when its lack of fit was significant. Where the runs have replicates and the
+  lack-of-fit F test of the chosen model has p < 0.05, the verdict now says
+  "Significant lack of fit" and that its surface predictions are not to be
+  relied on.
+
+## [0.7.7] — 2026-12-14
+
+Categorical factors with more than two levels are coded as effect
+(indicator) terms in the D-optimal design and the response surface
+(shared_tools ticket DOE-014).
+
+### Fixed
+
+- A categorical factor with more than two levels was one term in the fit,
+  its place in the sorted list of its levels spread from −1 to +1. So the
+  D-optimal design, which maximises det(X'X) for that term, all but dropped
+  the middle level: over scheduler `["mq-deadline", "none", "bfq"]` and two
+  numeric factors, the 10-run design had mq-deadline once (bfq 5, none 4); it
+  now has every level at least three times. And the quadratic surface
+  squared the index, as if the alphabetical order meant something: renaming
+  the levels changed the fit and every prediction from it.
+- A factor coded by its levels with k > 2 levels is now k − 1 effect-coded
+  terms, `name[level]` for every level but the first sorted (that one is −1
+  in all of them), with interaction terms in the quadratic model and no
+  squared term. A two-level categorical factor keeps its one −1/+1 term but
+  loses the squared term, which was the intercept again. Predictions no
+  longer depend on the order of the levels.
+- `doe optimize` and `next-batch` (`model_guided`) try every level of such a
+  factor (every combination, with several) and optimise the other factors at
+  each; the stationary point leaves it out; `--steepest` holds it at its best
+  level. Cross-validation and the `--multi` desirability search predict with
+  the fit's own terms. The D-optimal design's default size counts the terms
+  (two four-level factors: 12 runs, not 4).
+
+## [0.7.6] — 2026-12-14
+
+The ANOVA adds up and its lack of fit is honest; saturated designs are
+judged by Lenth's method on the effects (shared_tools ticket DOE-011).
+
+### Fixed
+
+- The ANOVA built each factor's sum of squares from its level means, which
+  is right only for orthogonal two-level designs. On a central composite or
+  Box-Behnken design the factor rows summed past the total, the remainder
+  was clamped to 0, and Lack of Fit printed 0.0000, p=1.0000, "no
+  detectable lack of fit" whatever the data. The sums of squares are now
+  sequential (Type I) extra sums of squares from a least-squares fit, so the
+  rows, lack of fit and pure error add up to the total for any design. A
+  numeric factor run at three or more levels gets a linear and a quadratic
+  row (`A`, `A^2`), and interactions are formed for every pair of factors
+  with one main-effect column, so a CCD's table is the full quadratic
+  model's. On a CCD with a three-factor interaction in the response, lack of
+  fit is now p < 0.0001 instead of p = 1.
+- Lack of fit is the residual less pure error, never clamped to hide an
+  over-count. When the model has a term for every distinct setting there is
+  no lack-of-fit row, and the report says so. The Error row, which with
+  replicates is the pure error, is printed once.
+- A saturated design (no residual df, e.g. 7 factors in an 8-run
+  Plackett-Burman) got F tests against Lenth's PSE applied to the mean
+  squares, with df 9 of a total of 7, and 21 interaction rows copying the
+  aliased main effects. It now gets no F tests: each effect is listed with
+  Lenth's PSE, t ratio and p-value on m/3 df, against the margin of error
+  (ME) and simultaneous margin (SME), all computed on the effects. Terms
+  aliased with those before them are named in one line instead of printed
+  as tests. New `lenth_analysis()` in `doe.analysis`, and `lenth` and
+  `aliased_terms` on `AnovaTable`.
+- The Main Effects "Std Error" was sd(y)/sqrt(n), the same on every row.
+  It is now each effect's standard error: sigma * sqrt(1/n_low + 1/n_high),
+  with sigma from the ANOVA's error mean square (or Lenth's PSE in a
+  saturated design, or the pooled within-level SD when there is neither),
+  and the 95% CI uses the same SE. A factor with three or more levels,
+  whose "effect" is a range of means, shows a dash (`std_error` is None;
+  blank in `main_effects_*.csv`).
+
+## [0.7.5] — 2026-12-14
+
+`doe power` and the Achieved Power block use the textbook non-centrality,
+never invent error degrees of freedom, and estimate sigma from pure error
+(shared_tools ticket DOE-010). Power figures change: every power printed
+before this release was too high and every minimum detectable effect too
+small.
+
+### Fixed
+
+- Power used the non-centrality `r * delta^2 / sigma^2`. For a two-level
+  factor with `r` runs at each level and `delta` the difference of the level
+  means, the one-way ANOVA non-centrality is
+  `sum r (mu_i - mu)^2 / sigma^2 = r * delta^2 / (2 sigma^2)`, half that. With
+  8 runs, error df 4, sigma 97 and delta 200 `doe power` printed 0.863; the
+  power is 0.596. The minimum detectable effect is `sqrt(2)` larger than
+  before. Factors with more than two levels use the least favourable
+  arrangement of means (two `delta` apart, the rest between them), which
+  gives the same non-centrality, so the figure is the power guaranteed when
+  the extreme level means differ by `delta`.
+- `doe power` on a saturated design (no runs left after the main-effects
+  model) raised error df 0 to 1 and printed a power. It now says power
+  cannot be computed and why.
+- The Achieved Power block in `doe analyze` took its error df from Lenth's
+  pseudo standard error on unreplicated designs (9 df for an 8-run screen).
+  Power is no longer reported from Lenth's pseudo error, and the error df is
+  never more than the runs minus the main-effects parameters.
+- Without `--sigma`, `doe power` estimated sigma from a straight-line fit to
+  the first response: 0.0000 on a saturated screen, 731 on a curved surface
+  whose pure error is 97. It now uses pure error when the design has
+  replicates, otherwise the residual of the main-effects model with every
+  level its own term, and says which, with its df. A zero estimate is
+  reported as unusable instead of being used, and `--sigma 0` is refused.
+
+## [0.7.4] — 2026-12-14
+
+Small command-line faults found while writing the doehelper book
+(shared_tools ticket DOE-023).
+
+### Fixed
+
+- `doe analyze --no-plots` still wrote every PNG unless `--no-report` was
+  given too, because the HTML report ran the analysis again with plots on.
+  The report now follows `--no-plots`, and it also follows `--filter-runs`
+  (which it ignored, and which now leaves those runs out of its optimisation
+  section too and is noted at its top), `--no-rsm` and `--cv-folds`.
+- `doe analyze --knee` found knees but drew no plot. Each knee found is now
+  drawn to `knee_<response>_<factor>.png` (not with `--no-plots`) and its
+  path printed.
+- `doe generate` printed `Run with: bash FILE` for every runner. It now prints
+  `python3 FILE` for a `--format py` or `--parallel` runner and
+  `sbatch FILE` for `--executor slurm`.
+- `doe record` ended with an `EOFError` traceback when its input ran out
+  (piped input, Ctrl-D). It now stops cleanly, keeping the runs recorded.
+- `doe simulate --func module:function` (and `doe calibrate --func`) could not
+  import a module from the current directory; it now can, as `python -m` would.
+- Session directories had a one-second timestamp, so two runs started in the
+  same second shared one, and the second skipped every run as complete. A
+  runner (bash, Python, parallel) or `doe simulate` now takes `<name>-2`,
+  `<name>-3`, ... when its name is taken.
+- The Slurm runner with `--session` stamped each array task with its own
+  timestamp, so one submission's tasks were scattered across directories;
+  its comment named `SESSION_DIR` where the script reads `DOE_SESSION_DIR`.
+  All tasks of a submission now share `<out>/<PREFIX>-job<ARRAY_JOB_ID>/`;
+  `DOE_SESSION_DIR` still overrides it.
+- `doe next-batch --batch-size 0` was silently ignored (the config's batch
+  size was used); it is now an error. `--partial` did nothing, since
+  next-batch always plans from the runs completed so far: it is hidden from
+  the help and prints a note saying so, and will be removed.
+- `doe serve` on a port already in use ended with a traceback; it now says
+  the port is in use and to pick another with `--port`.
+- `doe init --with-test` wrote a `test.py` whose docstring said it was made by
+  `doe scaffold-test`; it now names `doe init --with-test`.
+- The "design_matrix.json not found" warning went to stdout, so
+  `export-worksheet` / `export-data` to stdout put it at the top of the CSV.
+  It now goes to stderr.
+- "No results found in ..." named the config's `out_directory`, not the
+  directory searched (`--results-dir`, or the latest session).
+- `augment --type d_optimal` recorded `n_blocks` one too high.
+- `optimize`'s check that there are enough runs for a quadratic fit now
+  counts the columns of the model matrix the fit really builds, so it stays
+  right if block or indicator columns are added to it.
+
+## [0.7.3] — 2026-12-14
+
+`record`, `status`, the exports and `calibrate` find the results directory
+the way `analyze` does (shared_tools ticket DOE-018).
+
+### Fixed
+
+- `doe record`, `status`, `export-worksheet` and `export-data` used the
+  config's `out_directory` as it stood. With no `out_directory`, `record`
+  failed with `Error: [Errno 2] No such file or directory: ''`, `status`
+  counted in the current directory and reported 0 runs done, and the
+  exports printed empty response cells with no error. None of them followed
+  the `latest` session link, so after a `--session` run `status` showed
+  Progress 0/8 while `analyze` read `<out>/latest`. All four now use
+  `--results-dir`, else `<out_directory>/latest` when it exists, else
+  `out_directory`, else `results`, as `analyze` does. `status` prints the
+  directory it counted in.
+- `doe export-data` reports missing results as `analyze` does: without
+  `--partial` it stops (exit 1) naming the missing runs and the directory it
+  looked in; with `--partial` it notes the missing runs on stderr, and stops
+  when no run has results. A corrupt `run_N.json` now says so, instead of
+  "invalid JSON in config file". `export-worksheet` still leaves missing
+  cells blank, as a worksheet should, and notes on stderr which runs have no
+  results yet. The exports print the "Using latest session" line on stderr,
+  clear of their CSV.
+- `doe calibrate` read the design from `out_directory`, not from the
+  `--observed` directory whose results it matched by run ID. It now reads
+  the design saved in the observed directory (every session holds a copy),
+  falling back to the results directory found as above.
+
+### Added
+
+- `--results-dir DIR` on `record`, `status`, `export-worksheet`,
+  `export-data` and `calibrate`. `calibrate --observed` is now optional and
+  defaults to that results directory.
+
+## [0.7.2] — 2026-12-14
+
+`--seed` reaches the design on every command that offers it (shared_tools
+ticket DOE-017).
+
+### Fixed
+
+- `doe record`, `status`, `export-worksheet`, `export-data`, `simulate` and
+  `calibrate` accepted `--seed` (help: "default: 42") and never used it: when
+  `design_matrix.json` was missing they rebuilt the design without a seed, so
+  its run IDs could differ on every call. They now rebuild it with the seed
+  given, which matches `doe generate --seed N` for the same N. The seed has
+  no default; when a saved matrix exists a seed given anyway is reported as
+  ignored on stderr (so a worksheet written to stdout stays clean).
+- `doe augment --seed` was ignored. The new runs now form one block whose run
+  order is randomised, as `generate` randomises each block: the same seed
+  gives the same order, no seed a fresh one. For `d_optimal` the seed also
+  picks the coordinate exchange's starting subset (still a fixed start
+  without one). `augment_design()` gains a `seed` argument and records it in
+  the matrix's metadata.
+
+### Added
+
+- `doe info --seed N`: without a seed its run order (and a Latin hypercube's
+  points) changed on every call; with one it shows the design
+  `doe generate --seed N` builds.
+
+## [0.7.1] — 2026-12-14
+
+Every config key does what the manual says (shared_tools ticket DOE-024).
+
+### Fixed
+
+- `adaptive.stopping_power_threshold` was read and never used. `next-batch`
+  now stops when the power to detect the largest fitted effect (the F test
+  for that factor in a first-order model, alpha 0.05) reaches it.
+- `adaptive.stopping_effect_threshold` compared the spread of level means,
+  so every setting an adaptive batch added was a single-run "level" of its
+  own and the spread only grew: on eleven settings of a flat response
+  `y = 5 ± 1` it saw an effect of 2 and never stopped at a threshold of 1.
+  It now uses the fitted effect: the change from a numeric factor's lowest
+  level to its highest in a first-order model of every run (0
+  there), or the spread of a categorical factor's fitted level effects.
+- `next-batch` counted a call that recommended stopping as a phase, so
+  after `stopping_max_phases = 2` it reported 3 phases, then 4. A stopping
+  call no longer moves the count, and a later call that does not stop
+  clears the saved stop flag.
+- Factor and response `description` were stored and shown nowhere. `doe info`
+  (and `doe generate --dry-run`) prints them, and the report's Design
+  Summary has a Description column and a Responses table.
+
+### Removed
+
+- `runner.result_file`: nothing read it (results are always
+  `run_<id>.json`). `scaffold-config` no longer writes it and
+  `RunnerConfig` no longer has it, and it is no longer among the known
+  keys: a config that still carries it loads with `Warning: unknown key
+  'result_file' in runner; it is ignored.` (an error with `--strict`).
+  Delete the key to silence it.
+
+## [0.7.0] — 2026-12-14
+
+`config.json` is checked: unknown keys, factor types, adaptive settings and
+the shipped templates (shared_tools ticket DOE-020).
+
+### Added
+
+- An unknown key anywhere in the config is reported with the nearest known
+  key and ignored: `Warning: unknown key 'operaton' in settings (did you mean
+  'operation'?); it is ignored.` Keys beginning with `_` are comments;
+  `metadata` and `fixed_factors` are free-form. `--strict` on any command
+  that takes `--config` makes unknown keys an error.
+
+### Fixed
+
+- A misspelt key was dropped without a word and its default used:
+  `operaton` ran a full factorial, `optimise` maximised a response meant to
+  be minimised.
+- A factor's `type` was not checked, and anything but `continuous` or
+  `ordinal` acted as categorical. It must now be `continuous`, `ordinal` or
+  `categorical`. A factor with numeric levels and no `type` is an error
+  (it was categorical, so a central composite centre point of 15 between
+  levels 10 and 20 was coded as the level 20); `central_composite` and
+  `box_behnken` refuse a categorical factor. The short list form stays
+  categorical and warns when its levels are numeric.
+- `doe scaffold-config` wrote `"type": "numeric"`, which acted as
+  categorical, and listed every factor in `fixed_factors` too (a warning on
+  first use, and each value passed twice). It now writes `continuous`, an
+  empty `fixed_factors` with an example beside it, every settings key, and
+  `_options` hints that list every accepted value (types, dtype, role,
+  `split_plot`, all six adaptive strategies). It loads with no warnings.
+- Use cases 12 (job scheduler packing), 13 (compiler flags), 14 (cache
+  blocking) and 15 (distributed training) used `objective` instead of
+  `optimize`, so every response was maximised, and `fixed` instead of
+  `fixed_factors`, with `design`, `runner.command`, `runner.timeout` and
+  `settings.replicates`/`randomize`/`seed`, none of which is read. They use
+  the real keys now; their `sim.sh` accepts the fixed factors and no longer
+  calls gawk's `systime()`, which macOS awk lacks (every result came out
+  empty there), and their READMEs no longer name a `doe run` command.
+- An unknown `adaptive.strategy` ran `balanced`, and an unknown
+  `adaptive.response_name` used the first response; both are now errors,
+  at load time and in `plan_next_batch`.
+
+## [0.6.3] — 2026-12-14
+
+A command that fails or refuses now exits with status 1 and says why on
+stderr (shared_tools ticket DOE-016).
+
+### Fixed
+
+- `doe` caught a missing or unreadable config, invalid JSON and every
+  `ValueError`, printed `Error: ...` on stdout and exited 0, so a script or
+  CI job could not see the failure: `doe info --config missing.json; echo $?`
+  printed 0. These now print `Error: ...` on stderr and exit 1. That covers
+  the design refusals raised as `ValueError` too (Box-Behnken with fewer than
+  three factors, an unknown `--factor`, `trend` with one session).
+- The refusals that printed a message and returned also exit 1 with the
+  message on stderr: `scaffold-config` and `scaffold-test` over an existing
+  file, `init` refusing to overwrite `config.json` or `test.py` or an
+  existing template directory, `init` with a bad `--factors` / `--budget` /
+  `--categorical`, an unknown or ambiguous template, `record` with a bad or
+  unknown `--run`, `power` with no `--sigma` to use or a saturated design,
+  `sensitivity` with no numeric factor or an unknown `--response`, and
+  `optimize --response` naming a response the config does not have.
+- `analyze`, `optimize`, `report` and `next-batch` with no results yet print
+  their "No results found" guidance on stderr and exit 1.
+- Usage errors still exit 2 (argparse) and success 0. `docs/commands.md`
+  lists the exit statuses.
+
+### Changed
+
+- `doe.optimize.recommend()` raises `ValueError` for a `response_name` the
+  config does not have, instead of printing an error and returning.
 
 ## [0.6.2] — 2026-12-09
 

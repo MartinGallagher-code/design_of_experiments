@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are testing windshield defog strategies on a cold, humid morning (2 C, 85% RH) and want to minimize clearing time while keeping energy draw low. Five HVAC settings -- fan speed, temperature, AC compressor on/off, recirculation mode, and rear defrost -- could all matter, but a full 32-run factorial is impractical when each trial requires re-fogging the windshield from a controlled baseline. A fractional factorial design halves the required runs while still resolving the main effects and key two-factor interactions like AC mode combined with recirculation.
+You are testing windshield defog strategies on a cold, humid morning (2 C, 85% RH) and want to minimize clearing time while keeping energy draw low. Five HVAC settings -- fan speed, temperature, AC compressor on/off, recirculation mode, and rear defrost -- could all matter, but a full 32-run factorial is impractical when each trial requires re-fogging the windshield from a controlled baseline. A fractional factorial design cuts this to 8 runs, a quarter of the full factorial, and screens the main effects; at resolution III each main effect is aliased with two-factor interactions such as AC mode combined with recirculation, so fold the design over if one looks active.
 
 **This use case demonstrates:**
 - Fractional Factorial design
