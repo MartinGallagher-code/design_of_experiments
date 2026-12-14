@@ -408,18 +408,23 @@ Generates a self-contained HTML report with embedded plots, ANOVA tables, optimi
 
 ### `record` — Interactively record results
 ```
-doe record --config FILE --run N|all [--seed N]
+doe record --config FILE --run N|all [--seed N] [--results-dir DIR]
 ```
 
 ### `status` — Show experiment progress
 ```
-doe status --config FILE [--seed N]
+doe status --config FILE [--seed N] [--results-dir DIR]
 ```
 
 ### `export-worksheet` — Export design as printable worksheet
 ```
-doe export-worksheet --config FILE [--format csv|markdown] [--output FILE] [--seed N]
+doe export-worksheet --config FILE [--format csv|markdown] [--output FILE] [--seed N] [--results-dir DIR]
 ```
+
+`record`, `status`, `export-worksheet`, `export-data` and `calibrate` use the
+same results directory as `analyze`: `--results-dir` when given, else
+`<out_directory>/latest` when a `--session` run made it, else `out_directory`
+(or `results`).
 
 ## Test Script Protocol
 

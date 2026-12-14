@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import argparse
 from importlib.abc import Traversable
-from typing import TypedDict, cast
+from typing import TextIO, TypedDict, cast
 import csv
 import io
 import json
 import os
+import sys
 
 from doe.config import load_config
 from doe.design import generate_design
@@ -106,12 +107,16 @@ def _results_dir_for(cfg: DOEConfig) -> str:
     return cfg.out_directory or "results"
 
 
-def _resolve_results_dir(cfg: DOEConfig, results_dir_arg: str | None) -> str:
+def _resolve_results_dir(cfg: DOEConfig, results_dir_arg: str | None,
+                         stream: TextIO | None = None) -> str:
     """Pick the results directory for read commands.
 
     If the user passed --results-dir, use it verbatim. Otherwise prefer
     ``<out>/latest`` when that symlink exists (so session-aware runs are
     picked up automatically), and fall back to ``<out>``.
+
+    The "Using latest session" notice goes to *stream* (stdout when None);
+    the exports pass stderr so it never lands in the data they print.
     """
     if results_dir_arg:
         return results_dir_arg
@@ -122,7 +127,8 @@ def _resolve_results_dir(cfg: DOEConfig, results_dir_arg: str | None) -> str:
             target = os.readlink(latest)
         except OSError:
             target = ""
-        print(f"Using latest session: {latest}" + (f" -> {target}" if target else ""))
+        print(f"Using latest session: {latest}" + (f" -> {target}" if target else ""),
+              file=stream or sys.stdout)
         return latest
     return base
 
@@ -290,11 +296,17 @@ def main() -> None:
     rec.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
     rec.add_argument("--run", required=True, help="Run number to record (or 'all' for pending runs)")
     rec.add_argument("--seed", type=int, default=42, help="Random seed for run order (default: 42)")
+    rec.add_argument("--results-dir", default=None, metavar="DIR",
+                     help="Results directory (default: <out_directory>/latest if that "
+                          "session link exists, else out_directory, else 'results')")
 
     # --- status ---
     sta = subparsers.add_parser("status", help="Show experiment progress")
     sta.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
     sta.add_argument("--seed", type=int, default=42, help="Random seed for run order (default: 42)")
+    sta.add_argument("--results-dir", default=None, metavar="DIR",
+                     help="Results directory (default: <out_directory>/latest if that "
+                          "session link exists, else out_directory, else 'results')")
 
     # --- power ---
     pwr = subparsers.add_parser("power", help="Compute statistical power for each factor")
@@ -344,6 +356,9 @@ def main() -> None:
     ew.add_argument("--format", choices=["csv", "markdown"], default="csv", help="Output format (default: csv)")
     ew.add_argument("--output", default=None, metavar="FILE", help="Output file path (default: stdout)")
     ew.add_argument("--seed", type=int, default=42, help="Random seed for run order (default: 42)")
+    ew.add_argument("--results-dir", default=None, metavar="DIR",
+                     help="Results directory (default: <out_directory>/latest if that "
+                          "session link exists, else out_directory, else 'results')")
 
     # --- export-data ---
     ed = subparsers.add_parser("export-data", help="Export design matrix and response values as CSV/TSV")
@@ -352,6 +367,9 @@ def main() -> None:
     ed.add_argument("--output", default=None, metavar="FILE", help="Output file path (default: stdout)")
     ed.add_argument("--seed", type=int, default=42, help="Random seed for run order (default: 42)")
     ed.add_argument("--partial", action="store_true", help="Include runs with missing results")
+    ed.add_argument("--results-dir", default=None, metavar="DIR",
+                     help="Results directory (default: <out_directory>/latest if that "
+                          "session link exists, else out_directory, else 'results')")
 
     # --- compare ---
     cmp = subparsers.add_parser(
@@ -443,12 +461,16 @@ def main() -> None:
                      help="Parametric simulator as 'module:function' or 'path.py:function'")
     cal.add_argument("--params", required=True, nargs="+", metavar="SPEC",
                      help="Parameter specs as 'name:low:high' or 'name:initial:low:high'.")
-    cal.add_argument("--observed", required=True, metavar="DIR",
-                     help="Session directory holding the observed (real-world) results")
+    cal.add_argument("--observed", default=None, metavar="DIR",
+                     help="Session directory holding the observed (real-world) results "
+                          "(default: the results directory, resolved as --results-dir)")
     cal.add_argument("--report", default=None, metavar="FILE",
                      help="Optional path to write the JSON calibration report")
     cal.add_argument("--seed", type=int, default=42,
                      help="Random seed for design generation (default: 42)")
+    cal.add_argument("--results-dir", default=None, metavar="DIR",
+                     help="Results directory (default: <out_directory>/latest if that "
+                          "session link exists, else out_directory, else 'results')")
 
     # --- simulate ---
     sim = subparsers.add_parser(
@@ -657,13 +679,15 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "record":
         cfg = load_config(args.config)
-        matrix = _load_or_generate(cfg)
-        _handle_record(matrix, cfg, args.run)
+        results_dir = _resolve_results_dir(cfg, args.results_dir)
+        matrix = _load_or_generate(cfg, results_dir=results_dir)
+        _handle_record(matrix, cfg, args.run, results_dir)
 
     elif args.command == "status":
         cfg = load_config(args.config)
-        matrix = _load_or_generate(cfg)
-        _handle_status(matrix, cfg)
+        results_dir = _resolve_results_dir(cfg, args.results_dir)
+        matrix = _load_or_generate(cfg, results_dir=results_dir)
+        _handle_status(matrix, cfg, results_dir)
 
     elif args.command == "power":
         cfg = load_config(args.config)
@@ -689,14 +713,17 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "export-worksheet":
         cfg = load_config(args.config)
-        matrix = _load_or_generate(cfg)
-        _handle_export_worksheet(matrix, cfg, fmt=args.format, output_path=args.output)
+        results_dir = _resolve_results_dir(cfg, args.results_dir, stream=sys.stderr)
+        matrix = _load_or_generate(cfg, results_dir=results_dir)
+        _handle_export_worksheet(matrix, cfg, results_dir, fmt=args.format,
+                                 output_path=args.output)
 
     elif args.command == "export-data":
         cfg = load_config(args.config)
-        matrix = _load_or_generate(cfg)
-        _handle_export_data(matrix, cfg, fmt=args.format, output_path=args.output,
-                            partial=args.partial)
+        results_dir = _resolve_results_dir(cfg, args.results_dir, stream=sys.stderr)
+        matrix = _load_or_generate(cfg, results_dir=results_dir)
+        _handle_export_data(matrix, cfg, results_dir, fmt=args.format,
+                            output_path=args.output, partial=args.partial)
 
     elif args.command == "suggest":
         from doe.suggest import suggest
@@ -750,13 +777,26 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "calibrate":
         cfg = load_config(args.config, strict=False)
-        matrix = _load_or_generate(cfg)
+        # The observed directory is a session (or results) directory: it
+        # carries its own copy of the design, so read the design from there
+        # and fall back to the resolved results directory, as analyze does.
+        if args.observed is None:
+            observed_dir = _resolve_results_dir(cfg, args.results_dir)
+            matrix = _load_or_generate(cfg, results_dir=observed_dir)
+        else:
+            observed_dir = args.observed
+            observed_matrix = _load_matrix(observed_dir)
+            if observed_matrix is not None:
+                matrix = observed_matrix
+            else:
+                matrix = _load_or_generate(
+                    cfg, results_dir=_resolve_results_dir(cfg, args.results_dir))
         from doe.calibrate import (
             calibrate, parse_param_spec, load_observed,
             write_calibration_report,
         )
         param_specs = [parse_param_spec(s) for s in args.params]
-        observed = load_observed(args.observed, matrix.runs)
+        observed = load_observed(observed_dir, matrix.runs)
         result = calibrate(matrix.runs, observed, args.func, param_specs)
         print("\n=== Calibration ===")
         print(f"  RMSE before: {result.rmse_before:.4f}")
@@ -1362,8 +1402,8 @@ def _print_template_rationale(out_dir: str, info: _TemplateInfo) -> None:
             print(f"    Note: {note}")
 
 
-def _handle_record(matrix: DesignMatrix, cfg: DOEConfig, run_arg: str) -> None:
-    results_dir = cfg.out_directory
+def _handle_record(matrix: DesignMatrix, cfg: DOEConfig, run_arg: str,
+                   results_dir: str) -> None:
     os.makedirs(results_dir, exist_ok=True)
 
     if run_arg.lower() == "all":
@@ -1445,8 +1485,7 @@ def _record_single_run(run: ExperimentRun, matrix: DesignMatrix, cfg: DOEConfig,
     print(f"Saved -> {result_path}")
 
 
-def _handle_status(matrix: DesignMatrix, cfg: DOEConfig) -> None:
-    results_dir = cfg.out_directory
+def _handle_status(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str) -> None:
     total = len(matrix.runs)
     n_factors = len(matrix.factor_names)
     n_responses = len(cfg.responses)
@@ -1468,6 +1507,7 @@ def _handle_status(matrix: DesignMatrix, cfg: DOEConfig) -> None:
     name = cfg.metadata.get("name", "Untitled Experiment")
     print(f"Experiment: {name}")
     print(f"Design: {matrix.operation} | {total} runs | {n_factors} factors | {n_responses} responses")
+    print(f"Results: {results_dir}")
     print()
 
     # Progress bar
@@ -1520,9 +1560,41 @@ def _handle_status(matrix: DesignMatrix, cfg: DOEConfig) -> None:
     print(f"Record results with: doe record --config <config> --run {next_run.run_id}")
 
 
-def _handle_export_worksheet(matrix: DesignMatrix, cfg: DOEConfig, fmt: str = "csv",
-                            output_path: str | None = None) -> None:
-    results_dir = cfg.out_directory
+def _read_result_files(runs: list[ExperimentRun], results_dir: str,
+                       ) -> tuple[dict[int, dict[str, object]], list[int]]:
+    """Read the run_<N>.json files in *results_dir*.
+
+    Returns the results keyed by run ID and the IDs of runs with no file.
+    A file that is not valid JSON raises the same error analyze gives.
+    """
+    results: dict[int, dict[str, object]] = {}
+    missing: list[int] = []
+    for run in runs:
+        result_path = os.path.join(results_dir, f"run_{run.run_id}.json")
+        if not os.path.exists(result_path):
+            missing.append(run.run_id)
+            continue
+        with open(result_path) as f:
+            try:
+                results[run.run_id] = json.load(f)
+            except json.JSONDecodeError as e:
+                raise ValueError(
+                    f"Corrupt result file '{result_path}': {e}. "
+                    f"Delete or fix this file and re-run the experiment for run {run.run_id}."
+                ) from None
+    return results, missing
+
+
+def _format_run_ids(run_ids: list[int]) -> str:
+    """First ten run IDs, comma-separated, with a count of the rest."""
+    shown = ", ".join(str(r) for r in run_ids[:10])
+    if len(run_ids) > 10:
+        shown += f" (and {len(run_ids) - 10} more)"
+    return shown
+
+
+def _handle_export_worksheet(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
+                            fmt: str = "csv", output_path: str | None = None) -> None:
     factor_lookup = {f.name: f for f in cfg.factors}
     multiple_blocks = cast(int, matrix.metadata.get("n_blocks", 1)) > 1
 
@@ -1545,14 +1617,14 @@ def _handle_export_worksheet(matrix: DesignMatrix, cfg: DOEConfig, fmt: str = "c
     columns.extend(response_headers)
     columns.append("Notes")
 
-    # Load existing results where available
-    existing_results: dict[int, dict[str, object]] = {}
-    if results_dir:
-        for run in matrix.runs:
-            result_path = os.path.join(results_dir, f"run_{run.run_id}.json")
-            if os.path.exists(result_path):
-                with open(result_path) as f:
-                    existing_results[run.run_id] = json.load(f)
+    # Load existing results where available. A worksheet is for filling
+    # in, so missing results are not an error, but say which runs have none
+    # and where they were looked for (on stderr, clear of the worksheet).
+    existing_results, missing_runs = _read_result_files(matrix.runs, results_dir)
+    if missing_runs:
+        print(f"Note: {len(matrix.runs) - len(missing_runs)}/{len(matrix.runs)} runs have "
+              f"results in '{results_dir}'; no results yet for runs: "
+              f"{_format_run_ids(missing_runs)} (left blank).", file=sys.stderr)
 
     # Build rows
     rows: list[list[str]] = []
@@ -1582,10 +1654,10 @@ def _handle_export_worksheet(matrix: DesignMatrix, cfg: DOEConfig, fmt: str = "c
         print(output, end="")
 
 
-def _handle_export_data(matrix: DesignMatrix, cfg: DOEConfig, fmt: str = "csv",
-                       output_path: str | None = None, partial: bool = False) -> None:
+def _handle_export_data(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
+                       fmt: str = "csv", output_path: str | None = None,
+                       partial: bool = False) -> None:
     """Export design matrix with response values as a flat CSV or TSV."""
-    results_dir = cfg.out_directory
     delimiter = "\t" if fmt == "tsv" else ","
 
     # Build headers
@@ -1593,24 +1665,23 @@ def _handle_export_data(matrix: DesignMatrix, cfg: DOEConfig, fmt: str = "csv",
     for resp in cfg.responses:
         columns.append(resp.name)
 
-    # Load results
-    results_by_run: dict[int, dict[str, object]] = {}
-    missing_runs: list[int] = []
-    if results_dir:
-        for run in matrix.runs:
-            result_path = os.path.join(results_dir, f"run_{run.run_id}.json")
-            if os.path.exists(result_path):
-                with open(result_path) as f:
-                    results_by_run[run.run_id] = json.load(f)
-            else:
-                missing_runs.append(run.run_id)
+    # Load results; report missing ones as analyze does (an error without
+    # --partial, a note with it, an error when there are none at all).
+    results_by_run, missing_runs = _read_result_files(matrix.runs, results_dir)
 
     if missing_runs and not partial:
-        missing_ids = ", ".join(str(r) for r in missing_runs[:10])
-        suffix = f" (and {len(missing_runs) - 10} more)" if len(missing_runs) > 10 else ""
-        print(f"Error: missing results for runs: {missing_ids}{suffix}", file=__import__('sys').stderr)
-        print("Use --partial to include runs with missing response values.", file=__import__('sys').stderr)
+        print(f"Error: missing results for runs: {_format_run_ids(missing_runs)}. "
+              f"Expected in: {results_dir}", file=sys.stderr)
+        print("Use --partial to include runs with missing response values.", file=sys.stderr)
         raise SystemExit(1)
+    if missing_runs:
+        n_done = len(matrix.runs) - len(missing_runs)
+        if n_done == 0:
+            print(f"Error: no result files found in: {results_dir}. "
+                  f"Nothing to export.", file=sys.stderr)
+            raise SystemExit(1)
+        print(f"Partial mode: exporting {n_done}/{len(matrix.runs)} completed runs "
+              f"(missing: {_format_run_ids(missing_runs)})", file=sys.stderr)
 
     # Build rows
     buf = io.StringIO()
