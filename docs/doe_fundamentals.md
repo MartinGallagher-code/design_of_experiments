@@ -358,7 +358,7 @@ PB designs always use a multiple of 4 runs. You can screen up to N-1 factors in 
 
 **What you get:** A Pareto chart showing which factors have the largest main effects. The top 3–5 factors typically account for 80% of the variation (the Pareto principle).
 
-**What you don't get:** Interaction estimates. PB designs confound interactions with main effects in a complex way. If you suspect interactions are important, follow up with a factorial on the important factors.
+**What you don't get:** Interaction estimates. PB designs confound interactions with main effects. In 12- and 20-run designs each main effect is partially correlated with many two-factor interactions; 8- and 16-run designs are regular fractional factorials, where each main effect is fully aliased with two-factor interactions (Resolution III). `doe analyze` says which in its alias structure section. If you suspect interactions are important, follow up with a factorial on the important factors.
 
 **Tool usage:**
 ```json
