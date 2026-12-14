@@ -91,10 +91,12 @@ def _slurm_safe_job_name(name: str) -> str:
     return cleaned[:32] or "doe"
 
 
-def generate_test_scaffold(cfg: DOEConfig, output_path: str, language: str = "py") -> str:
+def generate_test_scaffold(cfg: DOEConfig, output_path: str, language: str = "py",
+                           generated_by: str = "doe scaffold-test") -> str:
     """Generate a starter test_script for the user, prefilled from the config.
 
     The user only has to edit the TODO block to plug in their real test.
+    *generated_by* is the command the script's header names as its source.
     """
     template_map = {"py": "scaffold_py.j2", "sh": "scaffold_sh.j2"}
     if language not in template_map:
@@ -108,6 +110,7 @@ def generate_test_scaffold(cfg: DOEConfig, output_path: str, language: str = "py
         "response_names": [r.name for r in cfg.responses],
         "arg_style": cfg.runner.arg_style,
         "plan_name": cfg.metadata.get("name", ""),
+        "generated_by": generated_by,
     }
     rendered: str = template.render(**context)
 

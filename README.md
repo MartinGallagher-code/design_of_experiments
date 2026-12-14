@@ -131,7 +131,7 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 - **Blocking & centre-point replication**: `block_count`, `replicate_center N` per block.
 - **Whole-number factors**: a factor with `"dtype": "int"`, or whole-number levels and no `dtype`, gets whole numbers everywhere doe computes a value: design middles, Latin hypercube samples, optima and next-batch points. `"dtype": "float"` keeps it continuous.
 - **Runner backends**: bash (`--format sh`), Python (`--format py`), parallel thread-pool (`--parallel N`), Slurm sbatch array (`--executor slurm` with full `--slurm-{partition,time,cpus-per-task,mem,max-concurrent}` plumbing).
-- **Sessions**: `--session [PREFIX]` writes each runner invocation to `<out>/<PREFIX>-<TIMESTAMP>/` and updates `<out>/latest`.
+- **Sessions**: `--session [PREFIX]` writes each runner invocation to its own `<out>/<PREFIX>-<TIMESTAMP>/` (`-2`, `-3`, ... when that name is taken; one `<PREFIX>-job<ID>/` per Slurm submission) and updates `<out>/latest`.
 
 ### Running
 - **`doe simulate --func module:fn`** drives the design directly from a Python function — no shell.

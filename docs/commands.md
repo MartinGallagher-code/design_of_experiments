@@ -27,7 +27,7 @@ for the canonical, always-up-to-date list.
 | Flag | Effect |
 |------|--------|
 | `--seed N` | Deterministic randomisation: the same seed gives the same run order, and for `latin_hypercube` the same sample points. |
-| `--session [PREFIX]` | Each invocation writes results into a fresh `<out>/<PREFIX>-<TIMESTAMP>/` and updates `<out>/latest`. |
+| `--session [PREFIX]` | Each invocation writes results into a fresh `<out>/<PREFIX>-<TIMESTAMP>/` (`-2`, `-3`, ... added when a run in the same second already has that name) and updates `<out>/latest`. With `--executor slurm` every task of one submission shares `<out>/<PREFIX>-job<ARRAY_JOB_ID>/`. |
 | `--parallel N` | `ThreadPoolExecutor` runner with N concurrent workers. |
 | `--executor slurm` | Emit `sbatch --array` script. Plus `--slurm-partition`, `--slurm-time`, `--slurm-cpus-per-task`, `--slurm-mem`, `--slurm-max-concurrent`. |
 | `--resolution N` | Fractional factorial: bump run count until at least Resolution N. |
@@ -38,7 +38,7 @@ for the canonical, always-up-to-date list.
 
 | Command       | What it does |
 |---------------|--------------|
-| `bash run_experiments.sh` (or `python run_experiments.py`) | Execute every run, write `run_*.json` files. |
+| `bash run_experiments.sh` (`python3` for a `--format py` or `--parallel` runner, `sbatch` for `--executor slurm`; `doe generate` prints the right one) | Execute every run, write `run_*.json` files. |
 | `doe simulate --func module:fn` | Run a Python simulator over the design without going through the runner. |
 | `doe record --run N` | Enter results for run N interactively. |
 | `doe status`  | Show which runs are complete, which are pending. |
@@ -61,11 +61,11 @@ for the canonical, always-up-to-date list.
 |------|--------|
 | `--results-dir DIR` | Override the default `out_directory`. Defaults to `<out>/latest` when present. |
 | `--partial` | Skip missing run files instead of erroring. |
-| `--knee` | Run knee-point detection. |
+| `--knee` | Run knee-point detection, and draw each knee found to `knee_<response>_<factor>.png` (unless `--no-plots`). |
 | `--no-rsm` | Skip the quadratic RSM refit and the model-adequacy / stationary-point / cross-validation sections. |
 | `--cv-folds K` | Override the cross-validation fold count (default `min(n, 5)`; pass `n` for LOO). |
-| `--no-plots` | Skip writing PNG diagnostic plots. |
-| `--no-report` | Skip writing the HTML report. |
+| `--no-plots` | Skip writing PNG diagnostic plots, in the HTML report too. |
+| `--no-report` | Skip writing the HTML report (which otherwise follows `--filter-runs`, `--no-rsm`, `--cv-folds` and `--no-plots`). |
 | `--csv DIR` | Also export every analysis table as CSV. |
 
 ### `doe predict`

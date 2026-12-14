@@ -5,6 +5,55 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] — 2026-12-14
+
+Small command-line faults found while writing the doehelper book
+(shared_tools ticket DOE-023).
+
+### Fixed
+
+- `doe analyze --no-plots` still wrote every PNG unless `--no-report` was
+  given too, because the HTML report ran the analysis again with plots on.
+  The report now follows `--no-plots`, and it also follows `--filter-runs`
+  (which it ignored, and which now leaves those runs out of its optimisation
+  section too and is noted at its top), `--no-rsm` and `--cv-folds`.
+- `doe analyze --knee` found knees but drew no plot. Each knee found is now
+  drawn to `knee_<response>_<factor>.png` (not with `--no-plots`) and its
+  path printed.
+- `doe generate` printed `Run with: bash FILE` for every runner. It now prints
+  `python3 FILE` for a `--format py` or `--parallel` runner and
+  `sbatch FILE` for `--executor slurm`.
+- `doe record` ended with an `EOFError` traceback when its input ran out
+  (piped input, Ctrl-D). It now stops cleanly, keeping the runs recorded.
+- `doe simulate --func module:function` (and `doe calibrate --func`) could not
+  import a module from the current directory; it now can, as `python -m` would.
+- Session directories had a one-second timestamp, so two runs started in the
+  same second shared one, and the second skipped every run as complete. A
+  runner (bash, Python, parallel) or `doe simulate` now takes `<name>-2`,
+  `<name>-3`, ... when its name is taken.
+- The Slurm runner with `--session` stamped each array task with its own
+  timestamp, so one submission's tasks were scattered across directories;
+  its comment named `SESSION_DIR` where the script reads `DOE_SESSION_DIR`.
+  All tasks of a submission now share `<out>/<PREFIX>-job<ARRAY_JOB_ID>/`;
+  `DOE_SESSION_DIR` still overrides it.
+- `doe next-batch --batch-size 0` was silently ignored (the config's batch
+  size was used); it is now an error. `--partial` did nothing, since
+  next-batch always plans from the runs completed so far: it is hidden from
+  the help and prints a note saying so, and will be removed.
+- `doe serve` on a port already in use ended with a traceback; it now says
+  the port is in use and to pick another with `--port`.
+- `doe init --with-test` wrote a `test.py` whose docstring said it was made by
+  `doe scaffold-test`; it now names `doe init --with-test`.
+- The "design_matrix.json not found" warning went to stdout, so
+  `export-worksheet` / `export-data` to stdout put it at the top of the CSV.
+  It now goes to stderr.
+- "No results found in ..." named the config's `out_directory`, not the
+  directory searched (`--results-dir`, or the latest session).
+- `augment --type d_optimal` recorded `n_blocks` one too high.
+- `optimize`'s check that there are enough runs for a quadratic fit now
+  counts the columns of the model matrix the fit really builds, so it stays
+  right if block or indicator columns are added to it.
+
 ## [0.6.2] — 2026-12-09
 
 Settings are decoded over a factor's whole range, as the fit coded them

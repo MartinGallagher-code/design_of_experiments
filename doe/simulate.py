@@ -72,11 +72,10 @@ def simulate(
     session_dir = base_out
     if session_prefix is not None:
         timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        session_name = (
-            f"{session_prefix}-{timestamp}" if session_prefix else timestamp
+        session_name = _claim_session_dir(
+            base_out, f"{session_prefix}-{timestamp}" if session_prefix else timestamp,
         )
         session_dir = os.path.join(base_out, session_name)
-        os.makedirs(session_dir, exist_ok=True)
         _update_latest_symlink(base_out, session_name)
         # Copy the design matrix into the session dir so doe analyze finds it.
         matrix_src = os.path.join(base_out, "design_matrix.json")
@@ -132,9 +131,10 @@ def simulate(
 def _resolve_target(target: str) -> Callable[..., Any]:
     """Resolve ``module:function`` or ``path/to/file.py:function``.
 
-    Module form is loaded via ``importlib.import_module`` (so the user's
-    PYTHONPATH controls discovery); file-path form via spec-from-file so
-    ad-hoc scripts work without sys.path tweaking.
+    Module form is loaded via ``importlib.import_module``, from the current
+    directory first and then the user's PYTHONPATH, as ``python -m`` would;
+    file-path form via spec-from-file so ad-hoc scripts work without
+    sys.path tweaking.
     """
     if ":" not in target:
         raise ValueError(
@@ -153,7 +153,18 @@ def _resolve_target(target: str) -> Callable[..., Any]:
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     else:
-        module = importlib.import_module(module_part)
+        # The doe console script's sys.path starts with its own bin
+        # directory, not the current one, so put the current directory
+        # first for the import (and only for it).
+        cwd = os.getcwd()
+        added = cwd not in sys.path
+        if added:
+            sys.path.insert(0, cwd)
+        try:
+            module = importlib.import_module(module_part)
+        finally:
+            if added:
+                sys.path.remove(cwd)
 
     if not hasattr(module, func_name):
         raise AttributeError(
@@ -163,6 +174,23 @@ def _resolve_target(target: str) -> Callable[..., Any]:
     if not callable(func):
         raise TypeError(f"Simulator target '{target}' is not callable.")
     return func
+
+
+def _claim_session_dir(base_out: str, base_name: str) -> str:
+    """Create a session directory no earlier run has and return its name.
+
+    *base_name* when it is free, else ``<base_name>-2``, ``-3``, ... so two
+    runs stamped in the same second never share (and skip) a directory.
+    """
+    name = base_name
+    n = 1
+    while True:
+        try:
+            os.mkdir(os.path.join(base_out, name))
+            return name
+        except FileExistsError:
+            n += 1
+            name = f"{base_name}-{n}"
 
 
 def _update_latest_symlink(base_out: str, session_name: str) -> None:

@@ -25,14 +25,16 @@ mkdir -p "{{ base_out_directory }}"
 mkdir -p "{{ slurm_log_dir }}"
 
 {% if session_prefix is not none -%}
-# All array tasks share the same session: the controlling shell stamps a
-# timestamp once before submitting and exports SESSION_DIR via sbatch.
+# All array tasks of one submission share one session directory, named
+# after the array job's ID (the same in every task, unlike a timestamp).
+# Set DOE_SESSION_DIR to a directory to use that one instead, e.g. to
+# share a session across several submissions.
 if [[ -z "${DOE_SESSION_DIR:-}" ]]; then
-  TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+  JOB_ID="${SLURM_ARRAY_JOB_ID:-${SLURM_JOB_ID:?submit this script with sbatch}}"
   {% if session_prefix -%}
-  SESSION_NAME="{{ session_prefix }}-${TIMESTAMP}"
+  SESSION_NAME="{{ session_prefix }}-job${JOB_ID}"
   {%- else -%}
-  SESSION_NAME="${TIMESTAMP}"
+  SESSION_NAME="job${JOB_ID}"
   {%- endif %}
   OUT_DIRECTORY="{{ base_out_directory }}/${SESSION_NAME}"
   mkdir -p "$OUT_DIRECTORY"
@@ -40,13 +42,13 @@ if [[ -z "${DOE_SESSION_DIR:-}" ]]; then
   if [[ -L "$LATEST_LINK" || ! -e "$LATEST_LINK" ]]; then
     ln -sfn "$SESSION_NAME" "$LATEST_LINK"
   fi
-  if [[ -f "{{ base_out_directory }}/design_matrix.json" ]]; then
+  if [[ -f "{{ base_out_directory }}/design_matrix.json" && ! -f "$OUT_DIRECTORY/design_matrix.json" ]]; then
     cp "{{ base_out_directory }}/design_matrix.json" "$OUT_DIRECTORY/design_matrix.json"
   fi
   echo "Session: $OUT_DIRECTORY"
-  echo "Resubmit with DOE_SESSION_DIR=\"$OUT_DIRECTORY\" sbatch ... if you want to share it."
 else
   OUT_DIRECTORY="$DOE_SESSION_DIR"
+  mkdir -p "$OUT_DIRECTORY"
 fi
 {%- else -%}
 OUT_DIRECTORY="{{ base_out_directory }}"
