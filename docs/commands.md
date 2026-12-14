@@ -81,7 +81,12 @@ the box of their ranges is not a mixture. So for these designs:
   quadratic, with one term per pair of components, when there is at least
   one run more than it has terms, otherwise linear) and tests its terms. It
   prints no ANOVA table, no stationary point and no achieved power, which
-  treat the components as separate factors.
+  treat the components as separate factors, and draws no response-surface
+  plots over pairs of components.
+- The HTML report (`doe report`, and the one `doe analyze` writes) shows the
+  Scheffé model and the simplex optimum below in its optimisation section,
+  in place of the response surface, its fit-quality line and the factor
+  importance ranking.
 - `doe optimize` reports the Scheffé model's coefficients and its best point
   on the simplex (every component ≥ 0, the proportions adding to 1), found
   exactly: the best of the model's stationary points on each face of the

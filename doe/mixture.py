@@ -11,9 +11,17 @@ forms drop the intercept and write the model entirely in components:
 * **linear**     ``y = Σ β_i x_i``
 * **quadratic**  ``y = Σ β_i x_i + Σ_{i<j} β_{ij} x_i x_j``
 
-Each coefficient β_i can then be interpreted as the predicted response
-at the *pure i-th component*, and β_{ij} captures the synergistic /
-antagonistic effect of blending i and j.
+The model is fitted to the components' values as the runs record them, in
+the factors' own units. When those are proportions (levels 0 and 1), each
+β_i is the predicted response at the *pure i-th component* and β_{ij}
+captures the synergistic / antagonistic effect of blending i and j (the
+blend's excess at the 50:50 point is β_{ij}/4). In other units the
+coefficients scale with them: with levels 0 and 100 (percentages adding to
+100) the pure component predicts 100·β_i and β_{ij} is per percent squared,
+so the 50:50 excess is 2500·β_{ij}. With a lower level that is not 0 the
+coefficients are not these simple quantities at all; ``optimize_on_simplex``
+and ``doe predict`` map each point through the levels, so their results do
+not depend on the units.
 """
 
 from __future__ import annotations

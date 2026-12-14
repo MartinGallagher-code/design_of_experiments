@@ -381,3 +381,62 @@ def test_predictor_matches_the_scheffe_fit(tmp_path):
     expected = sum(t.coefficient * v for t, v in zip(
         model.terms, [0.2, 0.3, 0.5, 0.06, 0.1, 0.15]))
     assert p.predicted == pytest.approx(expected)
+
+
+# ---------------------------------------------------------------------------
+# doe report (HTML)
+# ---------------------------------------------------------------------------
+
+def test_html_report_shows_the_scheffe_model_and_simplex_optimum(tmp_path):
+    from doe.report import generate_report
+    matrix, results = _lattice_matrix()
+    _write(tmp_path / "r", {k: {"y": v} for k, v in results.items()})
+    cfg = _cfg()
+    cfg.processed_directory = str(tmp_path / "r")
+    # A surface plot left by an older run is not picked up for a mixture.
+    (tmp_path / "r" / "rsm_y_a_vs_b.png").write_bytes(b"\x89PNG stale")
+    out = generate_report(matrix, cfg, results_dir=str(tmp_path / "r"),
+                          output_path=str(tmp_path / "report.html"))
+    page = (tmp_path / "report.html").read_text()
+    assert out == str(tmp_path / "report.html")
+    section = page[page.index('id="optimization-'):]
+    assert "Scheff&eacute; Model (quadratic, R&sup2; = " in section
+    assert "Mixture Optimum" in section and "(proportion " in section
+    assert "RSM Model" not in section and "Factor Importance" not in section
+    assert "Excellent fit" in section
+    assert "a vs b" not in page  # no RSM surface image
+    # analyze drew no surface plot of its own for the mixture
+    assert sorted(p.name for p in (tmp_path / "r").glob("rsm_*.png")) == ["rsm_y_a_vs_b.png"]
+
+
+def test_html_report_mixture_records(tmp_path):
+    from doe.report import _build_optimization, _run_optimization
+    runs = [ExperimentRun(1, 1, {"a": "1", "b": "0", "c": "0"}),
+            ExperimentRun(2, 1, {"a": "0", "b": "1", "c": "0"}),
+            ExperimentRun(3, 1, {"a": "0", "b": "0", "c": "1"})]
+    matrix = DesignMatrix(runs=runs, factor_names=["a", "b", "c"],
+                          operation="mixture_simplex_lattice")
+    _write(tmp_path / "r", {1: {"y": 1.0}, 2: {"y": 5.0}, 3: {"y": 3.0}})
+    cfg = _cfg()
+    (rec,) = _run_optimization(matrix, cfg, str(tmp_path / "r"))
+    mix = rec["mixture"]
+    assert mix is not None and mix["fitted"] and mix["saturated"]
+    assert mix["proportions"] == pytest.approx({"a": 0.0, "b": 1.0, "c": 0.0})
+    assert mix["quality"] == ""
+    page = _build_optimization([rec], cfg)
+    assert "saturated: no run is left to judge the fit" in page
+    assert "fit —" not in page
+
+    runs[0].factor_values["a"] = "lots"
+    (rec,) = _run_optimization(matrix, cfg, str(tmp_path / "r"))
+    assert rec["mixture"] is not None and not rec["mixture"]["fitted"]
+    assert "No Scheff&eacute; model could be fitted" in _build_optimization([rec], cfg)
+
+
+def test_non_mixture_report_record_has_no_mixture_part(tmp_path):
+    from doe.report import _run_optimization
+    matrix, results = _lattice_matrix()
+    matrix.operation = "latin_hypercube"
+    _write(tmp_path / "r", {k: {"y": v} for k, v in results.items()})
+    (rec,) = _run_optimization(matrix, _cfg("latin_hypercube"), str(tmp_path / "r"))
+    assert rec["mixture"] is None and "linear_coeffs" in rec

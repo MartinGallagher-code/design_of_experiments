@@ -11,8 +11,8 @@ from .levels import format_level, is_whole_number
 from .models import DesignMatrix, DOEConfig, ExperimentRun, Factor
 from .analysis import _load_all_results, _compute_main_effects
 from .mixture import (
-    component_span, fit_scheffe, is_mixture_operation, optimize_on_simplex,
-    scheffe_form, scheffe_row,
+    ScheffeModel, SimplexOptimum, component_span, fit_scheffe,
+    is_mixture_operation, optimize_on_simplex, scheffe_form, scheffe_row,
 )
 from .rsm import RSMModel, _factor_range, fit_rsm
 
@@ -254,6 +254,29 @@ def _fit_quality(r2: float) -> str:
     return "Weak fit — consider adding center points or using a different design."
 
 
+def mixture_optimum(
+    valid_runs: list[ExperimentRun],
+    responses: dict[int, float],
+    factor_names: list[str],
+    factors: list[Factor],
+    response_name: str,
+    direction: str,
+) -> tuple[ScheffeModel, SimplexOptimum] | None:
+    """The Scheffé model of a mixture response and its best point on the
+    simplex (``optimize_on_simplex``), or None when no model can be fitted.
+
+    The form is ``scheffe_form``'s, as ``doe analyze`` and ``doe predict``
+    fit it. ``doe optimize`` and the HTML report both report from this.
+    """
+    form = scheffe_form(len(factor_names), len(valid_runs))
+    model = fit_scheffe(valid_runs, responses, factor_names,
+                        response_name=response_name, model_form=form)
+    if model is None or not model.terms:
+        return None
+    factor_map = {f.name: f for f in factors}
+    return model, optimize_on_simplex(model, [factor_map[n] for n in factor_names], direction)
+
+
 def _recommend_mixture(
     valid_runs: list[ExperimentRun],
     responses: dict[int, float],
@@ -269,14 +292,15 @@ def _recommend_mixture(
     redundant, and its optimiser searches the box of the components' ranges,
     where almost no point is a mixture; so neither is used here.
     """
-    form = scheffe_form(len(factor_names), len(valid_runs))
-    model = fit_scheffe(valid_runs, responses, factor_names,
-                        response_name=response_name, model_form=form)
-    if model is None or not model.terms:
+    found = mixture_optimum(valid_runs, responses, factor_names, cfg.factors,
+                            response_name, direction)
+    if found is None:
         print("  No Scheffé model could be fitted to these runs, so there is no "
               "predicted optimum.")
         print()
         return
+    model, opt = found
+    form = model.model_form
     if model.n_observations > model.n_parameters:
         print(f"Scheffé model ({form}, R² = {model.r_squared:.4f}, "
               f"Adj R² = {model.adj_r_squared:.4f}):")
@@ -288,8 +312,6 @@ def _recommend_mixture(
         print(f"    {term.label:30s} {sign}{term.coefficient:.4f}")
     print()
 
-    factor_map = {f.name: f for f in cfg.factors}
-    opt = optimize_on_simplex(model, [factor_map[n] for n in factor_names], direction)
     print(f"  Mixture optimum (Scheffé {form} model, searched over the simplex: "
           f"every component >= 0, proportions adding to 1):")
     for fname, share in zip(factor_names, opt.proportions):

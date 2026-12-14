@@ -280,8 +280,10 @@ def analyze(
                 except ImportError:
                     pass  # scipy not available
 
-                # RSM surface plots for designs with continuous factors
-                rsm_paths = plot_rsm_surface(
+                # RSM surface plots for designs with continuous factors. Not
+                # for a mixture: a surface over two components' box, the
+                # others held, is almost nowhere a mixture.
+                rsm_paths = [] if mixture else plot_rsm_surface(
                     valid_runs, responses, cfg.factors, factor_names,
                     resp.name, processed_dir, response_unit=resp.unit,
                 )

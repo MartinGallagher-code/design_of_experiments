@@ -30,7 +30,18 @@ Scheffé model (shared_tools ticket DOE-013).
   residual degrees of freedom (runs minus Scheffé terms) instead of the
   response surface's, and flags a point whose proportions do not add to 1 as
   an extrapolation.
+- `doe report` (and the report `doe analyze` writes) on a mixture design
+  showed the ordinary response surface's coefficients (an intercept near
+  −1.76 million on the essential-oil example) and a fit-quality line drawn
+  from it, plus response-surface plots over pairs of components. Its
+  optimisation section now shows the Scheffé model and the same simplex
+  optimum as `doe optimize`, without the factor-importance ranking, and no
+  surface plots are drawn or shown for a mixture.
 - A saturated Scheffé fit now lists its coefficients, as its note says.
+- The `doe.mixture` docstring said each Scheffé coefficient is the response
+  at the pure component; that holds only for levels 0 and 1. It now says how
+  the coefficients scale with other units (levels 0 and 100: the pure
+  component predicts 100·β_i).
 
 ## [0.6.2] — 2026-12-09
 
