@@ -202,10 +202,12 @@ def test_a_two_level_factor_written_high_first_decodes_like_the_fit():
 
 def test_categorical_optimum_and_path_take_the_fit_s_level():
     """Levels not in sorted order: the fit codes "seqread" +1, so it is the one
-    a positive coefficient favours. It was decoded as the second level written."""
+    a positive coefficient favours. It was decoded as the second level written.
+    A three-level factor has effect-coded columns (DOE-014): "uring" has the
+    largest effect here."""
     factors = [_factor("rw", ["seqread", "randread"], type="categorical", dtype=""),
                _factor("io", ["sync", "aio", "uring"], type="categorical", dtype="")]
-    model = _model({"intercept": 0.0, "rw": 1.0, "io": 1.0})
+    model = _model({"intercept": 0.0, "rw": 1.0, "io[sync]": 0.0, "io[uring]": 1.0})
     r = optimize_surface(model, ["rw", "io"], factors)
     assert r["optimal_settings"] == {"rw": "seqread", "io": "uring"}
     path = steepest_ascent(model, ["rw", "io"], factors, n_steps=2)
@@ -360,7 +362,10 @@ def test_augment_on_a_three_level_ccd_factor_sits_on_its_centre():
     centre = augment_design(matrix, cfg, "center_points").runs[n:]
     assert [r.factor_values for r in centre] == [{"iodepth": "16.5", "bs": "550"}] * 3
 
-    star = augment_design(matrix, cfg, "star_points").runs[n:]
+    # The new block's run order is randomised: sort into factor order.
+    star = sorted(augment_design(matrix, cfg, "star_points").runs[n:],
+                  key=lambda r: (r.factor_values["iodepth"] == "16.5",
+                                 sum(float(v) for v in r.factor_values.values())))
     alpha = np.sqrt(2)
     assert [r.factor_values for r in star] == [
         {"iodepth": f"{16.5 - alpha * 15.5:.6g}", "bs": "550"},

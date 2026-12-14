@@ -131,7 +131,7 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 - **Blocking & centre-point replication**: `block_count`, `replicate_center N` per block.
 - **Whole-number factors**: a factor with `"dtype": "int"`, or whole-number levels and no `dtype`, gets whole numbers everywhere doe computes a value: design middles, Latin hypercube samples, optima and next-batch points. `"dtype": "float"` keeps it continuous.
 - **Runner backends**: bash (`--format sh`), Python (`--format py`), parallel thread-pool (`--parallel N`), Slurm sbatch array (`--executor slurm` with full `--slurm-{partition,time,cpus-per-task,mem,max-concurrent}` plumbing).
-- **Sessions**: `--session [PREFIX]` writes each runner invocation to `<out>/<PREFIX>-<TIMESTAMP>/` and updates `<out>/latest`.
+- **Sessions**: `--session [PREFIX]` writes each runner invocation to its own `<out>/<PREFIX>-<TIMESTAMP>/` (`-2`, `-3`, ... when that name is taken; one `<PREFIX>-job<ID>/` per Slurm submission) and updates `<out>/latest`.
 
 ### Running
 - **`doe simulate --func module:fn`** drives the design directly from a Python function — no shell.
@@ -139,7 +139,7 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 - **`doe status`** shows progress.
 
 ### Analysis
-- **ANOVA**: five error paths chosen automatically (pooled / replicates / Lenth's PSE for unreplicated / split-plot two-error / blocked).
+- **ANOVA**: sequential sums of squares that add up for any design; five error paths chosen automatically (pooled / replicates with lack of fit / Lenth's method for saturated designs / split-plot two-error / blocked).
 - **Main effects**, two-factor interactions, ordinal trend decomposition (linear + quadratic for >2-level factors).
 - **Model adequacy**: PRESS / predicted R², Shapiro-Wilk normality, Durbin-Watson, run-order drift, leverage and Cook's distance with the `F(0.5, p, n-p)` cutoff.
 - **Stationary point** classification from Hessian eigenvalues — maximum / minimum / saddle / ridge / rising_ridge with the indeterminate axis surfaced.
@@ -190,8 +190,7 @@ The tool is driven by a JSON configuration file. Here is a full example:
         {"name": "cost",  "optimize": "minimize", "unit": "USD", "description": "Production cost", "weight": 1.0}
     ],
     "runner": {
-        "arg_style": "double-dash",
-        "result_file": "json"
+        "arg_style": "double-dash"
     },
     "settings": {
         "block_count": 1,
@@ -223,11 +222,16 @@ Each factor can be specified as a dict or a legacy array:
 |-------|----------|-------------|
 | `name` | Yes | Unique factor name |
 | `levels` | Yes | At least 2 levels |
-| `type` | No | `categorical` (default), `continuous`, or `ordinal` |
+| `type` | When the levels are numbers | `continuous`, `ordinal`, or `categorical`; without it, numeric levels are an error and other levels are `categorical` |
 | `unit` | No | Unit of measurement |
 | `description` | No | Human-readable description |
 
-**Legacy array format**: `["factor_name", "level1", "level2", ...]`
+**Legacy array format**: `["factor_name", "level1", "level2", ...]` (always categorical)
+
+A key the loader does not know (say `operaton` or `optimise`) is reported
+with a "did you mean" suggestion and ignored; add `--strict` to any command
+that takes `--config` to make it an error. Keys beginning with `_` are
+comments.
 
 #### `fixed_factors` (optional)
 Key-value pairs passed to every run unchanged:
@@ -251,7 +255,6 @@ If omitted, defaults to a single response named `"response"`.
 | Field | Default | Description |
 |-------|---------|-------------|
 | `arg_style` | `double-dash` | How factors are passed to the test script: `double-dash` (`--name value`), `env` (environment variables), or `positional` |
-| `result_file` | `json` | Result file format |
 
 #### `settings` (required)
 | Field | Default | Description |
@@ -321,8 +324,10 @@ Computes main effects, interaction effects, ANOVA table, and generates plots inc
 
 ### `info` — Display design summary
 ```
-doe info --config FILE
+doe info --config FILE [--seed N]
 ```
+
+`--seed N` makes the run order (and a Latin hypercube's points) repeatable: it shows the design `doe generate --seed N` builds. Without it they change on every call.
 
 Shows design matrix, factor details, alias structure (for fractional factorials), and design evaluation metrics (D-efficiency, A-efficiency, G-efficiency).
 
@@ -371,7 +376,7 @@ format.
 doe power --config FILE [--sigma FLOAT] [--delta FLOAT] [--alpha FLOAT] [--results-dir DIR] [--partial]
 ```
 
-Computes statistical power for detecting effects of a given size. If `--sigma` is omitted and results are available, sigma is estimated from residuals.
+Computes statistical power for detecting effects of a given size. `delta` is the difference between two level means; power uses the one-way ANOVA non-centrality `r * delta^2 / (2 * sigma^2)` with `r` runs per level, and the error df the main-effects model leaves (a saturated design is reported as having no power figure, not given an invented df). If `--sigma` is omitted and results are available, sigma is estimated from pure error when the design has replicates, otherwise from the residual of the main-effects model; the output says which, and a zero estimate is refused.
 
 | Flag | Description |
 |------|-------------|
@@ -391,6 +396,7 @@ doe augment --config FILE --type TYPE [--output FILE] [--format sh|py] [--seed N
 | `--type` | Augmentation type: `fold_over`, `star_points`, or `center_points` |
 | `--output` | Output script path (default: `run_experiments_augmented.sh`) |
 | `--format` | Script format: `sh` or `py` (default: `sh`) |
+| `--seed` | Random seed for the new runs' order, which is randomised as one new block (and, for `d_optimal`, the starting subset); without one the order changes on each call |
 
 ### `report` — Generate interactive HTML report
 ```
@@ -408,18 +414,25 @@ Generates a self-contained HTML report with embedded plots, ANOVA tables, optimi
 
 ### `record` — Interactively record results
 ```
-doe record --config FILE --run N|all [--seed N]
+doe record --config FILE --run N|all [--seed N] [--results-dir DIR]
 ```
 
 ### `status` — Show experiment progress
 ```
-doe status --config FILE [--seed N]
+doe status --config FILE [--seed N] [--results-dir DIR]
 ```
 
 ### `export-worksheet` — Export design as printable worksheet
 ```
-doe export-worksheet --config FILE [--format csv|markdown] [--output FILE] [--seed N]
+doe export-worksheet --config FILE [--format csv|markdown] [--output FILE] [--seed N] [--results-dir DIR]
 ```
+
+`record`, `status`, `export-worksheet`, `export-data` and `calibrate` use the
+same results directory as `analyze`: `--results-dir` when given, else
+`<out_directory>/latest` when a `--session` run made it, else `out_directory`
+(or `results`).
+
+`record`, `status`, `export-worksheet`, `export-data`, `simulate` and `calibrate` read the design saved by `doe generate` (`design_matrix.json`). Their `--seed` is used only when that file is missing, to rebuild the design: give the seed you passed to `doe generate` and the run IDs match. With a saved design a seed is reported as ignored.
 
 ## Test Script Protocol
 
@@ -437,10 +450,10 @@ Example output (`run_1.json`):
 
 The `analyze` command computes:
 
-- **ANOVA table**: Sum of squares decomposition, F-tests, and p-values for each factor and interaction. Uses Lenth's pseudo-standard-error for unreplicated designs (same approach as R's FrF2 package). Includes lack-of-fit test when replicates are available.
+- **ANOVA table**: Sequential (Type I) sums of squares from a least-squares fit, which add up to the total for any design, with F-tests and p-values for each factor, interaction and (for factors run at 3+ numeric levels) quadratic term. With replicates, the residual splits into lack of fit and pure error. A saturated design (no residual df) gets no F tests: its effects are judged by Lenth's pseudo-standard-error, margin of error and simultaneous margin on the effects. Terms aliased with earlier ones are named, not tested.
 - **Main effects**: For 2-level factors, `mean(high) - mean(low)`. For >2 levels, `max(means) - min(means)`.
 - **Interaction effects**: Two-factor interactions for all pairs of 2-level factors.
-- **Confidence intervals**: 95% CI on main effects using the t-distribution.
+- **Confidence intervals**: each 2-level effect's standard error and 95% CI, from the ANOVA's error estimate, using the t-distribution.
 - **Summary statistics**: Per-factor, per-level: count, mean, std, min, max.
 - **Model diagnostics**: Residuals vs fitted, normal probability plot of residuals, residuals vs run order, predicted vs actual. Includes PRESS statistic and predicted R².
 - **Pareto chart**: Horizontal bar chart of effect magnitudes with cumulative contribution line.

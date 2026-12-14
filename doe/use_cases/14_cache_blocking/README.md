@@ -28,7 +28,10 @@ You are tuning cache blocking tile sizes and prefetch distance for a DGEMM kerne
 ## Running
 
 ```bash
-doe run config.json
-# or manually:
+doe generate --config config.json --output run.sh
+bash run.sh
+doe analyze --config config.json
+doe optimize --config config.json
+# or one run by hand:
 bash sim.sh --block_i 64 --block_j 64 --block_k 64 --prefetch_dist 4 --out result.json
 ```

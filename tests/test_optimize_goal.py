@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 from scipy.stats import f as f_dist
 
-from doe.cli import _run_optimize
+from doe.cli import CommandError, _run_optimize
 from doe.models import DesignMatrix, DOEConfig, ExperimentRun, Factor, ResponseVar
 from doe.optimize import lack_of_fit_p, model_quality, recommend
 from doe.report import _run_optimization
@@ -158,10 +158,9 @@ def test_steepest_with_an_unknown_response_says_so(
         tmp_path: Any, capsys: pytest.CaptureFixture[str]) -> None:
     matrix, cfg, results = _study(
         tmp_path, {"iops": _iops}, [ResponseVar(name="iops", optimize="maximize")])
-    _run_optimize(matrix, cfg, _args(results, steepest=True, response="nope"))  # type: ignore[arg-type]
-    out = capsys.readouterr().out
-    assert "Error: response 'nope' not found in config." in out
-    assert "Steepest" not in out
+    with pytest.raises(CommandError, match="response 'nope' not found in config."):
+        _run_optimize(matrix, cfg, _args(results, steepest=True, response="nope"))  # type: ignore[arg-type]
+    assert "Steepest" not in capsys.readouterr().out
 
 
 def test_multi_says_that_response_does_not_apply(
