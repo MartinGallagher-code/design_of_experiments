@@ -123,7 +123,7 @@ Useful flags:
 
 | Flag                  | What it does                                   |
 |-----------------------|------------------------------------------------|
-| `--session [PREFIX]`  | Each invocation writes results to a fresh `<out>/<PREFIX>-<TIMESTAMP>/` and updates `<out>/latest`. |
+| `--session [PREFIX]`  | Each invocation writes results to a fresh `<out>/<PREFIX>-<TIMESTAMP>/` (`-2`, `-3`, ... when that name is taken) and updates `<out>/latest`. |
 | `--parallel N`        | Emit a `ThreadPoolExecutor` runner with N concurrent workers. |
 | `--executor slurm`    | Emit an `sbatch --array` submission. Plus `--slurm-{partition,time,cpus-per-task,mem,max-concurrent}`. |
 | `--resolution N`      | For `fractional_factorial`: bump run count until at least Resolution N is achievable. |

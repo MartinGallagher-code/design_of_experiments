@@ -1018,8 +1018,6 @@ def augment_design(
         n_new = cfg.lhs_samples if cfg.lhs_samples > 0 else max(4, len(cfg.factors) + 1)
         new_runs = _d_optimal_augment(existing_runs, cfg, n_new, max_run_id, max_block_id,
                                       seed=seed)
-        max_block_id = max(r.block_id for r in new_runs)
-        max_run_id = max(r.run_id for r in new_runs)
 
     else:
         raise ValueError(
@@ -1044,7 +1042,8 @@ def augment_design(
             "n_factors": len(factor_names),
             "n_base_runs": len(existing_runs),
             "n_augmented_runs": len(new_runs) - len(existing_runs),
-            "n_blocks": max_block_id + 1,
+            # Blocks are numbered from 1 and the new runs form one more.
+            "n_blocks": max(r.block_id for r in new_runs),
             "n_total_runs": len(new_runs),
             "augment_type": augment_type,
             "seed": seed,

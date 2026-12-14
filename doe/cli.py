@@ -173,8 +173,22 @@ def _load_or_generate(
     else:
         how = (f"Regenerating design with seed {seed} — run IDs match only if "
                f"'doe generate' was given --seed {seed}.")
-    print(f"Warning: {_MATRIX_FILENAME} not found in '{directory}'. {how}")
+    print(f"Warning: {_MATRIX_FILENAME} not found in '{directory}'. {how}",
+          file=sys.stderr)
     return generate_design(cfg, seed=seed)
+
+
+def _run_command(path: str, fmt: str, parallel: int, executor: str) -> str:
+    """The command that runs a generated runner script.
+
+    A Slurm runner is submitted with sbatch; a --parallel runner and a
+    --format py runner are Python scripts; anything else is a bash script.
+    """
+    if executor == "slurm":
+        return f"sbatch {path}"
+    if parallel > 1 or fmt == "py":
+        return f"python3 {path}"
+    return f"bash {path}"
 
 
 def _print_version() -> None:
@@ -579,7 +593,9 @@ def main() -> None:
     nb.add_argument("--output", default="run_next_batch.sh", help="Output script path")
     nb.add_argument("--format", choices=["sh", "py"], default="sh", help="Script format")
     nb.add_argument("--seed", type=int, default=None, help="Random seed")
-    nb.add_argument("--partial", action="store_true", help="Analyze only completed runs")
+    # Accepted so existing scripts keep working, but hidden: next-batch always
+    # plans from the runs completed so far, so the option means nothing.
+    nb.add_argument("--partial", action="store_true", help=argparse.SUPPRESS)
     nb.add_argument("--session", nargs="?", const="", default=None, metavar="PREFIX",
                     help="Generate a session-aware runner (see 'doe generate --session').")
     nb.add_argument("--state-name", default=None, metavar="NAME",
@@ -656,7 +672,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             out_dir = _results_dir_for(cfg)
             _save_matrix(matrix, out_dir)
             print(f"Generated {len(matrix.runs)} runs -> {args.output}")
-            print(f"Run with: bash {args.output}")
+            print(f"Run with: {_run_command(args.output, args.format, args.parallel, args.executor)}")
             if args.session is not None:
                 label = args.session or "(timestamp only)"
                 print(f"Each invocation will create a new session under "
@@ -673,7 +689,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             if args.filter_runs:
                 print(f"\nNote: excluded run IDs from analysis: {sorted(args.filter_runs)}")
         except FileNotFoundError:
-            _no_results_message(cfg, matrix)
+            _no_results_message(cfg, matrix, results_dir)
         _print_report(report)
         if args.csv:
             from doe.analysis import export_csv
@@ -684,7 +700,8 @@ def _dispatch(args: argparse.Namespace) -> None:
             from doe.report import generate_report
             processed_dir = cfg.processed_directory or cfg.out_directory or "results"
             report_path = os.path.join(processed_dir, "report.html")
-            generate_report(matrix, cfg, results_dir=results_dir, output_path=report_path, partial=args.partial, filter_factors=args.factor)
+            generate_report(matrix, cfg, results_dir=results_dir, output_path=report_path, partial=args.partial, filter_factors=args.factor,
+                            no_plots=args.no_plots, exclude_run_ids=args.filter_runs, fit_rsm=not args.no_rsm, cv_folds=args.cv_folds)
             print(f"\nHTML report: {report_path}")
 
     elif args.command == "info":
@@ -724,7 +741,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             from doe.report import generate_report
             generate_report(matrix, cfg, results_dir=results_dir, output_path=args.output, partial=args.partial, include_paths=args.include)
         except FileNotFoundError:
-            _no_results_message(cfg, matrix)
+            _no_results_message(cfg, matrix, results_dir)
 
     elif args.command == "record":
         cfg = load_config(args.config)
@@ -969,7 +986,12 @@ def _dispatch(args: argparse.Namespace) -> None:
         )
         if args.strategy:
             adaptive_cfg.strategy = args.strategy
-        if args.batch_size:
+        if args.partial:
+            print("Note: --partial has no effect on next-batch, which always plans "
+                  "from the runs completed so far; it will be removed.", file=sys.stderr)
+        if args.batch_size is not None:
+            if args.batch_size < 1:
+                raise ValueError(f"--batch-size must be at least 1, got {args.batch_size}.")
             adaptive_cfg.batch_size = args.batch_size
         try:
             new_matrix, state = plan_next_batch(
@@ -978,7 +1000,7 @@ def _dispatch(args: argparse.Namespace) -> None:
                 state_name=args.state_name,
             )
         except FileNotFoundError:
-            _no_results_message(cfg, matrix)
+            _no_results_message(cfg, matrix, results_dir)
         if state.should_stop:
             print(f"Stopping recommended: {state.stop_reason}")
             print(f"Completed {state.phase} phases with {state.total_runs} total runs.")
@@ -994,23 +1016,28 @@ def _dispatch(args: argparse.Namespace) -> None:
             print(f"Design matrix updated: {len(merged.runs)} total runs")
 
 
-def _no_results_message(cfg: DOEConfig, matrix: DesignMatrix) -> NoReturn:
+def _no_results_message(cfg: DOEConfig, matrix: DesignMatrix,
+                        searched_dir: str | None = None) -> NoReturn:
     """Explain on stderr that results are missing, then exit with status 1.
 
     The command could not do its work, so it is a failure: the guidance goes to
     stderr with the rest of the error output, and the exit status says so.
+    *searched_dir* is the directory the command looked in (its
+    --results-dir, or the latest session); the config's out_directory
+    when not given.
     """
     import contextlib
     with contextlib.redirect_stdout(sys.stderr):
-        _print_no_results(cfg, matrix)
+        _print_no_results(cfg, matrix, searched_dir)
     raise SystemExit(1)
 
 
-def _print_no_results(cfg: DOEConfig, matrix: DesignMatrix) -> None:
+def _print_no_results(cfg: DOEConfig, matrix: DesignMatrix,
+                      searched_dir: str | None = None) -> None:
     """Print the missing-results guidance."""
     results_dir = cfg.out_directory or "results"
     n_runs = len(matrix.runs)
-    print(f"No results found in '{results_dir}/'.")
+    print(f"No results found in '{searched_dir or results_dir}/'.")
     print()
     print(f"This experiment has {n_runs} runs that need to be completed first.")
     print(f"To run the experiment:")
@@ -1236,7 +1263,8 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
 
     if test_path:
         cfg = load_config(config_path, strict=False)
-        generate_test_scaffold(cfg, test_path, language="py")
+        generate_test_scaffold(cfg, test_path, language="py",
+                               generated_by="doe init --with-test")
         print(f"Wrote {test_path}")
         cfg_dict["settings"]["test_script"] = "./" + os.path.basename(test_path)
         with open(config_path, "w", encoding="utf-8") as f:
@@ -1475,6 +1503,8 @@ def _handle_record(matrix: DesignMatrix, cfg: DOEConfig, run_arg: str,
                 print()
         except KeyboardInterrupt:
             print("\nRecording interrupted. Progress saved for completed runs.")
+        except EOFError:
+            print("\nInput ended. Progress saved for completed runs.")
     else:
         try:
             run_id = int(run_arg)
@@ -1493,6 +1523,8 @@ def _handle_record(matrix: DesignMatrix, cfg: DOEConfig, run_arg: str,
             _record_single_run(run, matrix, cfg, results_dir)
         except KeyboardInterrupt:
             print("\nRecording cancelled.")
+        except EOFError:
+            print(f"\nInput ended; run {run_id} not recorded.")
 
 
 def _record_single_run(run: ExperimentRun, matrix: DesignMatrix, cfg: DOEConfig,
@@ -2323,6 +2355,9 @@ def _print_report(report: AnalysisReport) -> None:
                       f"(95% CI: [{k.ci_low:.4g}, {k.ci_high:.4g}]), "
                       f"R²={k.r_squared:.3f}, "
                       f"slopes: {k.segment1_slope:.4g} -> {k.segment2_slope:.4g}")
+
+    for key, path in report.knee_point_plot_paths.items():
+        print(f"Knee-point plot ({key}): {path}")
 
     for resp_name, path in report.pareto_chart_paths.items():
         print(f"\nPareto chart ({resp_name}): {path}")

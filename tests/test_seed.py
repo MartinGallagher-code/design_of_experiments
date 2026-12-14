@@ -96,7 +96,10 @@ def test_export_worksheet_regenerates_with_the_seed(tmp_path, monkeypatch, capsy
     first = _run(monkeypatch, capsys, argv + ["7"])
     again = _run(monkeypatch, capsys, argv + ["7"])
     other = _run(monkeypatch, capsys, argv + ["8"])
-    assert "Regenerating design with seed 7" in first.out
+    # DOE-023: the warning goes to stderr, so the exported CSV stays clean.
+    assert "Regenerating design with seed 7" in first.err
+    assert "Regenerating" not in first.out
+    assert first.out.splitlines()[0].startswith("Run")
     assert first.out == again.out
     assert first.out != other.out
     # The regenerated design is generate's design for that seed.
@@ -131,9 +134,9 @@ def test_status_regenerates_with_the_seed(tmp_path, monkeypatch, capsys):
         return real(cfg_obj, seed=seed)
 
     monkeypatch.setattr(doe.cli, "generate_design", spy)
-    out = _run(monkeypatch, capsys, ["status", "--config", cfg, "--seed", "5"]).out
+    err = _run(monkeypatch, capsys, ["status", "--config", cfg, "--seed", "5"]).err
     assert seen == [5]
-    assert "Regenerating design with seed 5" in out
+    assert "Regenerating design with seed 5" in err
 
 
 def test_record_regenerates_with_the_seed(tmp_path, monkeypatch, capsys):
@@ -207,8 +210,8 @@ def test_calibrate_regenerates_with_the_seed(tmp_path, monkeypatch, capsys):
 
 def test_regenerate_without_seed_says_so(tmp_path, monkeypatch, capsys):
     cfg = _config(tmp_path)
-    out = _run(monkeypatch, capsys, ["status", "--config", cfg]).out
-    assert "Regenerating design without a seed" in out
+    err = _run(monkeypatch, capsys, ["status", "--config", cfg]).err
+    assert "Regenerating design without a seed" in err
 
 
 def test_seed_with_a_saved_matrix_is_reported_ignored(tmp_path, monkeypatch, capsys):
