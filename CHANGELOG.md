@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.8] — 2026-12-14
+
+`doe optimize` follows each response's goal (shared_tools ticket DOE-012).
+
+### Fixed
+
+- The predicted optimum "at observed points" was the run with the highest
+  fitted value for every response, so for a response to minimise, such as
+  p99 latency, `doe optimize` and the HTML report named the worst run. It is
+  now the lowest fitted value for `"optimize": "minimize"` and the highest
+  for `"maximize"`. `fit_rsm` takes the goal as a new `direction` argument
+  (default `"maximize"`, as before).
+- `doe optimize --steepest --response NAME` printed a path for every
+  response; it now prints only NAME's, ascending for a response to maximise
+  and descending for one to minimise, and says so when there is no response
+  of that name.
+- `doe optimize --multi --response NAME` ignored `--response` silently. It
+  still combines every response (one alone has nothing to trade off), and now
+  prints a note that `--response` does not apply.
+- The model-quality verdict in `doe optimize` and the report called any model
+  with R² above 0.9 "Excellent fit — surface predictions are reliable", even
+  when its lack of fit was significant. Where the runs have replicates and the
+  lack-of-fit F test of the chosen model has p < 0.05, the verdict now says
+  "Significant lack of fit" and that its surface predictions are not to be
+  relied on.
+
 ## [0.7.7] — 2026-12-14
 
 Categorical factors with more than two levels are coded as effect

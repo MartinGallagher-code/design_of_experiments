@@ -267,6 +267,7 @@ def fit_rsm(
     factor_names: list[str],
     factors: list[Factor],  # list of Factor objects
     model_type: str = "linear",  # "linear" or "quadratic"
+    direction: str = "maximize",  # "maximize" or "minimize"
 ) -> RSMModel:
     """Fit a polynomial regression model to DOE results.
 
@@ -278,6 +279,9 @@ def fit_rsm(
     factor_names : ordered list of factor names
     factors : list of Factor objects (for encoding info)
     model_type : "linear" or "quadratic"
+    direction : "maximize" or "minimize": the response's goal. The predicted
+        optimum is the observed run with the highest fitted value for
+        "maximize" and the lowest for "minimize".
 
     Returns
     -------
@@ -318,8 +322,9 @@ def fit_rsm(
     # Build coefficients dict
     coefficients = {col_names[i]: float(beta[i]) for i in range(len(beta))}
 
-    # Find predicted optimum: evaluate all observed factor combinations
-    best_idx = int(np.argmax(y_pred))
+    # Find predicted optimum: evaluate all observed factor combinations and
+    # take the best fitted value by the response's goal.
+    best_idx = int(np.argmin(y_pred) if direction == "minimize" else np.argmax(y_pred))
     best_run = valid_runs[best_idx]
     predicted_optimum = {fname: best_run.factor_values[fname] for fname in factor_names}
     predicted_value = float(y_pred[best_idx])

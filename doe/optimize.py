@@ -68,6 +68,68 @@ def choose_model(
     return better_model(linear, quadratic)
 
 
+# A lack-of-fit p-value below this is significant: the model misses
+# structure that the replicated runs show is real.
+LACK_OF_FIT_ALPHA = 0.05
+
+
+def lack_of_fit_p(
+    model: RSMModel,
+    valid_runs: list[ExperimentRun],
+    responses: dict[int, float],
+    factor_names: list[str],
+) -> float | None:
+    """The p-value of *model*'s lack-of-fit F test, or None if it has none.
+
+    The residual sum of squares splits into pure error (the scatter of
+    replicated runs about their own mean) and lack of fit (the rest), and
+    F = (SS_lof / df_lof) / (SS_pe / df_pe), with df_pe = n - m and
+    df_lof = m - p for n runs at m distinct settings and p model terms.
+    There is no test without replicates (df_pe = 0), without a setting more
+    than the model has terms (df_lof = 0), or when the replicates agree
+    exactly (SS_pe = 0).
+    """
+    from scipy.stats import f as f_dist
+
+    if model.diagnostics is None:
+        return None
+    groups: dict[tuple[str, ...], list[float]] = {}
+    for run in valid_runs:
+        key = tuple(run.factor_values[name] for name in factor_names)
+        groups.setdefault(key, []).append(responses[run.run_id])
+    df_pe = len(valid_runs) - len(groups)
+    df_lof = len(groups) - len(model.coefficients)
+    ss_pe = sum(sum((v - sum(vals) / len(vals)) ** 2 for v in vals)
+                for vals in groups.values())
+    if df_pe <= 0 or df_lof <= 0 or ss_pe <= 0:
+        return None
+    ss_res = sum(r ** 2 for r in model.diagnostics.residuals)
+    ss_lof = max(0.0, ss_res - ss_pe)
+    f_value = (ss_lof / df_lof) / (ss_pe / df_pe)
+    return float(f_dist.sf(f_value, df_lof, df_pe))
+
+
+def model_quality(r_squared: float, lof_p: float | None = None) -> str:
+    """The one-line verdict ``doe optimize`` and the report give on a model.
+
+    Significant lack of fit (*lof_p* below ``LACK_OF_FIT_ALPHA``) overrides
+    R²: a model can explain nearly all the variation and still miss
+    structure the replicates show is real, so its surface is not reliable.
+    """
+    if lof_p is not None and lof_p < LACK_OF_FIT_ALPHA:
+        return (f"Significant lack of fit (p={lof_p:.3g}, R² {r_squared:.4f}) — "
+                "the model misses structure the replicated runs show is real; "
+                "do not rely on its surface predictions. Try a higher-order "
+                "model or more levels.")
+    if r_squared > 0.9:
+        return "Excellent fit — surface predictions are reliable."
+    if r_squared > 0.7:
+        return "Good fit — general trends are captured, some noise remains."
+    if r_squared > 0.5:
+        return "Moderate fit — use predictions directionally, not precisely."
+    return "Weak fit — consider adding center points or using a different design."
+
+
 def recommend(
     matrix: DesignMatrix,
     cfg: DOEConfig,
@@ -124,7 +186,7 @@ def recommend(
         # 2. RSM prediction — linear
         rsm_linear = fit_rsm(
             valid_runs, responses, matrix.factor_names, cfg.factors,
-            model_type="linear",
+            model_type="linear", direction=direction,
         )
         rsm_linear.response_name = resp.name
 
@@ -142,7 +204,7 @@ def recommend(
             try:
                 rsm_quad = fit_rsm(
                     valid_runs, responses, matrix.factor_names, cfg.factors,
-                    model_type="quadratic",
+                    model_type="quadratic", direction=direction,
                 )
                 rsm_quad.response_name = resp.name
 
@@ -219,15 +281,8 @@ def recommend(
             pass  # scipy not available
 
         # Model quality assessment
-        r2 = best_model.r_squared
-        if r2 > 0.9:
-            quality = "Excellent fit — surface predictions are reliable."
-        elif r2 > 0.7:
-            quality = "Good fit — general trends are captured, some noise remains."
-        elif r2 > 0.5:
-            quality = "Moderate fit — use predictions directionally, not precisely."
-        else:
-            quality = "Weak fit — consider adding center points or using a different design."
+        lof_p = lack_of_fit_p(best_model, valid_runs, responses, matrix.factor_names)
+        quality = model_quality(best_model.r_squared, lof_p)
         print(f"  Model quality: {quality}")
         print()
 

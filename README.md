@@ -340,9 +340,9 @@ doe optimize --config FILE [--results-dir DIR] [--response NAME] [--multi] [--st
 |------|-------------|
 | `--config` | Path to JSON config file (required) |
 | `--results-dir` | Override `out_directory` from config |
-| `--response` | Optimize for a specific response (default: all) |
-| `--multi` | Multi-objective optimization using Derringer-Suich desirability functions |
-| `--steepest` | Show steepest ascent/descent pathway for sequential experimentation |
+| `--response` | Optimize for a specific response (default: all); with `--steepest`, show only that response's path |
+| `--multi` | Multi-objective optimization using Derringer-Suich desirability functions (combines every response, so `--response` does not apply; it is ignored with a note) |
+| `--steepest` | Show steepest ascent (for a response to maximise) or descent (to minimise) pathway for sequential experimentation |
 | `--partial` | Analyze only completed runs |
 
 ### `predict` — The model's value at given settings, with an interval
