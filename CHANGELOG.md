@@ -5,6 +5,49 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] — 2026-12-14
+
+`config.json` is checked: unknown keys, factor types, adaptive settings and
+the shipped templates (shared_tools ticket DOE-020).
+
+### Added
+
+- An unknown key anywhere in the config is reported with the nearest known
+  key and ignored: `Warning: unknown key 'operaton' in settings (did you mean
+  'operation'?); it is ignored.` Keys beginning with `_` are comments;
+  `metadata` and `fixed_factors` are free-form. `--strict` on any command
+  that takes `--config` makes unknown keys an error.
+
+### Fixed
+
+- A misspelt key was dropped without a word and its default used:
+  `operaton` ran a full factorial, `optimise` maximised a response meant to
+  be minimised.
+- A factor's `type` was not checked, and anything but `continuous` or
+  `ordinal` acted as categorical. It must now be `continuous`, `ordinal` or
+  `categorical`. A factor with numeric levels and no `type` is an error
+  (it was categorical, so a central composite centre point of 15 between
+  levels 10 and 20 was coded as the level 20); `central_composite` and
+  `box_behnken` refuse a categorical factor. The short list form stays
+  categorical and warns when its levels are numeric.
+- `doe scaffold-config` wrote `"type": "numeric"`, which acted as
+  categorical, and listed every factor in `fixed_factors` too (a warning on
+  first use, and each value passed twice). It now writes `continuous`, an
+  empty `fixed_factors` with an example beside it, every settings key, and
+  `_options` hints that list every accepted value (types, dtype, role,
+  `split_plot`, all six adaptive strategies). It loads with no warnings.
+- Use cases 12 (job scheduler packing), 13 (compiler flags), 14 (cache
+  blocking) and 15 (distributed training) used `objective` instead of
+  `optimize`, so every response was maximised, and `fixed` instead of
+  `fixed_factors`, with `design`, `runner.command`, `runner.timeout` and
+  `settings.replicates`/`randomize`/`seed`, none of which is read. They use
+  the real keys now; their `sim.sh` accepts the fixed factors and no longer
+  calls gawk's `systime()`, which macOS awk lacks (every result came out
+  empty there), and their READMEs no longer name a `doe run` command.
+- An unknown `adaptive.strategy` ran `balanced`, and an unknown
+  `adaptive.response_name` used the first response; both are now errors,
+  at load time and in `plan_next_batch`.
+
 ## [0.6.2] — 2026-12-09
 
 Settings are decoded over a factor's whole range, as the fit coded them

@@ -526,6 +526,13 @@ def main() -> None:
                          "'adaptive_state_<NAME>.json' under cfg.out_directory. "
                          "Default state file persists across --session switches.")
 
+    # Every command that reads a config can be told to reject unknown keys.
+    for sub in subparsers.choices.values():
+        if "--config" in sub._option_string_actions:
+            sub.add_argument("--strict", action="store_true",
+                             help="Make an unknown key in the config an error, "
+                                  "not a warning")
+
     args = parser.parse_args()
 
     if args.version:
@@ -534,6 +541,9 @@ def main() -> None:
     if not args.command:
         parser.print_help()
         raise SystemExit(1)
+
+    import doe.config
+    doe.config.STRICT_KEYS = bool(getattr(args, "strict", False))
 
     try:
         _dispatch(args)
