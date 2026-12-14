@@ -448,7 +448,7 @@ The star points extend beyond the factorial range by a distance α (alpha). This
 
 **Weaknesses:**
 - Requires numeric factor levels (can't use categorical factors)
-- Star points go outside the factorial range — may be physically infeasible (e.g., temperature below freezing or pressure above equipment limits)
+- Star points go outside the factorial range — may be physically infeasible (e.g., temperature below freezing or pressure above equipment limits). `doe augment --type star_points` refuses a star point below 0 for a factor whose levels are all positive (below 1 for a whole-number one) unless you pass `--alpha face` or `--out-of-range clamp`
 - More runs than Box-Behnken for 3–4 factors
 
 **Tool usage:**
@@ -639,7 +639,7 @@ log_level             -64.5       45.2             4.7%
 
 **How to read this:**
 - **Effect:** How much the response changes when the factor goes from low to high. Positive = high level produces more. Negative = high level produces less.
-- **Std Error:** The uncertainty in the effect estimate. Smaller is better (means more precise).
+- **Std Error:** The standard error of the effect: the error standard deviation (from the ANOVA's error mean square, or Lenth's PSE in a saturated design) times √(1/n_low + 1/n_high). In a balanced two-level design every factor has the same number of runs at each level, so the Std Error is the same on every row. Smaller means more precise. A factor with three or more levels shows a dash: its "effect" is the range of its level means, which has no standard error.
 - **% Contribution:** How much of the total effect is attributable to this factor. Factors above ~80% cumulative are the "vital few."
 
 ### The Pareto Chart

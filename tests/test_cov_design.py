@@ -387,8 +387,8 @@ def test_augment_fold_over_multilevel_passthrough():
 
 
 def test_augment_star_points_mixed_factors():
-    """Lines 942-969: star-point augmentation across continuous, bad-continuous,
-    and categorical factors."""
+    """Star-point augmentation across continuous, bad-continuous, and
+    categorical factors: only A and B are starred, the rest held."""
     cfg = _cfg(
         [
             Factor("A", ["0", "10"], type="continuous"),   # numeric main + numeric "other"
@@ -399,9 +399,17 @@ def test_augment_star_points_mixed_factors():
         "full_factorial",
     )
     matrix = generate_design(cfg, seed=1)
-    augmented = augment_design(matrix, cfg, augment_type="star_points")
-    # Two continuous, numeric factors (A, B) each contribute 2 star points.
-    assert len(augmented.runs) == len(matrix.runs) + 4
+    augmented = augment_design(matrix, cfg, augment_type="star_points", alpha="face")
+    # Two continuous, numeric factors (A, B) each contribute 2 star points,
+    # and 2 centre runs share their block.
+    new = augmented.runs[len(matrix.runs):]
+    assert len(new) == 4 + 2
+    # The new block's run order is randomised (DOE-017).
+    assert sorted(r.factor_values["A"] for r in new) == ["0", "10", "5", "5", "5", "5"]
+    assert {r.factor_values["C"] for r in new} == {"a"}
+    assert {r.factor_values["D"] for r in new} == {"x"}
+    assert augmented.metadata["notes"] == ["C is not starred: held at a",
+                                           "D is not starred: held at x"]
 
 
 def test_augment_center_points_mixed_factors():

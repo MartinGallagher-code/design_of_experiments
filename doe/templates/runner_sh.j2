@@ -16,12 +16,23 @@ mkdir -p "$BASE_OUT"
 # --- Session: each invocation writes results into its own subdirectory ---
 TIMESTAMP=$(date +%Y%m%d-%H%M%S)
 {% if session_prefix -%}
-SESSION_NAME="{{ session_prefix }}-${TIMESTAMP}"
+SESSION_BASE="{{ session_prefix }}-${TIMESTAMP}"
 {%- else -%}
-SESSION_NAME="${TIMESTAMP}"
+SESSION_BASE="${TIMESTAMP}"
 {%- endif %}
+# Claim a directory no earlier invocation has: a second run within the same
+# second gets <name>-2, then <name>-3, ... (mkdir is atomic).
+SESSION_NAME="$SESSION_BASE"
+SESSION_N=1
+until mkdir "${BASE_OUT}/${SESSION_NAME}" 2>/dev/null; do
+  if [[ ! -e "${BASE_OUT}/${SESSION_NAME}" ]]; then
+    echo "Error: could not create ${BASE_OUT}/${SESSION_NAME}" >&2
+    exit 1
+  fi
+  SESSION_N=$((SESSION_N + 1))
+  SESSION_NAME="${SESSION_BASE}-${SESSION_N}"
+done
 OUT_DIRECTORY="${BASE_OUT}/${SESSION_NAME}"
-mkdir -p "$OUT_DIRECTORY"
 
 # Update the 'latest' symlink to point at this session.
 LATEST_LINK="${BASE_OUT}/latest"
