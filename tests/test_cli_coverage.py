@@ -414,7 +414,8 @@ def test_power_with_sigma(tmp_path, monkeypatch, capsys):
 def test_power_estimated_sigma(tmp_path, monkeypatch, capsys):
     out_dir = str(tmp_path / "results")
     cfg = _write_config(tmp_path, _config_dict(out_directory=out_dir))
-    noise = {1: 0.3, 2: -0.2, 3: -0.4, 4: 0.1}
+    # Not additive in any assignment of run IDs to cells (design order is random).
+    noise = {1: 0.3, 2: -0.2, 3: -0.4, 4: 0.9}
     _populate_results(cfg, out_dir, value_fn=lambda run: {
         "response": 10.0 + 2.0 * float(run.factor_values["A"]) + noise[run.run_id]})
     _run(monkeypatch, ["power", "--config", cfg, "--results-dir", out_dir])
