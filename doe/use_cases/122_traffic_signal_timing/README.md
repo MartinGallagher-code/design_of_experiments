@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are optimizing a four-way intersection during peak hour and need to determine which of six signal timing parameters -- green phase duration, cycle length, offset, pedestrian phase, left-turn phase, and sensor delay -- most strongly affect vehicle throughput and average wait time. Running real-world trials of all possible combinations would disrupt traffic for weeks. A Plackett-Burman screening design tests all six factors in just 12 signal plans, quickly revealing the two or three parameters worth fine-tuning in a follow-up optimization study.
+You are optimizing a four-way intersection during peak hour and need to determine which of six signal timing parameters -- green phase duration, cycle length, offset, pedestrian phase, left-turn phase, and sensor delay -- most strongly affect vehicle throughput and average wait time. Running real-world trials of all possible combinations would disrupt traffic for weeks. A Plackett-Burman screening design tests all six factors in just 8 signal plans, quickly revealing the two or three parameters worth fine-tuning in a follow-up optimization study.
 
 **This use case demonstrates:**
 - Plackett-Burman design
@@ -31,7 +31,7 @@ You are optimizing a four-way intersection during peak hour and need to determin
 
 ## Why Plackett-Burman?
 
-- A highly efficient screening design requiring only N+1 runs for N factors
+- A highly efficient screening design needing only the next multiple of 4 above N runs for N factors (8 runs for 4 to 7 factors)
 - Focuses on estimating main effects, making it perfect for an initial screening stage
 - Best when the goal is to quickly separate important factors from trivial ones
 - We have 6 factors in this experiment

@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are hand-sanding walnut to a 220-grit finish and need to screen five variables -- starting grit, number of grit progression steps, sanding pressure, passes per grit, and dust extraction -- to maximize surface quality while minimizing total sanding time. Testing all 32 combinations would consume an impractical amount of walnut stock and labor. A fractional factorial identifies which factors (e.g., starting grit vs. number of passes) dominate finish quality in half the runs, assuming higher-order interactions between sanding parameters are negligible.
+You are hand-sanding walnut to a 220-grit finish and need to screen five variables -- starting grit, number of grit progression steps, sanding pressure, passes per grit, and dust extraction -- to maximize surface quality while minimizing total sanding time. Testing all 32 combinations would consume an impractical amount of walnut stock and labor. A fractional factorial identifies which factors (e.g., starting grit vs. number of passes) dominate finish quality in a quarter of the runs (8 instead of 32), assuming higher-order interactions between sanding parameters are negligible.
 
 **This use case demonstrates:**
 - Fractional Factorial design

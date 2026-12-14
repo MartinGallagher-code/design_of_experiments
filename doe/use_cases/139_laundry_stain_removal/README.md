@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are optimizing a wash cycle for cotton garments with set-in stains and need to determine which of six laundry parameters -- water temperature, detergent dose, pre-soak time, agitation level, oxygen bleach amount, and spin speed -- most strongly affect stain removal while preserving fabric integrity. Testing all 64 combinations at two levels would burn through an impractical number of identically stained test swatches. A Plackett-Burman screening design identifies the critical wash settings in just 12 loads, separating the factors worth optimizing from those you can leave at default.
+You are optimizing a wash cycle for cotton garments with set-in stains and need to determine which of six laundry parameters -- water temperature, detergent dose, pre-soak time, agitation level, oxygen bleach amount, and spin speed -- most strongly affect stain removal while preserving fabric integrity. Testing all 64 combinations at two levels would burn through an impractical number of identically stained test swatches. A Plackett-Burman screening design identifies the critical wash settings in just 8 loads, separating the factors worth optimizing from those you can leave at default.
 
 **This use case demonstrates:**
 - Plackett-Burman design
@@ -31,7 +31,7 @@ You are optimizing a wash cycle for cotton garments with set-in stains and need 
 
 ## Why Plackett-Burman?
 
-- A highly efficient screening design requiring only N+1 runs for N factors
+- A highly efficient screening design needing only the next multiple of 4 above N runs for N factors (8 runs for 4 to 7 factors)
 - Focuses on estimating main effects, making it perfect for an initial screening stage
 - Best when the goal is to quickly separate important factors from trivial ones
 - We have 6 factors in this experiment

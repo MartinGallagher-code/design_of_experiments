@@ -53,6 +53,17 @@ This prints a recommendation (operation, run count, replicates, blocks,
 adaptive strategy) plus a config snippet you can paste straight into
 `config.json`.
 
+The run count is the number of runs `doe generate` builds for the snippet:
+the suggester builds each candidate design on placeholder factors and counts
+it. For a two-level screening design the resolution it reports comes from
+the built design's alias structure (a design that turns out to be the full
+factorial has no resolution to report). When even the smallest design for
+the goal needs more runs than `--budget`, the output says so. `--categorical`
+must be between 0 and `--factors`; with a response-surface goal the
+categorical factors are held in `fixed_factors` and the surface is fitted
+over the continuous ones. `doe init --factors ... --budget ... --goal ...`
+writes the same recommendation into a config.
+
 The decision tree behind it is the standard Box-Hunter-Hunter advice:
 
 | Goal              | Tight budget        | Comfortable budget        |

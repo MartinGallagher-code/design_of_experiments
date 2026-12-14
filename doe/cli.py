@@ -813,6 +813,11 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "suggest":
         from doe.suggest import suggest
+        if args.categorical < 0 or args.categorical > args.factors:
+            raise ValueError(
+                f"--categorical ({args.categorical}) must be between "
+                f"0 and --factors ({args.factors})."
+            )
         kinds = ["categorical"] * args.categorical + (
             ["continuous"] * (args.factors - args.categorical)
         )
@@ -829,8 +834,13 @@ def _dispatch(args: argparse.Namespace) -> None:
             print(f"  replicate_center : {recommendation.replicate_center}")
         if recommendation.min_resolution:
             print(f"  min_resolution   : {recommendation.min_resolution}")
+        if recommendation.lhs_samples:
+            print(f"  lhs_samples      : {recommendation.lhs_samples}")
         if recommendation.adaptive_strategy:
             print(f"  adaptive.strategy: {recommendation.adaptive_strategy}")
+        if recommendation.over_budget:
+            print(f"  budget           : {args.budget} (too small: "
+                  f"the design needs {recommendation.estimated_runs} runs)")
         for line in recommendation.rationale:
             print(f"  - {line}")
         for note in recommendation.notes:
@@ -847,6 +857,8 @@ def _dispatch(args: argparse.Namespace) -> None:
             snippet += f'      "replicate_center": {recommendation.replicate_center},\n'
         if recommendation.min_resolution:
             snippet += f'      "min_resolution": {recommendation.min_resolution},\n'
+        if recommendation.lhs_samples:
+            snippet += f'      "lhs_samples": {recommendation.lhs_samples},\n'
         snippet += '      ...\n    }'
         if recommendation.adaptive_strategy:
             snippet += (
@@ -1260,8 +1272,17 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
         cfg_dict = json.load(f)
 
     # Replace the sample factors with the requested mix.
-    cfg_dict["factors"] = _bootstrap_factors(args.factors, args.categorical)
+    factors = _bootstrap_factors(
+        args.factors, args.categorical, continuous_levels=rec.continuous_levels,
+    )
     cfg_dict["fixed_factors"] = {}
+    if rec.categorical_as_fixed:
+        # A numeric-only RSM: categorical factors are held at one level.
+        for fac in factors:
+            if fac["type"] == "categorical":
+                cfg_dict["fixed_factors"][fac["name"]] = "A"
+        factors = [fac for fac in factors if fac["type"] != "categorical"]
+    cfg_dict["factors"] = factors
     cfg_dict["responses"] = [
         {"name": f"response_{i + 1}",
          "optimize": "maximize" if i % 2 == 0 else "minimize"}
@@ -1274,6 +1295,8 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
         cfg_dict["settings"]["min_resolution"] = rec.min_resolution
     if rec.block_count > 1:
         cfg_dict["settings"]["block_count"] = rec.block_count
+    if rec.lhs_samples:
+        cfg_dict["settings"]["lhs_samples"] = rec.lhs_samples
     if rec.adaptive_strategy:
         cfg_dict["adaptive"] = {
             "strategy": rec.adaptive_strategy,
@@ -1305,7 +1328,13 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
     print(f"  factors   : {args.factors} ({args.categorical} categorical)")
     print(f"  responses : {args.responses}")
     print(f"  budget    : {args.budget}")
-    print(f"  operation : {rec.operation}  (~{rec.estimated_runs} runs)")
+    print(f"  operation : {rec.operation}  ({rec.estimated_runs} runs)")
+    if rec.over_budget:
+        print(f"  Warning: the design needs {rec.estimated_runs} runs, "
+              f"more than the budget of {args.budget}.")
+    if rec.categorical_as_fixed:
+        print("  Categorical factor(s) are held in fixed_factors for this "
+              "numeric-only response surface.")
     if rec.adaptive_strategy:
         print(f"  adaptive  : {rec.adaptive_strategy}")
     for line in rec.rationale:
@@ -1335,8 +1364,15 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
         print(f"  3. doe generate --config {config_path}")
 
 
-def _bootstrap_factors(n_total: int, n_categorical: int) -> list[dict[str, object]]:
-    """Generate placeholder factor entries for a bootstrapped config."""
+def _bootstrap_factors(
+    n_total: int, n_categorical: int, continuous_levels: int = 2,
+) -> list[dict[str, object]]:
+    """Generate placeholder factor entries for a bootstrapped config.
+
+    Continuous factors get ``[0, 1]``, or ``[0, 0.5, 1]`` when the
+    suggested design needs three levels (a 3-level full factorial).
+    """
+    cont_levels = ["0", "1"] if continuous_levels == 2 else ["0", "0.5", "1"]
     factors: list[dict[str, object]] = []
     for i in range(n_categorical):
         factors.append({
@@ -1351,7 +1387,7 @@ def _bootstrap_factors(n_total: int, n_categorical: int) -> list[dict[str, objec
             "name": f"factor_{i + 1}",
             "type": "continuous",
             "unit": "",
-            "levels": ["0", "1"],
+            "levels": list(cont_levels),
             "description": f"Continuous factor {i + 1} — replace [low, high]",
         })
     return factors
@@ -1471,7 +1507,7 @@ def _print_template_rationale(out_dir: str, info: _TemplateInfo) -> None:
     try:
         from doe.config import load_config
         from doe.design import generate_design
-        from doe.suggest import suggest
+        from doe.suggest import describe_design, suggest
     except Exception:
         return
 
@@ -1519,20 +1555,24 @@ def _print_template_rationale(out_dir: str, info: _TemplateInfo) -> None:
 
     print()
     print(f"  Inferred goal: {goal}")
+    print(f"  The configured design, '{op}':")
+    for line in describe_design(matrix):
+        print(f"    - {line}")
     if suggestion.operation == op:
         print(f"  Why '{op}'?")
     else:
+        # The suggester's reasoning is about its own pick, so it is printed
+        # under that design's name, never under the configured one.
         print(
             f"  Note: the suggester would have picked '{suggestion.operation}' "
             f"({suggestion.estimated_runs} runs) for "
             f"{n_factors} factor(s) with budget {actual_runs}, goal '{goal}'."
         )
-        print(f"  '{op}' rationale (as configured):")
+        print(f"  The suggester's reasoning for '{suggestion.operation}':")
     for line in suggestion.rationale:
         print(f"    - {line}")
-    if suggestion.notes:
-        for note in suggestion.notes:
-            print(f"    Note: {note}")
+    for note in suggestion.notes:
+        print(f"    Note: {note}")
 
 
 def _handle_record(matrix: DesignMatrix, cfg: DOEConfig, run_arg: str,

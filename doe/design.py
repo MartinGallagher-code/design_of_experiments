@@ -391,28 +391,29 @@ def _alias_score(coded_design: np.ndarray) -> float:
     return max(me_2fi, twofi)
 
 
-def _fractional_factorial(cfg: DOEConfig) -> list[ExperimentRun]:
-    try:
-        import pyDOE3
-    except ImportError:
-        raise ImportError(
-            "pyDOE3 is required for Fractional Factorial designs. "
-            "Install it with: pip install pyDOE3"
-        )
+def _fractional_factorial_matrix(
+    n_factors: int, min_res: int, max_runs: int | None = None,
+) -> np.ndarray | None:
+    """The coded matrix ``fractional_factorial`` builds for *n_factors*.
 
-    n_factors = len(cfg.factors)
+    With *max_runs*, the search stops as soon as the next candidate would
+    need more runs than that and returns ``None``: ``doe suggest`` uses this
+    to learn whether the design fits a budget without building a huge
+    fallback it would only discard.
+    """
+    import pyDOE3
     from itertools import combinations
 
-    factor_names = [f.name for f in cfg.factors]
-    min_res = max(0, int(getattr(cfg, "min_resolution", 0) or 0))
+    factor_names = [f"x{i}" for i in range(n_factors)]
 
     # Determine the smallest k whose run budget supports the user's
     # min_resolution (or just enough columns when min_resolution is 0).
     # We try increasing k and search generator combinations; the first
     # k that satisfies the resolution target wins.
     matrix = None
-    gen_string = ""
     for candidate_k in range(2, n_factors + 1):
+        if max_runs is not None and 2 ** candidate_k > max_runs:
+            return None
         # Need candidate_k + interactions >= n_factors columns
         n_interactions = sum(
             len(list(combinations(range(candidate_k), r)))
@@ -444,11 +445,31 @@ def _fractional_factorial(cfg: DOEConfig) -> list[ExperimentRun]:
             break
 
     if matrix is None:
+        if max_runs is not None and 2 ** n_factors > max_runs:
+            return None
         # min_resolution not achievable even with k = n_factors (full factorial).
         # Fall back to full factorial (the user gets Resolution >> requested).
         base_letters = [chr(ord('a') + i) for i in range(n_factors)]
         gen_string = " ".join(base_letters)
         matrix = pyDOE3.fracfact(gen_string)
+
+    return matrix
+
+
+def _fractional_factorial(cfg: DOEConfig) -> list[ExperimentRun]:
+    try:
+        import pyDOE3
+    except ImportError:
+        raise ImportError(
+            "pyDOE3 is required for Fractional Factorial designs. "
+            "Install it with: pip install pyDOE3"
+        )
+
+    n_factors = len(cfg.factors)
+    factor_names = [f.name for f in cfg.factors]
+    min_res = max(0, int(getattr(cfg, "min_resolution", 0) or 0))
+    matrix = _fractional_factorial_matrix(n_factors, min_res)
+    assert matrix is not None  # no max_runs, so a design always comes back
 
     # Compute alias structure
     try:

@@ -31,7 +31,7 @@ You are dialing in a CO2 laser cutter for 2mm sheet material and need to maximiz
 ## Why Definitive Screening?
 
 - A modern 3-level design that efficiently screens factors while detecting quadratic effects
-- Requires only 2k+1 runs for k factors, making it very efficient for 4--12 factors
+- Requires only 2k+1 runs for k factors (2k+3 when k is even), making it very efficient for 4--12 factors
 - Avoids confounding of main effects with two-factor interactions, unlike traditional screening designs
 - We have 5 factors in this experiment
 
