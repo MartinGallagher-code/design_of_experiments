@@ -4,10 +4,11 @@
 
 Reuses the quadratic RSM that ``analyze`` already fits as the surrogate;
 samples Saltelli's design over the surrogate to estimate first-order and
-total-order Sobol indices. This complements the existing ANOVA's
-``% contribution`` column — ANOVA partitions the *observed* response
-variance over discrete factor levels, while Sobol indices partition the
-*surrogate* response variance over the continuous factor space.
+total-order Sobol indices, which partition the *surrogate* response
+variance over the continuous factor space. They complement the ANOVA,
+whose sums of squares partition the *observed* response variance over
+discrete factor levels. (The main-effects table's ``% Contribution`` is
+neither: it is |effect| over the sum of every |effect|, a ranking by size.)
 
 Saltelli's algorithm uses two N×k input matrices A and B drawn from a
 quasi-random low-discrepancy sequence (Sobol sequence) and constructs

@@ -36,7 +36,7 @@ You are training a deep learning model and need to screen 5 hyperparameters to f
 - With 5 factors at 2 levels, full factorial = 32 runs
 - The fractional factorial doe builds here (Resolution III) uses only 8 runs
 - We're *screening* — we just need to know which factors have the largest effects
-- Some main effects are confounded with 2-factor interactions (the trade-off for fewer runs)
+- Every main effect is aliased with at least one two-factor interaction (the trade-off for fewer runs), so two-factor interactions must be negligible too
 - Follow-up experiments can focus on the important factors
 
 ## Running the Demo

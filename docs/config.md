@@ -133,6 +133,11 @@ varied factor twice.
 }
 ```
 
+Older configs may instead carry a top-level `static_settings` list of
+`"--key=value"` strings (`["--buffer_volume_ml=100"]`). It is still a
+known key and is read as `fixed_factors`, but only when there is no
+`fixed_factors`; when both are present, `static_settings` is ignored.
+
 ## `responses`
 
 ```json
@@ -191,8 +196,8 @@ Banned: attribute access, function calls, imports.
 | `lhs_samples`         | int    | `0` (auto)         | Latin hypercube: explicit sample count. |
 | `sweep_points`        | int    | `0` (auto)         | Linear/log sweep: explicit point count. |
 | `test_script`         | string | `""`               | Path to the script the runner calls. |
-| `out_directory`       | string | `"results"`        | Where `run_*.json` go. |
-| `processed_directory` | string | `out_directory`    | Where plots / CSVs go. |
+| `out_directory`       | string | `""`               | Where `run_*.json` go (and `design_matrix.json`). Left empty, `results` is used. |
+| `processed_directory` | string | `""`               | Where `analyze` writes its plots and `report.html`. Left empty, the results directory is used. |
 
 ### Split-plot designs (`split_plot`)
 
@@ -237,9 +242,9 @@ Optional. Required for `doe next-batch` to do anything useful.
 
 ```json
 "adaptive": {
-  "strategy":                 "bayesian",  // refine | explore | balanced | model_guided | bayesian | multi_objective
-  "batch_size":               4,
-  "response_name":            "yield",     // focus a single response (refine/explore only)
+  "strategy":                 "bayesian",  // refine (default) | explore | balanced | model_guided | bayesian | multi_objective
+  "batch_size":               4,           // default 4
+  "response_name":            "yield",     // the response to work on (every strategy but multi_objective); default: the first
   "stopping_effect_threshold": 0.0,
   "stopping_power_threshold":  0.0,
   "stopping_max_phases":      10

@@ -5,6 +5,53 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.5] — 2026-12-14
+
+The API and configuration docs match the code (shared_tools ticket DOE-025).
+
+### Fixed
+
+- `docs/api.md`: every example runs. `analyze` and `generate_report` take
+  the design matrix first (`analyze(matrix, cfg, results_dir=...)`); the
+  response-surface example reads its values from the result files instead
+  of a dict with `...` in it; the R² comes from `model_adequacy`, not the
+  ANOVA table; the deprecation example no longer uses an undefined
+  `@deprecated`. The examples run as one script from the page's own
+  `config.json`, and `tests/test_api_docs.py` runs them in CI.
+- `docs/api.md`: `doe.report` and `doe.runner` are in the list of stable
+  modules (the page showed `generate_report` as core, and every scaffolded
+  Python test script imports `doe.runner`); `RSMModel` is in `doe.rsm`; the
+  nonexistent `doe._internal` is gone.
+- `docs/config.md`: `out_directory` and `processed_directory` default to
+  `""`, which means `results` and the results directory; the adaptive
+  `response_name` is used by every strategy but `multi_objective`, not by
+  `refine` and `explore` only. README: `processed_directory` holds the plots
+  and `report.html`, not CSVs.
+- README and `docs/index.md`: 220 use cases, as `doe init --list` says, not
+  221. `doe init --template NAME --output-dir D` writes `D/NAME/` (README,
+  `docs/commands.md`, `--help`).
+- `docs/doe_fundamentals.md`: `analyze` has no `--seed`; it maps results to
+  runs through the `design_matrix.json` that `generate` saves. The %
+  Contribution is |effect| over the sum of every |effect|, not a share of
+  variance (also in `doe/sensitivity.py`'s docstring).
+- `doe scaffold-config`'s `_strategy_options` hint lists every strategy,
+  `model_guided`, `bayesian` and `multi_objective` included.
+- Use case READMEs: in the 23 resolution-III fractional factorials, the
+  "Why Fractional Factorial?" list no longer says only higher-order
+  interactions need be negligible: two-factor ones must be too
+  (`184_wool_felting`'s scenario said three-way and higher). `22` and `24`
+  no longer tell you to run the nonexistent `doe run`.
+- Brought up to date with 0.8.4 at merge: `docs/api.md` shows
+  `load_config(..., strict_keys=True)`, the `achieved_power` fields
+  `analyze` fills in, and `generate_report`'s keywords and return value,
+  and `tests/test_api_docs.py` runs them; `docs/config.md` documents the
+  legacy `static_settings` key and the `adaptive` defaults (`refine`,
+  `batch_size` 4), and the README's settings table points to it for the
+  keys it leaves out; the scenario lines of `173`, `205` and `246` and
+  `03`'s "Why Fractional Factorial?" list say two-factor interactions
+  must be negligible too, as every main effect of their resolution-III
+  designs is aliased with one.
+
 ## [0.8.4] — 2026-12-14
 
 Leftovers found while checking the documentation (shared_tools ticket
