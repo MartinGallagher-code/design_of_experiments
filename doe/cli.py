@@ -24,6 +24,7 @@ from doe.models import (
     DesignMatrix,
     DOEConfig,
     ExperimentRun,
+    LenthAnalysis,
     TrendReport,
 )
 
@@ -2046,6 +2047,30 @@ def _print_alias_structure(alias: AliasStructure) -> None:
     _section("Two-factor interactions", alias.two_factor_interactions)
 
 
+def _print_lenth(lenth: LenthAnalysis) -> None:
+    """Print the Lenth's-method effects table of a saturated design."""
+    print(
+        f"\n  Lenth's method on the {lenth.n_effects} effects: "
+        f"PSE = {lenth.pse:.4f}, df = m/3 = {lenth.df:.2f}"
+    )
+    if lenth.margin_of_error is not None and lenth.simultaneous_margin is not None:
+        print(
+            f"  Margin of error (95%) ME = {lenth.margin_of_error:.4f}, "
+            f"simultaneous SME = {lenth.simultaneous_margin:.4f}"
+        )
+    print(f"  {'Term':<23} {'Effect':>12} {'t (PSE)':>10} {'p-value':>10}  Verdict")
+    print("  " + "-" * 72)
+    for le in lenth.effects:
+        t_str = f"{le.t_ratio:.3f}" if le.t_ratio is not None else ""
+        p_str = f"{le.p_value:.4f}" if le.p_value is not None else ""
+        verdict = (
+            "active (> SME)" if le.simultaneously_active
+            else "active (> ME)" if le.active
+            else ""
+        )
+        print(f"  {le.term:<23} {le.effect:>12.4f} {t_str:>10} {p_str:>10}  {verdict}")
+
+
 def _print_report(report: AnalysisReport) -> None:
     if report.alias_structure:
         _print_alias_structure(report.alias_structure)
@@ -2055,7 +2080,8 @@ def _print_report(report: AnalysisReport) -> None:
         print(f"{'Factor':<20} {'Effect':>10} {'Std Error':>12} {'% Contribution':>16}")
         print("-" * 62)
         for e in analysis.effects:
-            print(f"{e.factor_name:<20} {e.main_effect:>10.4f} {e.std_error:>12.4f} {e.pct_contribution:>15.1f}%")
+            se_str = f"{e.std_error:.4f}" if e.std_error is not None else "—"
+            print(f"{e.factor_name:<20} {e.main_effect:>10.4f} {se_str:>12} {e.pct_contribution:>15.1f}%")
 
         if analysis.anova_table:
             anova = analysis.anova_table
@@ -2074,12 +2100,19 @@ def _print_report(report: AnalysisReport) -> None:
             if anova.pure_error_row:
                 pe = anova.pure_error_row
                 print(f"{pe.source:<25} {pe.df:>4} {pe.ss:>12.4f} {pe.ms:>12.4f}")
-            if anova.error_row:
+            # With replicates the Error row is the Pure Error row: print it
+            # once, so the printed SS add up to the Total.
+            if anova.error_row and anova.error_method != "replicates":
                 err = anova.error_row
                 print(f"{err.source:<25} {err.df:>4} {err.ss:>12.4f} {err.ms:>12.4f}")
             if anova.total_row:
                 tot = anova.total_row
                 print(f"{tot.source:<25} {tot.df:>4} {tot.ss:>12.4f} {tot.ms:>12.4f}")
+            if anova.aliased_terms:
+                print(
+                    "  Not separately estimable (aliased with terms above): "
+                    + ", ".join(anova.aliased_terms)
+                )
             if anova.error_method == "split_plot":
                 print(
                     "  Note: split-plot ANOVA — whole-plot factor is tested "
@@ -2087,9 +2120,13 @@ def _print_report(report: AnalysisReport) -> None:
                     "interactions are tested against subplot error."
                 )
             elif anova.error_method == "lenth":
-                print("  Note: Error estimated using Lenth's pseudo-standard-error (unreplicated design)")
+                print("  Note: saturated design — no residual degrees of freedom, so no F tests.")
+                if anova.lenth:
+                    _print_lenth(anova.lenth)
             elif anova.error_method == "replicates":
                 print("  Note: Error term is pure error (replicated runs).")
+                if not anova.lack_of_fit_row:
+                    print("        No lack-of-fit test: the model has a term for every distinct setting.")
                 if anova.lack_of_fit_row and anova.lack_of_fit_row.p_value is not None:
                     p = anova.lack_of_fit_row.p_value
                     if p < 0.05:

@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] — 2026-12-14
+
+The ANOVA adds up and its lack of fit is honest; saturated designs are
+judged by Lenth's method on the effects (shared_tools ticket DOE-011).
+
+### Fixed
+
+- The ANOVA built each factor's sum of squares from its level means, which
+  is right only for orthogonal two-level designs. On a central composite or
+  Box-Behnken design the factor rows summed past the total, the remainder
+  was clamped to 0, and Lack of Fit printed 0.0000, p=1.0000, "no
+  detectable lack of fit" whatever the data. The sums of squares are now
+  sequential (Type I) extra sums of squares from a least-squares fit, so the
+  rows, lack of fit and pure error add up to the total for any design. A
+  numeric factor run at three or more levels gets a linear and a quadratic
+  row (`A`, `A^2`), and interactions are formed for every pair of factors
+  with one main-effect column, so a CCD's table is the full quadratic
+  model's. On a CCD with a three-factor interaction in the response, lack of
+  fit is now p < 0.0001 instead of p = 1.
+- Lack of fit is the residual less pure error, never clamped to hide an
+  over-count. When the model has a term for every distinct setting there is
+  no lack-of-fit row, and the report says so. The Error row, which with
+  replicates is the pure error, is printed once.
+- A saturated design (no residual df, e.g. 7 factors in an 8-run
+  Plackett-Burman) got F tests against Lenth's PSE applied to the mean
+  squares, with df 9 of a total of 7, and 21 interaction rows copying the
+  aliased main effects. It now gets no F tests: each effect is listed with
+  Lenth's PSE, t ratio and p-value on m/3 df, against the margin of error
+  (ME) and simultaneous margin (SME), all computed on the effects. Terms
+  aliased with those before them are named in one line instead of printed
+  as tests. New `lenth_analysis()` in `doe.analysis`, and `lenth` and
+  `aliased_terms` on `AnovaTable`.
+- The Main Effects "Std Error" was sd(y)/sqrt(n), the same on every row.
+  It is now each effect's standard error: sigma * sqrt(1/n_low + 1/n_high),
+  with sigma from the ANOVA's error mean square (or Lenth's PSE in a
+  saturated design, or the pooled within-level SD when there is neither),
+  and the 95% CI uses the same SE. A factor with three or more levels,
+  whose "effect" is a range of means, shows a dash (`std_error` is None;
+  blank in `main_effects_*.csv`).
+
 ## [0.6.2] — 2026-12-09
 
 Settings are decoded over a factor's whole range, as the fit coded them
