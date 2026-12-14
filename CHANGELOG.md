@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.3] — 2026-12-14
+
+`record`, `status`, the exports and `calibrate` find the results directory
+the way `analyze` does (shared_tools ticket DOE-018).
+
+### Fixed
+
+- `doe record`, `status`, `export-worksheet` and `export-data` used the
+  config's `out_directory` as it stood. With no `out_directory`, `record`
+  failed with `Error: [Errno 2] No such file or directory: ''`, `status`
+  counted in the current directory and reported 0 runs done, and the
+  exports printed empty response cells with no error. None of them followed
+  the `latest` session link, so after a `--session` run `status` showed
+  Progress 0/8 while `analyze` read `<out>/latest`. All four now use
+  `--results-dir`, else `<out_directory>/latest` when it exists, else
+  `out_directory`, else `results`, as `analyze` does. `status` prints the
+  directory it counted in.
+- `doe export-data` reports missing results as `analyze` does: without
+  `--partial` it stops (exit 1) naming the missing runs and the directory it
+  looked in; with `--partial` it notes the missing runs on stderr, and stops
+  when no run has results. A corrupt `run_N.json` now says so, instead of
+  "invalid JSON in config file". `export-worksheet` still leaves missing
+  cells blank, as a worksheet should, and notes on stderr which runs have no
+  results yet. The exports print the "Using latest session" line on stderr,
+  clear of their CSV.
+- `doe calibrate` read the design from `out_directory`, not from the
+  `--observed` directory whose results it matched by run ID. It now reads
+  the design saved in the observed directory (every session holds a copy),
+  falling back to the results directory found as above.
+
+### Added
+
+- `--results-dir DIR` on `record`, `status`, `export-worksheet`,
+  `export-data` and `calibrate`. `calibrate --observed` is now optional and
+  defaults to that results directory.
+
 ## [0.7.2] — 2026-12-14
 
 `--seed` reaches the design on every command that offers it (shared_tools

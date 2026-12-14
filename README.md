@@ -414,18 +414,23 @@ Generates a self-contained HTML report with embedded plots, ANOVA tables, optimi
 
 ### `record` — Interactively record results
 ```
-doe record --config FILE --run N|all [--seed N]
+doe record --config FILE --run N|all [--seed N] [--results-dir DIR]
 ```
 
 ### `status` — Show experiment progress
 ```
-doe status --config FILE [--seed N]
+doe status --config FILE [--seed N] [--results-dir DIR]
 ```
 
 ### `export-worksheet` — Export design as printable worksheet
 ```
-doe export-worksheet --config FILE [--format csv|markdown] [--output FILE] [--seed N]
+doe export-worksheet --config FILE [--format csv|markdown] [--output FILE] [--seed N] [--results-dir DIR]
 ```
+
+`record`, `status`, `export-worksheet`, `export-data` and `calibrate` use the
+same results directory as `analyze`: `--results-dir` when given, else
+`<out_directory>/latest` when a `--session` run made it, else `out_directory`
+(or `results`).
 
 `record`, `status`, `export-worksheet`, `export-data`, `simulate` and `calibrate` read the design saved by `doe generate` (`design_matrix.json`). Their `--seed` is used only when that file is missing, to rebuild the design: give the seed you passed to `doe generate` and the run IDs match. With a saved design a seed is reported as ignored.
 

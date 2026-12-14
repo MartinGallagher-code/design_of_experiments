@@ -54,6 +54,27 @@ design, a seed given anyway is reported as ignored.
 | `doe record --run N` | Enter results for run N interactively. |
 | `doe status`  | Show which runs are complete, which are pending. |
 
+Every command that reads or writes results (`record`, `status`, `analyze`,
+`report`, `optimize`, `predict`, `power`, `sensitivity`, `export-worksheet`,
+`export-data`, `calibrate`) finds the results directory the same way:
+
+1. `--results-dir DIR` when given;
+2. otherwise `<out_directory>/latest` when that session link exists (a
+   `--session` run made it), with a `Using latest session: ...` line;
+3. otherwise `out_directory`, or `results` when the config sets none.
+
+`doe status` prints the directory it counted in (`Results: ...`), and
+`doe record` writes into it, so a session run is recorded and analysed in
+the same place. The exports print the session line on stderr, so it never
+lands in their CSV.
+
+`doe export-data` reports missing results as `doe analyze` does: without
+`--partial` it stops with the missing run IDs and the directory it looked
+in; with `--partial` it notes the missing runs on stderr and exports the
+rest, and stops when no run has results. `doe export-worksheet` is for
+filling in, so it leaves missing cells blank and notes on stderr which runs
+have no results yet.
+
 ## Analysis
 
 | Command        | What it does |
@@ -185,7 +206,7 @@ the runs cannot determine.
 | `doe next-batch` | Fit the surface / GP and propose the next batch. |
 | `doe compare --baseline DIR --candidate DIR` | Pairwise comparison: per-run delta + paired t / d, per-factor effect delta with sign-flip flag, intercept-shift vs slope-shift decomposition. |
 | `doe trend --sessions DIR1 DIR2 …` | Multi-session regression: per-session means + intercept / slope drift per session step. |
-| `doe calibrate --func sim:f --params name:lo:hi --observed DIR` | Fit free parameters in a parametric simulator to observed data. |
+| `doe calibrate --func sim:f --params name:lo:hi [--observed DIR]` | Fit free parameters in a parametric simulator to observed data. The design is read from the observed directory (a session carries its own copy); `--observed` defaults to the results directory found as above. |
 
 ## Sharing / browsing
 

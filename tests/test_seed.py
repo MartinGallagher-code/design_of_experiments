@@ -110,6 +110,9 @@ def test_export_worksheet_regenerates_with_the_seed(tmp_path, monkeypatch, capsy
 
 def test_export_data_regenerates_with_the_seed(tmp_path, monkeypatch, capsys):
     cfg = _config(tmp_path)
+    # DOE-018: --partial still stops when no run has results, so give run 1 one.
+    os.makedirs(tmp_path / "results")
+    (tmp_path / "results" / "run_1.json").write_text(json.dumps({"response": 1.0}))
     argv = ["export-data", "--config", cfg, "--partial", "--seed"]
     first = _run(monkeypatch, capsys, argv + ["7"]).out
     again = _run(monkeypatch, capsys, argv + ["7"]).out
@@ -218,7 +221,8 @@ def test_seed_with_a_saved_matrix_is_reported_ignored(tmp_path, monkeypatch, cap
     assert "ignored" not in res.out
     base = _run(monkeypatch, capsys, ["export-worksheet", "--config", cfg])
     assert res.out == base.out
-    assert base.err == ""
+    # DOE-018: the worksheet notes the runs with no results on stderr.
+    assert "ignored" not in base.err
 
 
 # ---------------------------------------------------------------------------
