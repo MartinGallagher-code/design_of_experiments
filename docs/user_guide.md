@@ -157,7 +157,10 @@ For each response, `analyze` reports:
   quadratic row (`A`, `A^2`). One of five error paths is chosen
   automatically: pooled / replicates (the residual split into lack of
   fit and pure error) / Lenth's method (saturated designs) / split-plot
-  (when `operation: split_plot`) / blocked. Replicate detection is
+  (when `operation: split_plot`, with two error terms and rows for the
+  two-factor interactions; see
+  [Split-plot designs](config.md#split-plot-designs-split_plot)) /
+  blocked. Replicate detection is
   block-aware so block variance can't double-count. A saturated design
   (no residual df, e.g. 7 factors in 8 runs) gets no F tests: each
   effect is listed with Lenth's PSE, t ratio and p-value on m/3 df and

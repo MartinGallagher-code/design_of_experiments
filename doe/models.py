@@ -239,6 +239,12 @@ class AchievedPowerEntry:
     n_levels: int
     power_at_delta: float       # power at the chosen delta
     mde_at_target: float        # minimum detectable effect at target_power
+    # Set when this factor is judged against another error term than the
+    # summary's residual: a split-plot design's whole-plot factor is tested
+    # against Whole-Plot Error, as in its ANOVA.
+    error_term: str = ""
+    error_ms: float = 0.0
+    error_df: int = 0
 
 
 @dataclass

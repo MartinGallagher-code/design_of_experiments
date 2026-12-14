@@ -102,6 +102,7 @@ def achieved_power(
     delta: float | None = None,
     target_power: float = 0.8,
     alpha: float = 0.05,
+    whole_plot: tuple[str, float, int] | None = None,
 ) -> AchievedPower | None:
     """Compute post-hoc power per factor and the minimum detectable effect.
 
@@ -112,6 +113,13 @@ def achieved_power(
     (``n_runs - 1 - sum(levels - 1)``) so no error df is ever invented.
     Returns ``None`` when that leaves no error degrees of freedom (a
     saturated design with no estimable error term).
+
+    ``whole_plot`` is ``(factor name, MS, df)`` of a split-plot design's
+    Whole-Plot Error.  That factor's power and MDE use it instead of the
+    residual, as its ANOVA F test does.  The whole-plot means are the
+    observations then (``n_plots`` of them, each with variance
+    ``MS_wp / runs_per_plot``), which gives the same non-centrality as
+    ``n_runs`` runs with variance ``MS_wp``.
     """
     n_runs = len(matrix.runs)
     df_error = min(int(df_error), main_effects_error_df(n_runs, factors))
@@ -124,6 +132,28 @@ def achieved_power(
     for f in factors:
         n_levels = len(f.levels)
         if n_levels < 2:
+            continue
+        if whole_plot is not None and f.name == whole_plot[0]:
+            wp_ms, wp_df = float(whole_plot[1]), int(whole_plot[2])
+            wp_sigma = wp_ms ** 0.5
+            if wp_df < 1:
+                # No whole-plot replication: the factor has no F test, so
+                # it has no power (an MS of 0 here is not a zero error).
+                wp_power, wp_mde = 0.0, float("inf")
+            else:
+                wp_power = power_for_factor(
+                    n_runs, n_levels, wp_df, chosen_delta, wp_sigma, alpha)
+                wp_mde = mde_for_factor(
+                    n_runs, n_levels, wp_df, wp_sigma, target_power, alpha)
+            entries.append(AchievedPowerEntry(
+                factor_name=f.name,
+                n_levels=n_levels,
+                power_at_delta=wp_power,
+                mde_at_target=wp_mde,
+                error_term="Whole-Plot Error",
+                error_ms=wp_ms,
+                error_df=wp_df,
+            ))
             continue
         p = power_for_factor(n_runs, n_levels, df_error, chosen_delta, sigma, alpha)
         mde = mde_for_factor(n_runs, n_levels, df_error, sigma, target_power, alpha)

@@ -4045,6 +4045,195 @@ class TestSplitPlot:
         # The error_row carries subplot error
         assert anova.error_row.source == "Subplot Error"
 
+    def test_achieved_power_uses_whole_plot_error_for_htc(self, tmp_path):
+        """The whole-plot factor's achieved power comes from Whole-Plot
+        Error, as its F test does; subplot factors use Subplot Error."""
+        import csv
+        import math
+
+        from doe.analysis import analyze
+        from doe.cli import _print_achieved_power
+        from doe.power import mde_for_factor, power_for_factor
+        from doe.report import _achieved_power_html
+        cfg = self._make_cfg(tmp_path, whole_plot_replicates=3)
+        matrix = generate_design(cfg, seed=1)
+        rd = Path(cfg.out_directory)
+        rd.mkdir(parents=True, exist_ok=True)
+        import random
+        rng = random.Random(3)
+        offset: dict[int, float] = {}
+        for run in matrix.runs:
+            offset.setdefault(run.whole_plot_id, rng.gauss(0, 3))
+            val = (2 * (run.factor_values["oven"] == "200")
+                   + 3 * float(run.factor_values["x"])
+                   + offset[run.whole_plot_id] + rng.gauss(0, 0.5))
+            (rd / f"run_{run.run_id}.json").write_text(json.dumps({"r": val}))
+        report = analyze(matrix, cfg, results_dir=str(rd), fit_rsm=False)
+        ra = report.results_by_response["r"]
+        wp = next(r for r in ra.anova_table.rows if r.source == "Whole-Plot Error")
+        ap = ra.achieved_power
+        assert ap is not None
+        assert ap.residual_ms == ra.anova_table.error_row.ms
+        by_name = {e.factor_name: e for e in ap.per_factor}
+        oven, x = by_name["oven"], by_name["x"]
+        assert (oven.error_term, oven.error_ms, oven.error_df) == (
+            "Whole-Plot Error", wp.ms, wp.df)
+        assert oven.power_at_delta == pytest.approx(power_for_factor(
+            24, 2, wp.df, ap.delta, math.sqrt(wp.ms)))
+        assert oven.mde_at_target == pytest.approx(mde_for_factor(
+            24, 2, wp.df, math.sqrt(wp.ms)))
+        assert x.error_term == ""
+        assert x.power_at_delta == pytest.approx(power_for_factor(
+            24, 2, ap.df_error, ap.delta, ap.sigma))
+        # Plot-to-plot noise is large, so the oven is far less certain.
+        assert oven.power_at_delta < 0.5 < x.power_at_delta
+
+        from doe.analysis import export_csv
+        out = tmp_path / "csv"
+        out.mkdir()
+        export_csv(report, str(out))
+        rows = list(csv.reader((out / "achieved_power_r.csv").open()))
+        assert rows[0][-1] == "error_term"
+        assert ["per_factor", "oven"] == rows[-3][:2]
+        assert rows[-3][-1] == "Whole-Plot Error"
+
+        html_out = _achieved_power_html(ap)
+        assert "oven is judged against Whole-Plot Error" in html_out
+        import io
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            _print_achieved_power(ap)
+        assert (f"oven is judged against Whole-Plot Error (MS = {wp.ms:.4f}, "
+                f"df = {wp.df})") in buf.getvalue()
+
+    def test_achieved_power_no_whole_plot_df(self, tmp_path):
+        """With no whole-plot replication the whole-plot factor has no F
+        test, so no power: an MS of 0 there is not a zero error."""
+        from doe.power import achieved_power
+        cfg = self._make_cfg(tmp_path, whole_plot_replicates=1)
+        matrix = generate_design(cfg, seed=1)
+        ap = achieved_power(matrix, cfg.factors, residual_ms=1.0, df_error=3,
+                            whole_plot=("oven", 0.0, 0))
+        assert ap is not None
+        oven = next(e for e in ap.per_factor if e.factor_name == "oven")
+        assert oven.power_at_delta == 0.0
+        assert oven.mde_at_target == float("inf")
+        assert oven.error_df == 0
+
+    # DOE-022 ---------------------------------------------------------------
+
+    @staticmethod
+    def _plot_sequence(matrix):
+        """Whole-plot ids in run order, one entry per whole plot."""
+        seq = []
+        for r in sorted(matrix.runs, key=lambda r: r.run_id):
+            if not seq or seq[-1] != r.whole_plot_id:
+                seq.append(r.whole_plot_id)
+        return seq
+
+    def test_whole_plot_order_randomised_and_repeatable(self, tmp_path):
+        cfg = self._make_cfg(tmp_path, whole_plot_replicates=2)
+        orders = set()
+        for seed in range(20):
+            a = generate_design(cfg, seed=seed)
+            b = generate_design(cfg, seed=seed)
+            # Same seed, same order (whole plots and subplots).
+            assert [(r.run_id, r.whole_plot_id, r.factor_values) for r in a.runs] == \
+                [(r.run_id, r.whole_plot_id, r.factor_values) for r in b.runs]
+            seq = self._plot_sequence(a)
+            # The runs of a whole plot stay together: each plot appears once.
+            assert sorted(seq) == [1, 2, 3, 4]
+            orders.add(tuple(seq))
+        # Whole plots are shuffled: not always 1, 2, 3, 4 (all "100" first).
+        assert len(orders) > 1
+
+    def test_subplot_order_randomised_within_whole_plot(self, tmp_path):
+        cfg = self._make_cfg(tmp_path, whole_plot_replicates=1)
+        inner = set()
+        for seed in range(20):
+            m = generate_design(cfg, seed=seed)
+            plot1 = [r for r in sorted(m.runs, key=lambda r: r.run_id)
+                     if r.whole_plot_id == 1]
+            inner.add(tuple((r.factor_values["x"], r.factor_values["y"]) for r in plot1))
+        assert len(inner) > 1
+
+    def test_whole_plot_ids_unique_across_blocks(self, tmp_path):
+        cfg = self._make_cfg(tmp_path, whole_plot_replicates=2)
+        cfg.block_count = 2
+        m = generate_design(cfg, seed=3)
+        blocks_of = {}
+        for r in m.runs:
+            blocks_of.setdefault(r.whole_plot_id, set()).add(r.block_id)
+        # 2 blocks x 4 whole plots = 8 distinct ids, each in one block only.
+        assert sorted(blocks_of) == list(range(1, 9))
+        assert all(len(b) == 1 for b in blocks_of.values())
+        # Blocks still run in order, whole plots shuffled inside each.
+        ordered = sorted(m.runs, key=lambda r: r.run_id)
+        assert [r.block_id for r in ordered] == sorted(r.block_id for r in ordered)
+
+    def test_anova_subplot_interactions_known_example(self, tmp_path):
+        """y = 10 + 3w + a + 2ab + d_plot + 0.5*rep*a, all coded +-1, n = 16.
+
+        Hand values: SS_w = 16*3^2 = 144. Whole-plot error comes from the
+        plot offsets (+-0.5 under one oven, +-1 under the other): 4*0.25*2
+        + 4*1*2 = 10 on 4 - 1 - 1 = 2 df. SS_a = 16*1^2 = 16 and SS_ab =
+        16*2^2 = 64. rep*a varies within whole plots and is in no model
+        term, so it is the subplot error: 16*0.5^2 = 4 on 15 - 3 - 5 = 7
+        df (five subplot-stratum terms: x, y, oven*x, oven*y, x*y).
+        Before DOE-022, x*y had no row and Subplot Error was 68 on 8 df."""
+        from doe.analysis import _compute_split_plot_anova
+        cfg = self._make_cfg(tmp_path, whole_plot_replicates=2)
+        m = generate_design(cfg, seed=5)
+        responses = {}
+        for r in m.runs:
+            w = 1.0 if r.factor_values["oven"] == "200" else -1.0
+            a = float(r.factor_values["x"])
+            b = float(r.factor_values["y"])
+            # Plot ids are assigned before shuffling: odd = 1st replicate.
+            rep = 1.0 if r.whole_plot_id % 2 else -1.0
+            d = (0.5 if w < 0 else 1.0) * rep
+            responses[r.run_id] = 10 + 3 * w + a + 2 * a * b + d + 0.5 * rep * a
+        t = _compute_split_plot_anova(m.runs, responses, ["oven", "x", "y"], cfg.factors)
+        got = {row.source: (row.df, round(row.ss, 9)) for row in t.rows}
+        assert got == {
+            "oven (whole-plot)": (1, 144.0),
+            "Whole-Plot Error": (2, 10.0),
+            "x": (1, 16.0),
+            "y": (1, 0.0),
+            "oven*x": (1, 0.0),
+            "oven*y": (1, 0.0),
+            "x*y": (1, 64.0),
+        }
+        assert (t.error_row.df, round(t.error_row.ss, 9)) == (7, 4.0)
+        assert (t.total_row.df, round(t.total_row.ss, 9)) == (15, 238.0)
+        # x*y is tested against Subplot Error (MS 4/7), not pooled into it.
+        xy = next(row for row in t.rows if row.source == "x*y")
+        assert xy.f_value == pytest.approx(64 / (4 / 7))
+        assert xy.p_value is not None and xy.p_value < 1e-4
+
+    def test_anova_keeps_whole_plots_of_old_blocked_designs_apart(self, tmp_path):
+        """A design written before DOE-022 reuses ids 1..k in every block;
+        the analysis keys whole plots by (block, id) so they are not merged."""
+        from doe.analysis import _compute_split_plot_anova
+        from doe.models import ExperimentRun
+        cfg = self._make_cfg(tmp_path, whole_plot_replicates=1)
+        runs = []
+        rid = 1
+        for block in (1, 2):
+            for wp, oven in ((1, "100"), (2, "200")):
+                for x in ("-1", "1"):
+                    for y in ("-1", "1"):
+                        runs.append(ExperimentRun(
+                            run_id=rid, block_id=block, whole_plot_id=wp,
+                            factor_values={"oven": oven, "x": x, "y": y}))
+                        rid += 1
+        responses = {r.run_id: float(r.run_id % 5) for r in runs}
+        t = _compute_split_plot_anova(runs, responses, ["oven", "x", "y"], cfg.factors)
+        wp_err = next(row for row in t.rows if row.source == "Whole-Plot Error")
+        # 4 whole plots: 3 df, 1 for oven, 2 for whole-plot error.
+        assert wp_err.df == 2
+
 
 class TestTrendHtml:
     """Tests for the doe trend HTML output."""

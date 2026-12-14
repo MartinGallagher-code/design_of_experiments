@@ -5,6 +5,45 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] — 2026-12-14
+
+Split-plot designs are randomised at both levels and analysed with every
+two-factor interaction (shared_tools ticket DOE-022).
+
+### Fixed
+
+- `doe generate` with `operation: split_plot` never shuffled the whole
+  plots: every seed ran all the whole plots of the first level of the
+  hard-to-change factor (all `ext4` plots), then all of the next (`xfs`).
+  The order of the whole plots is now shuffled with the seed, as well as
+  the order of the runs inside each whole plot; the runs of one whole plot
+  still stay together, and with more than one block the shuffling happens
+  inside each block.
+- With `block_count` above 1, every block reused whole-plot ids 1..k, so
+  the analysis merged whole plots from different blocks into one and gave
+  Whole-Plot Error too few degrees of freedom. Ids are now unique across
+  blocks (block 2 of a 4-plot design has plots 5 to 8), and the analysis
+  keys a whole plot by its block and id, so a design written by 0.6.2 is
+  analysed correctly too.
+- The split-plot ANOVA had no rows for interactions between subplot
+  factors, so their sums of squares and degrees of freedom went into
+  Subplot Error and weakened every subplot test. On a two-oven design
+  with subplot factors x and y and a true x*y effect (SS 64), Subplot
+  Error was 68 on 8 df; it is now 4 on 7 df, with an `x*y` row. The table
+  has a row for every two-factor interaction (whole-plot x subplot and
+  subplot x subplot); interactions of three or more factors are pooled
+  into Subplot Error.
+- Achieved Power judged a split-plot design's whole-plot factor against
+  Subplot Error, the error of the subplot factors, so with the subplot
+  interactions now taken out of that error it looked even surer. It now
+  uses Whole-Plot Error, as the factor's F test does: on a design with 3
+  whole plots per oven level and plot-to-plot noise (Whole-Plot Error MS
+  19.0 on 4 df, Subplot Error 0.15 on 13 df) the oven's power at 2σ is
+  0.06, not 0.99. A note under the table (console and HTML) names that
+  error's MS and df, and `achieved_power_<response>.csv` has a new
+  `error_term` column. With no whole-plot replication the factor shows
+  power 0 and an infinite MDE.
+
 ## [0.8.0] — 2026-12-14
 
 Constraints apply to every command that proposes runs, and may name fixed

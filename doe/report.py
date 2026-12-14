@@ -1023,6 +1023,13 @@ def _achieved_power_html(ap: AchievedPower | None) -> str:
             f'<td class="mono">{mde_str}</td>'
             f'</tr>\n'
         )
+    for entry in ap.per_factor:
+        if entry.error_term:
+            summary += (
+                f'  <p class="muted">{html.escape(entry.factor_name)} is judged '
+                f'against {html.escape(entry.error_term)} (MS = {entry.error_ms:.4f}, '
+                f'df = {entry.error_df}), as in the ANOVA.</p>\n'
+            )
     return (
         '  <h3>Achieved Power</h3>\n'
         f'{summary}'

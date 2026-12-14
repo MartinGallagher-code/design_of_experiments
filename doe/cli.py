@@ -2236,6 +2236,10 @@ def _print_achieved_power(ap: AchievedPower, header_prefix: str = "Achieved Powe
         mde_str = "inf" if entry.mde_at_target == float("inf") else f"{entry.mde_at_target:.4f}"
         print(f"  {entry.factor_name:<24} {entry.n_levels:>6} "
               f"{entry.power_at_delta:>14.3f} {mde_str:>14}")
+    for e in ap.per_factor:
+        if e.error_term:
+            print(f"  Note: {e.factor_name} is judged against {e.error_term} "
+                  f"(MS = {e.error_ms:.4f}, df = {e.error_df}), as in the ANOVA.")
     if any(e.power_at_delta < 0.8 for e in ap.per_factor):
         print("  Note: power < 0.80 for some factors at the chosen delta.")
 
