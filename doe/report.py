@@ -23,18 +23,45 @@ from .models import (
     LenthAnalysis,
 )
 from .analysis import analyze, _load_all_results, _compute_main_effects
-from .optimize import lack_of_fit_p, model_quality, quadratic_column_count
+from .mixture import is_mixture_operation
+from .models import ExperimentRun
+from .optimize import (
+    lack_of_fit_p, mixture_optimum, model_quality, quadratic_column_count,
+    scheffe_lack_of_fit_p,
+)
 from .rsm import fit_rsm
 
 
-class _OptimizationRecord(TypedDict):
-    """Structured optimization result for a single response."""
+class _MixtureRecord(TypedDict):
+    """A mixture response's Scheffé model and its optimum on the simplex
+    (``optimize.mixture_optimum``). ``fitted`` is False when no model could
+    be fitted, and the other fields are then empty."""
+    fitted: bool
+    model_form: str
+    saturated: bool
+    r2: float
+    adj_r2: float
+    coefficients: list[tuple[str, float]]
+    settings: dict[str, float]
+    proportions: dict[str, float]
+    predicted_value: float
+    quality: str
+
+
+class _OptimizationBase(TypedDict):
+    """What every response's optimization record has."""
     response_name: str
     direction: str
     unit: str
     best_run_id: int
     best_settings: dict[str, str]
     best_value: float
+    mixture: _MixtureRecord | None   # set for a mixture design, None otherwise
+
+
+class _OptimizationRecord(_OptimizationBase, total=False):
+    """Structured optimization result for a single response. The response
+    surface fields are absent for a mixture, which has ``mixture`` instead."""
     linear_r2: float
     linear_adj_r2: float
     linear_coeffs: dict[str, float]
@@ -107,7 +134,10 @@ def generate_report(
     # --- Collect RSM surface plot images ---
     rsm_images: dict[str, list[tuple[str, str]]] = {}  # resp_name -> [(label, data_uri)]
     processed_dir = cfg.processed_directory or results_dir_resolved
-    if not no_plots and os.path.isdir(processed_dir):
+    # None for a mixture (analyze draws none), so an older run's files left
+    # in the directory are not shown either.
+    if (not no_plots and os.path.isdir(processed_dir)
+            and not is_mixture_operation(cfg.operation)):
         import glob as _glob
         for resp in cfg.responses:
             safe = resp.name.replace("/", "_").replace(" ", "_")
@@ -321,6 +351,19 @@ def _run_optimization(
         best_settings = {fname: best_run.factor_values[fname] for fname in matrix.factor_names}
         best_value = responses[best_run.run_id]
 
+        if is_mixture_operation(cfg.operation):
+            results.append({
+                "response_name": resp.name,
+                "direction": direction,
+                "unit": resp.unit or "",
+                "best_run_id": best_run.run_id,
+                "best_settings": best_settings,
+                "best_value": best_value,
+                "mixture": _mixture_record(valid_runs, responses, matrix, cfg,
+                                           resp.name, direction),
+            })
+            continue
+
         # RSM models
         rsm_linear = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors,
                              model_type="linear", direction=direction)
@@ -352,6 +395,7 @@ def _run_optimization(
             "best_run_id": best_run.run_id,
             "best_settings": best_settings,
             "best_value": best_value,
+            "mixture": None,
             "linear_r2": rsm_linear.r_squared,
             "linear_adj_r2": rsm_linear.adj_r_squared,
             "linear_coeffs": rsm_linear.coefficients,
@@ -366,6 +410,81 @@ def _run_optimization(
         })
 
     return results
+
+
+def _mixture_record(
+    valid_runs: list[ExperimentRun],
+    responses: dict[int, float],
+    matrix: DesignMatrix,
+    cfg: DOEConfig,
+    response_name: str,
+    direction: str,
+) -> _MixtureRecord:
+    """The Scheffé model and simplex optimum ``doe optimize`` reports."""
+    found = mixture_optimum(valid_runs, responses, matrix.factor_names, cfg.factors,
+                            response_name, direction)
+    if found is None:
+        return {"fitted": False, "model_form": "", "saturated": False,
+                "r2": float("nan"), "adj_r2": float("nan"), "coefficients": [],
+                "settings": {}, "proportions": {}, "predicted_value": float("nan"),
+                "quality": ""}
+    model, opt = found
+    saturated = model.n_observations <= model.n_parameters
+    return {
+        "fitted": True,
+        "model_form": model.model_form,
+        "saturated": saturated,
+        "r2": model.r_squared,
+        "adj_r2": model.adj_r_squared,
+        "coefficients": [(t.label, t.coefficient) for t in model.terms],
+        "settings": opt.settings,
+        "proportions": dict(zip(model.component_names, opt.proportions)),
+        "predicted_value": opt.predicted_value,
+        "quality": "" if saturated else model_quality(
+            model.r_squared,
+            scheffe_lack_of_fit_p(model, valid_runs, responses, matrix.factor_names)),
+    }
+
+
+def _mixture_optimization_html(mix: _MixtureRecord) -> str:
+    """The Scheffé model and its simplex optimum, for a mixture response."""
+    if not mix["fitted"]:
+        return ('  <p class="muted">No Scheff&eacute; model could be fitted to these '
+                'runs, so there is no predicted optimum.</p>\n')
+    if mix["saturated"]:
+        fit = "saturated: no run is left to judge the fit"
+    else:
+        fit = f'R&sup2; = {mix["r2"]:.4f}, Adj R&sup2; = {mix["adj_r2"]:.4f}'
+    coeff_rows = "".join(
+        f'      <tr><td>{html.escape(label)}</td><td class="mono">'
+        f'{"+" if coef >= 0 else ""}{coef:.4f}</td></tr>\n'
+        for label, coef in mix["coefficients"]
+    )
+    opt_rows = "".join(
+        f'      <tr><td>{html.escape(name)}</td><td class="mono">{value:.6g} '
+        f'(proportion {mix["proportions"][name]:.4f})</td></tr>\n'
+        for name, value in mix["settings"].items()
+    )
+    quality = (f'  <p class="muted">{html.escape(mix["quality"])}</p>\n'
+               if mix["quality"] else "")
+    return (
+        f'  <h3>Scheff&eacute; Model ({html.escape(mix["model_form"])}, {fit})</h3>\n'
+        f'  <table class="data-table">\n'
+        f'    <thead><tr><th>Term</th><th>Coefficient</th></tr></thead>\n'
+        f'    <tbody>\n'
+        f'{coeff_rows}'
+        f'    </tbody>\n'
+        f'  </table>\n'
+        f'  <h3>Mixture Optimum</h3>\n'
+        f'  <p class="muted">Searched over the simplex: every component &ge; 0, '
+        f'proportions adding to 1.</p>\n'
+        f'  <table class="info-table">\n'
+        f'{opt_rows}'
+        f'      <tr><td><strong>Predicted Value</strong></td><td class="mono"><strong>'
+        f'{mix["predicted_value"]:.4f}</strong></td></tr>\n'
+        f'  </table>\n'
+        f'{quality}'
+    )
 
 
 def _build_optimization(opt_data: list[_OptimizationRecord], cfg: DOEConfig) -> str:
@@ -390,6 +509,19 @@ def _build_optimization(opt_data: list[_OptimizationRecord], cfg: DOEConfig) -> 
             f'      <tr><td><strong>Value</strong></td><td class="mono"><strong>{opt["best_value"]:.4f}</strong></td></tr>\n'
             f'  </table>\n'
         )
+
+        mixture = opt["mixture"]
+        if mixture is not None:
+            sections.append(
+                f'<details open id="optimization-{_anchor_id(opt["response_name"])}">\n'
+                f'  <summary><h2>Optimization: {safe_name}{unit} ({direction})</h2></summary>\n'
+                f'  <div class="section-body">\n'
+                f'{best_html}'
+                f'{_mixture_optimization_html(mixture)}'
+                f'  </div>\n'
+                f'</details>\n'
+            )
+            continue
 
         # RSM model coefficients (best model)
         coeffs = opt["quad_coeffs"] if opt["best_model_label"] == "quadratic" and opt["quad_coeffs"] is not None else opt["linear_coeffs"]

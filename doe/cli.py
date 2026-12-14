@@ -1062,7 +1062,12 @@ def _print_no_results(cfg: DOEConfig, matrix: DesignMatrix,
 
 def _run_optimize(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace) -> None:
     """Run the optimize subcommand (steepest, multi, or single-response)."""
-    if args.steepest:
+    from doe.mixture import is_mixture_operation
+    if args.steepest and is_mixture_operation(cfg.operation):
+        print("Steepest ascent is not defined for a mixture design: its components "
+              "add to 1, so none can move alone along a path. 'doe optimize' "
+              "(without --steepest) searches the simplex instead.")
+    elif args.steepest:
         from doe.analysis import _load_all_results, _coerce_response_value
         from doe.rsm import fit_rsm, steepest_ascent as _steepest
         targets = list(cfg.responses)
@@ -1161,7 +1166,8 @@ def _run_predict(args: argparse.Namespace) -> int:
         if not values:
             raise PredictError(f"no run in '{results_dir}' has a value for '{response}'")
         valid_runs = [r for r in matrix.runs if r.run_id in values]
-        predictor = Predictor(valid_runs, values, matrix.factor_names, cfg.factors)
+        predictor = Predictor(valid_runs, values, matrix.factor_names, cfg.factors,
+                              operation=cfg.operation)
         predictions = [predictor.predict(point, args.interval) for point in request.points]
     except json.JSONDecodeError as e:
         print(f"Error: invalid JSON in config file: {e}", file=sys.stderr)

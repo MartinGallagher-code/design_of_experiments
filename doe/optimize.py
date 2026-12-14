@@ -9,6 +9,10 @@ from typing import Any, cast
 from .levels import format_level, is_whole_number
 from .models import DesignMatrix, DOEConfig, ExperimentRun, Factor
 from .analysis import _load_all_results, _compute_main_effects
+from .mixture import (
+    ScheffeModel, SimplexOptimum, component_span, fit_scheffe,
+    is_mixture_operation, optimize_on_simplex, scheffe_form, scheffe_row,
+)
 from .rsm import RSMModel, _build_design_matrix, _factor_range, fit_rsm
 
 
@@ -89,21 +93,53 @@ def lack_of_fit_p(
     than the model has terms (df_lof = 0), or when the replicates agree
     exactly (SS_pe = 0).
     """
-    from scipy.stats import f as f_dist
-
     if model.diagnostics is None:
         return None
+    ss_res = sum(r ** 2 for r in model.diagnostics.residuals)
+    return _lack_of_fit_p(ss_res, len(model.coefficients), valid_runs,
+                          responses, factor_names)
+
+
+def scheffe_lack_of_fit_p(
+    model: ScheffeModel,
+    valid_runs: list[ExperimentRun],
+    responses: dict[int, float],
+    factor_names: list[str],
+) -> float | None:
+    """``lack_of_fit_p`` for a Scheffé mixture model (``mixture_optimum``)."""
+    import numpy as np
+
+    coefs = np.array([t.coefficient for t in model.terms])
+    ss_res = 0.0
+    for run in valid_runs:
+        x = [float(run.factor_values[name]) for name in factor_names]
+        resid = responses[run.run_id] - float(scheffe_row(x, model.model_form) @ coefs)
+        ss_res += resid ** 2
+    return _lack_of_fit_p(ss_res, len(model.terms), valid_runs, responses,
+                          factor_names)
+
+
+def _lack_of_fit_p(
+    ss_res: float,
+    n_terms: int,
+    valid_runs: list[ExperimentRun],
+    responses: dict[int, float],
+    factor_names: list[str],
+) -> float | None:
+    """The lack-of-fit F test's p-value for a fit with residual sum of
+    squares *ss_res* and *n_terms* terms (see ``lack_of_fit_p``)."""
+    from scipy.stats import f as f_dist
+
     groups: dict[tuple[str, ...], list[float]] = {}
     for run in valid_runs:
         key = tuple(run.factor_values[name] for name in factor_names)
         groups.setdefault(key, []).append(responses[run.run_id])
     df_pe = len(valid_runs) - len(groups)
-    df_lof = len(groups) - len(model.coefficients)
+    df_lof = len(groups) - n_terms
     ss_pe = sum(sum((v - sum(vals) / len(vals)) ** 2 for v in vals)
                 for vals in groups.values())
     if df_pe <= 0 or df_lof <= 0 or ss_pe <= 0:
         return None
-    ss_res = sum(r ** 2 for r in model.diagnostics.residuals)
     ss_lof = max(0.0, ss_res - ss_pe)
     f_value = (ss_lof / df_lof) / (ss_pe / df_pe)
     return float(f_dist.sf(f_value, df_lof, df_pe))
@@ -182,6 +218,10 @@ def recommend(
             print(f"  {fname} = {best_run.factor_values[fname]}")
         print(f"  Value: {responses[best_run.run_id]}")
         print()
+
+        if is_mixture_operation(cfg.operation):
+            _recommend_mixture(valid_runs, responses, matrix.factor_names, cfg, resp.name, direction)
+            continue
 
         # 2. RSM prediction — linear
         rsm_linear = fit_rsm(
@@ -300,6 +340,76 @@ def recommend(
         print()
 
 
+def mixture_optimum(
+    valid_runs: list[ExperimentRun],
+    responses: dict[int, float],
+    factor_names: list[str],
+    factors: list[Factor],
+    response_name: str,
+    direction: str,
+) -> tuple[ScheffeModel, SimplexOptimum] | None:
+    """The Scheffé model of a mixture response and its best point on the
+    simplex (``optimize_on_simplex``), or None when no model can be fitted.
+
+    The form is ``scheffe_form``'s, as ``doe analyze`` and ``doe predict``
+    fit it. ``doe optimize`` and the HTML report both report from this.
+    """
+    form = scheffe_form(len(factor_names), len(valid_runs))
+    model = fit_scheffe(valid_runs, responses, factor_names,
+                        response_name=response_name, model_form=form)
+    if model is None or not model.terms:
+        return None
+    factor_map = {f.name: f for f in factors}
+    return model, optimize_on_simplex(model, [factor_map[n] for n in factor_names], direction)
+
+
+def _recommend_mixture(
+    valid_runs: list[ExperimentRun],
+    responses: dict[int, float],
+    factor_names: list[str],
+    cfg: DOEConfig,
+    response_name: str,
+    direction: str,
+) -> None:
+    """The optimum of a mixture design: the Scheffé model's best point on the
+    simplex, where every component is >= 0 and the proportions add to 1.
+
+    An ordinary response surface has an intercept the components' sum makes
+    redundant, and its optimiser searches the box of the components' ranges,
+    where almost no point is a mixture; so neither is used here.
+    """
+    found = mixture_optimum(valid_runs, responses, factor_names, cfg.factors,
+                            response_name, direction)
+    if found is None:
+        print("  No Scheffé model could be fitted to these runs, so there is no "
+              "predicted optimum.")
+        print()
+        return
+    model, opt = found
+    form = model.model_form
+    if model.n_observations > model.n_parameters:
+        print(f"Scheffé model ({form}, R² = {model.r_squared:.4f}, "
+              f"Adj R² = {model.adj_r_squared:.4f}):")
+    else:
+        print(f"Scheffé model ({form}, saturated: no run is left to judge the fit):")
+    print("  Coefficients:")
+    for term in model.terms:
+        sign = "+" if term.coefficient >= 0 else ""
+        print(f"    {term.label:30s} {sign}{term.coefficient:.4f}")
+    print()
+
+    print(f"  Mixture optimum (Scheffé {form} model, searched over the simplex: "
+          f"every component >= 0, proportions adding to 1):")
+    for fname, share in zip(factor_names, opt.proportions):
+        print(f"    {fname} = {opt.settings[fname]:.6g}   (proportion {share:.4f})")
+    print(f"    Predicted value: {opt.predicted_value:.4f}")
+    print()
+    if model.n_observations > model.n_parameters:
+        lof_p = scheffe_lack_of_fit_p(model, valid_runs, responses, factor_names)
+        print(f"  Model quality: {model_quality(model.r_squared, lof_p)}")
+        print()
+
+
 def _grid_ends(factor: Factor) -> tuple[float, float]:
     """The two ends of the ``--multi`` grid for a numeric factor.
 
@@ -338,6 +448,10 @@ def multi_objective(
     if len(cfg.responses) < 2:
         print("Multi-objective optimization requires at least 2 responses.")
         print("Use 'doe optimize' without --multi for single-response optimization.")
+        return
+
+    if is_mixture_operation(cfg.operation):
+        _multi_objective_mixture(matrix, cfg, all_data)
         return
 
     # Collect all response data and fit RSM models
@@ -661,3 +775,133 @@ def multi_objective(
     for rank, (run, d_val, ind_d) in enumerate(run_desirabilities[:3], 1):
         factors_str = ", ".join(f"{fn}={run.factor_values[fn]}" for fn in matrix.factor_names)
         print(f"  {rank}. Run #{run.run_id} (D={d_val:.4f}): {factors_str}")
+
+
+def _simplex_lattice(q: int, m: int) -> list[tuple[int, ...]]:
+    """Every way to share *m* steps among *q* components: the {q, m} simplex
+    lattice, as step counts (divide by *m* for the proportions)."""
+    if q == 1:
+        return [(m,)]
+    return [(k,) + rest for k in range(m, -1, -1) for rest in _simplex_lattice(q - 1, m - k)]
+
+
+def _lattice_steps(q: int, limit: int = 20000) -> int:
+    """The finest lattice step 1/m (m at most 100) with no more than *limit*
+    points, C(m + q - 1, q - 1)."""
+    from math import comb
+    m = 100
+    while m > 1 and comb(m + q - 1, q - 1) > limit:
+        m -= 1
+    return m
+
+
+def _multi_objective_mixture(
+    matrix: DesignMatrix,
+    cfg: DOEConfig,
+    all_data: dict[int, dict[str, Any]],
+) -> None:
+    """``doe optimize --multi`` for a mixture design.
+
+    The same Derringer-Suich desirability as ``multi_objective``, but each
+    response is predicted by its Scheffé model and the candidates are the
+    points of a fine simplex lattice (every component >= 0, proportions
+    adding to 1), not a grid over the box of the components' ranges.
+    """
+    import numpy as np
+
+    names = matrix.factor_names
+    factor_map = {f.name: f for f in cfg.factors}
+    lows, spans = component_span([factor_map[n] for n in names])
+
+    response_data: dict[str, dict[int, float]] = {}
+    models = {}
+    for resp in cfg.responses:
+        values = {run.run_id: float(cast("str | float", all_data[run.run_id][resp.name]))
+                  for run in matrix.runs if resp.name in all_data.get(run.run_id, {})}
+        valid = [r for r in matrix.runs if r.run_id in values]
+        model = fit_scheffe(valid, values, names, response_name=resp.name,
+                            model_form=scheffe_form(len(names), len(valid)))
+        if model is None or not model.terms:
+            print(f"Warning: no Scheffé model for response '{resp.name}', skipping.")
+            continue
+        response_data[resp.name] = values
+        models[resp.name] = model
+    used = [r for r in cfg.responses if r.name in models]
+    if len(used) < 2:
+        print("Not enough responses with data for multi-objective optimization.")
+        return
+
+    bounds: dict[str, tuple[float, float]] = {}
+    for resp in used:
+        if resp.bounds:
+            bounds[resp.name] = (resp.bounds[0], resp.bounds[1])
+        else:
+            observed = list(response_data[resp.name].values())
+            margin = (max(observed) - min(observed)) * 0.05
+            bounds[resp.name] = (min(observed) - margin, max(observed) + margin)
+
+    def overall(predicted: dict[str, float]) -> tuple[float, dict[str, float]]:
+        """The overall desirability D and each response's d."""
+        individual = {}
+        for resp in used:
+            low, high = bounds[resp.name]
+            if high == low:
+                d = 1.0
+            elif resp.optimize == "maximize":
+                d = (predicted[resp.name] - low) / (high - low)
+            else:
+                d = (high - predicted[resp.name]) / (high - low)
+            individual[resp.name] = min(1.0, max(0.0, d))
+        if min(individual.values()) <= 0.0:
+            return 0.0, individual
+        weight = sum(r.weight for r in used)
+        log_d = sum(r.weight * np.log(individual[r.name]) for r in used)
+        return float(np.exp(log_d / weight)), individual
+
+    m = _lattice_steps(len(names))
+    coefficients = {r.name: np.array([t.coefficient for t in models[r.name].terms])
+                    for r in used}
+    best: tuple[float, dict[str, float], dict[str, float], Any] | None = None
+    for steps in _simplex_lattice(len(names), m):
+        shares = np.array(steps, dtype=float) / m
+        x = list(lows + spans * shares)
+        predicted = {r.name: float(scheffe_row(x, models[r.name].model_form)
+                                   @ coefficients[r.name]) for r in used}
+        d_value, individual = overall(predicted)
+        if best is None or d_value > best[0]:
+            best = (d_value, individual, predicted, shares)
+    assert best is not None  # the lattice always has its vertices
+    final_d, final_individual, final_predicted, final_shares = best
+
+    print("=" * 60)
+    print("MULTI-OBJECTIVE OPTIMIZATION (mixture)")
+    print("Method: Derringer-Suich Desirability Function, Scheffé models,")
+    print(f"        searched over a simplex lattice of step 1/{m}")
+    print("=" * 60)
+    print()
+    print(f"Overall desirability: D = {final_d:.4f}")
+    print()
+    header = f"{'Response':<25} {'Weight':>6} {'Desirability':>12} {'Predicted':>12} {'Direction':>10}"
+    print(header)
+    print("-" * len(header))
+    for resp in used:
+        unit_str = f" {resp.unit}" if resp.unit else ""
+        print(f"{resp.name:<25} {resp.weight:>6.1f} {final_individual[resp.name]:>12.4f} "
+              f"{final_predicted[resp.name]:>11.2f}{unit_str} "
+              f"{'↑' if resp.optimize == 'maximize' else '↓':>3}")
+    print()
+    print("Recommended settings (every component >= 0, proportions adding to 1):")
+    for j, fname in enumerate(names):
+        unit = factor_map[fname].unit
+        unit_str = f" {unit}" if unit else ""
+        value = float(lows[j] + spans[j] * final_shares[j])
+        print(f"  {fname} = {value:.6g}{unit_str}   (proportion {final_shares[j]:.4f})")
+    print("  (from the Scheffé models' predictions)")
+    print()
+    print("Model quality:")
+    for resp in used:
+        model = models[resp.name]
+        fit = (f"R² = {model.r_squared:.4f}" if model.n_observations > model.n_parameters
+               else "saturated")
+        print(f"  {resp.name}: {fit} (Scheffé {model.model_form})")
+    print()

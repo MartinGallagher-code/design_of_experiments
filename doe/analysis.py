@@ -13,6 +13,7 @@ import numpy as np
 if TYPE_CHECKING:
     from .rsm import ModelDiagnostics
 
+from .mixture import is_mixture_operation, scheffe_form
 from .models import (
     AnalysisReport, AnovaRow, AnovaTable,
     CrossValidation, DesignMatrix, DOEConfig,
@@ -145,9 +146,12 @@ def analyze(
         interactions = _compute_interaction_effects(valid_runs, responses, factor_names)
         summary_stats = _compute_summary_stats(valid_runs, responses, factor_names)
 
-        # ANOVA table — split-plot designs need a two-error path
+        # ANOVA table — split-plot designs need a two-error path. None for a
+        # mixture: its components add to 1, so they are not separate factors
+        # with effects to test; the Scheffé fit below tests its terms instead.
+        mixture = is_mixture_operation(cfg.operation)
         anova_table = None
-        if len(valid_runs) > len(factor_names):
+        if len(valid_runs) > len(factor_names) and not mixture:
             try:
                 if cfg.operation == "split_plot":
                     anova_table = _compute_split_plot_anova(
@@ -198,6 +202,10 @@ def analyze(
                 model_adequacy.model_type if model_adequacy else "linear",
                 k_folds=cv_folds,
             )
+            if mixture:
+                # The unconstrained surface's stationary point ignores the
+                # components' sum, so it is no point of the mixture.
+                stationary_point = None
         else:
             model_adequacy, stationary_point = None, None
             cross_validation = None
@@ -205,12 +213,10 @@ def analyze(
         # Mixture-design Scheffé canonical fit (when the operation is mixture-style).
         scheffe = None
         try:
-            from .mixture import fit_scheffe, is_mixture_operation
-            if is_mixture_operation(cfg.operation):
+            from .mixture import fit_scheffe
+            if mixture:
                 # Quadratic when the design supports it, else linear.
-                q = len(factor_names)
-                n_quad = q + q * (q - 1) // 2
-                form = "quadratic" if len(valid_runs) >= n_quad + 1 else "linear"
+                form = scheffe_form(len(factor_names), len(valid_runs))
                 scheffe = fit_scheffe(
                     valid_runs, responses, factor_names,
                     response_name=resp.name, model_form=form,
@@ -283,8 +289,10 @@ def analyze(
                 except ImportError:
                     pass  # scipy not available
 
-                # RSM surface plots for designs with continuous factors
-                rsm_paths = plot_rsm_surface(
+                # RSM surface plots for designs with continuous factors. Not
+                # for a mixture: a surface over two components' box, the
+                # others held, is almost nowhere a mixture.
+                rsm_paths = [] if mixture else plot_rsm_surface(
                     valid_runs, responses, cfg.factors, factor_names,
                     resp.name, processed_dir, response_unit=resp.unit,
                 )

@@ -100,6 +100,40 @@ have no results yet.
 | `--no-report` | Skip writing the HTML report (which otherwise follows `--filter-runs`, `--no-rsm`, `--cv-folds` and `--no-plots`). |
 | `--csv DIR` | Also export every analysis table as CSV. |
 
+### Mixture designs
+
+For `mixture_simplex_lattice` and `mixture_simplex_centroid` the components
+are proportions that add to 1 (with levels `["0", "100"]`, percentages that
+add to 100; in general a component at proportion `p` is set to
+`levels[0] + p · (levels[1] − levels[0])`). An ordinary response surface
+does not fit that: its intercept is the sum of the components, and most of
+the box of their ranges is not a mixture. So for these designs:
+
+- `doe analyze` fits the **Scheffé canonical model** (no intercept;
+  quadratic, with one term per pair of components, when there is at least
+  one run more than it has terms, otherwise linear) and tests its terms. It
+  prints no ANOVA table, no stationary point and no achieved power, which
+  treat the components as separate factors, and draws no response-surface
+  plots over pairs of components.
+- The HTML report (`doe report`, and the one `doe analyze` writes) shows the
+  Scheffé model and the simplex optimum below in its optimisation section,
+  in place of the response surface, its fit-quality line and the factor
+  importance ranking.
+- `doe optimize` reports the Scheffé model's coefficients and its best point
+  on the simplex (every component ≥ 0, the proportions adding to 1), found
+  exactly: the best of the model's stationary points on each face of the
+  simplex (each vertex, edge, ... and the whole simplex), with each
+  component's setting and proportion. It prints no response surface, surface
+  optimum or factor importance.
+- `doe optimize --multi` maximises the desirability of the responses'
+  Scheffé predictions over a fine simplex lattice (step 1/m, the finest
+  with no more than 20,000 points, m at most 100).
+- `doe optimize --steepest` says that a path of steepest ascent is not
+  defined for a mixture, and does nothing else.
+- `doe predict` predicts from the Scheffé model, with its residual degrees of
+  freedom (runs minus Scheffé terms), and flags a point whose proportions do
+  not add to 1 as an extrapolation.
+
 ### `doe predict`
 
 ```
@@ -111,7 +145,8 @@ doe predict --config FILE [--results-dir DIR] [--response NAME]
 
 It predicts from the model `doe optimize` uses for the response: the
 quadratic one when there are enough runs for it and its adjusted R² is
-higher, otherwise the linear one. The output says which.
+higher, otherwise the linear one. For a mixture design it is the Scheffé
+model ([Mixture designs](#mixture-designs)). The output says which.
 
 | Flag | Effect |
 |------|--------|

@@ -146,7 +146,7 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 - **Achieved power** from the actual residual MS — per-factor power and minimum detectable effect.
 - **Cross-validation**: k-fold predicted-vs-actual with RMSE / MAE / R²<sub>cv</sub>.
 - **Alias structure** for fractional-factorial / Plackett-Burman.
-- **Scheffé canonical form** for mixture designs.
+- **Scheffé canonical form** for mixture designs, which `doe optimize` searches on the simplex (components ≥ 0, adding to 1) and `doe predict` predicts from.
 - **Knee-point detection** for saturating curves.
 - **Sobol sensitivity** (`doe sensitivity`) — first-order and total-order indices on the fitted RSM via Saltelli sampling.
 
