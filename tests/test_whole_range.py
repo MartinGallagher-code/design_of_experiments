@@ -362,11 +362,15 @@ def test_augment_on_a_three_level_ccd_factor_sits_on_its_centre():
     centre = augment_design(matrix, cfg, "center_points").runs[n:]
     assert [r.factor_values for r in centre] == [{"iodepth": "16.5", "bs": "550"}] * 3
 
-    # The new block's run order is randomised: sort into factor order.
-    star = sorted(augment_design(matrix, cfg, "star_points").runs[n:],
+    # The new block's run order is randomised: drop its 2 centre runs and
+    # sort the star points into factor order.
+    centre_vals = {"iodepth": "16.5", "bs": "550"}
+    star = sorted((r for r in augment_design(matrix, cfg, "star_points",
+                                             out_of_range="allow").runs[n:]
+                   if r.factor_values != centre_vals),
                   key=lambda r: (r.factor_values["iodepth"] == "16.5",
                                  sum(float(v) for v in r.factor_values.values())))
-    alpha = np.sqrt(2)
+    alpha = np.sqrt(2)  # the rotatable alpha for two factors, 4 ** (1/4)
     assert [r.factor_values for r in star] == [
         {"iodepth": f"{16.5 - alpha * 15.5:.6g}", "bs": "550"},
         {"iodepth": f"{16.5 + alpha * 15.5:.6g}", "bs": "550"},
@@ -382,6 +386,8 @@ def test_centre_setting_keeps_the_first_level_without_a_numeric_range():
     assert _centre_setting(_factor("rw", ["write", "read"], type="categorical", dtype="")) == "write"
     assert _centre_setting(Factor(name="one", levels=["7"], type="continuous")) == "7"
     assert _centre_setting(_factor("x", ["8", "1", "4"])) == "4.5"
+    # A categorical factor has no middle, even with numbers for levels.
+    assert _centre_setting(_factor("n", ["1", "2"], type="categorical")) == "1"
 
 
 # ---------------------------------------------------------------------------

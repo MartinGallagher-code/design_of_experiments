@@ -374,6 +374,17 @@ def main() -> None:
     aug.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
     aug.add_argument("--type", required=True, choices=["fold_over", "star_points", "center_points", "d_optimal"],
                      help="Type of augmentation")
+    aug.add_argument("--alpha", default="rotatable", metavar="ALPHA",
+                     help="star_points: distance of each star point from the centre, in coded units: "
+                          "'rotatable' ((2^k)^(1/4) over the k numeric factors; default), "
+                          "'face' (1, inside the levels) or a positive number")
+    aug.add_argument("--out-of-range", choices=["refuse", "clamp", "allow"], default="refuse",
+                     help="star_points: a star point outside the values its factor can take "
+                          "(below 0, or below 1 for positive whole numbers) is refused (default), "
+                          "clamped to the factor's lowest level, or allowed; both with a warning")
+    aug.add_argument("--center", type=int, default=None, metavar="N",
+                     help="Centre runs to add in the new block (default: 3 for center_points, "
+                          "2 for star_points)")
     aug.add_argument("--output", default="run_experiments_augmented.sh", help="Output script path")
     aug.add_argument("--format", choices=["sh", "py"], default="sh", help="Script format")
     aug.add_argument("--seed", type=int, default=None, metavar="N",
@@ -767,7 +778,9 @@ def _dispatch(args: argparse.Namespace) -> None:
         cfg = load_config(args.config)
         matrix = _load_or_generate(cfg)
         from doe.design import augment_design
-        augmented = augment_design(matrix, cfg, augment_type=args.type, seed=args.seed)
+        augmented = augment_design(matrix, cfg, augment_type=args.type, seed=args.seed,
+                                   alpha=args.alpha, out_of_range=args.out_of_range,
+                                   n_center=args.center)
         from doe.codegen import generate_script
         generate_script(augmented, cfg, args.output, format=args.format,
                         session_prefix=args.session)
@@ -775,6 +788,10 @@ def _dispatch(args: argparse.Namespace) -> None:
         _save_matrix(augmented, out_dir)
         n_new = augmented.metadata.get("n_augmented_runs", 0)
         print(f"Augmented design: {len(matrix.runs)} original + {n_new} new = {len(augmented.runs)} total runs")
+        for note in augmented.metadata["notes"]:  # type: ignore[attr-defined]
+            print(f"Note: {note}")
+        for warning in augmented.metadata["warnings"]:  # type: ignore[attr-defined]
+            print(f"Warning: {warning}", file=sys.stderr)
         print(f"Generated -> {args.output}")
 
     elif args.command == "init":

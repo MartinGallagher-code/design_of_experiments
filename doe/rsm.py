@@ -36,6 +36,9 @@ class RSMModel:
     predicted_optimum: dict[str, str]  # factor_name -> level_value
     predicted_value: float
     diagnostics: ModelDiagnostics | None = None
+    # The block ids the fit has a term for (``_build_design_matrix``'s
+    # *blocks*); empty when the runs it was fitted to are all in one block.
+    blocks: list[int] = field(default_factory=list)
 
 
 def _format_factor_value(factor: Factor, decoded_value: float) -> str:
@@ -199,6 +202,7 @@ def _build_design_matrix(
     factor_names: list[str],
     factors: list[Factor],
     model_type: str = "linear",
+    blocks: list[int] | None = None,
 ) -> tuple[np.ndarray, list[str]]:
     """Build the design matrix X and return column names.
 
@@ -212,40 +216,63 @@ def _build_design_matrix(
     the square of every numeric factor (``x1^2``). A factor coded by its
     levels has no square: its columns' squares add nothing a level effect
     does not already have.
+
+    With *blocks* (the block ids, first one the reference) holding more than
+    one id, a block term follows: a column ``Block[b]`` for each id after
+    the first, effect-coded (+1 in block b, -1 in the first block, 0
+    otherwise). So the intercept and the factor terms describe the average
+    over the blocks, and a run in none of them (a point to predict at) gets
+    that average.
     """
     factor_map = {f.name: f for f in factors}
     n_runs = len(runs)
 
     # Encode each factor's columns
-    blocks: list[tuple[list[str], np.ndarray]] = []
+    factor_cols: list[tuple[list[str], np.ndarray]] = []
     for fname in factor_names:
         factor = factor_map[fname]
         names = _factor_columns(factor)
         block = np.zeros((n_runs, len(names)))
         for i, run in enumerate(runs):
             block[i, :] = _encode_columns(run.factor_values[fname], factor)
-        blocks.append((names, block))
+        factor_cols.append((names, block))
 
     col_names = ["intercept"]
     columns = [np.ones(n_runs)]
-    for names, block in blocks:
+    for names, block in factor_cols:
         col_names.extend(names)
         columns.extend(block[:, c] for c in range(len(names)))
 
     if model_type == "quadratic":
         # Interaction terms
-        for (names_a, block_a), (names_b, block_b) in combinations(blocks, 2):
+        for (names_a, block_a), (names_b, block_b) in combinations(factor_cols, 2):
             for ca, name_a in enumerate(names_a):
                 for cb, name_b in enumerate(names_b):
                     col_names.append(f"{name_a}*{name_b}")
                     columns.append(block_a[:, ca] * block_b[:, cb])
         # Squared terms, numeric factors only
-        for fname, (names, block) in zip(factor_names, blocks):
+        for fname, (names, block) in zip(factor_names, factor_cols):
             if _is_numeric_coded(factor_map[fname]):
                 col_names.append(f"{fname}^2")
                 columns.append(block[:, 0] ** 2)
 
+    if blocks is not None and len(blocks) > 1:
+        reference = blocks[0]
+        for b in blocks[1:]:
+            col_names.append(f"Block[{b}]")
+            columns.append(np.array([
+                1.0 if run.block_id == b else -1.0 if run.block_id == reference else 0.0
+                for run in runs
+            ]))
+
     return np.column_stack(columns), col_names
+
+
+def fit_blocks(runs: list[ExperimentRun]) -> list[int]:
+    """The block ids ``fit_rsm`` gives *runs* a block term for: every block
+    id, sorted, when the runs span more than one block; none otherwise."""
+    blocks = sorted({r.block_id for r in runs})
+    return blocks if len(blocks) > 1 else []
 
 
 def predict_runs(
@@ -299,7 +326,12 @@ def fit_rsm(
             predicted_value=0.0,
         )
 
-    X, col_names = _build_design_matrix(valid_runs, factor_names, factors, model_type)
+    # A block term whenever the runs span more than one block: augment puts
+    # its runs in a new block, and a block shift left out of the model
+    # would be read as a factor effect or as curvature.
+    blocks = fit_blocks(valid_runs)
+    X, col_names = _build_design_matrix(valid_runs, factor_names, factors, model_type,
+                                        blocks=blocks)
     y = np.array([responses[r.run_id] for r in valid_runs])
 
     # Least-squares fit
@@ -361,6 +393,7 @@ def fit_rsm(
         predicted_optimum=predicted_optimum,
         predicted_value=predicted_value,
         diagnostics=diagnostics,
+        blocks=blocks,
     )
 
 

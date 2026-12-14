@@ -13,7 +13,7 @@ from .mixture import (
     ScheffeModel, SimplexOptimum, component_span, fit_scheffe,
     is_mixture_operation, optimize_on_simplex, scheffe_form, scheffe_row,
 )
-from .rsm import RSMModel, _build_design_matrix, _factor_range, fit_rsm
+from .rsm import RSMModel, _build_design_matrix, _factor_range, fit_blocks, fit_rsm
 
 
 def quadratic_term_count(n_factors: int) -> int:
@@ -28,9 +28,11 @@ def quadratic_column_count(
     """The columns the quadratic fit of *runs* really has.
 
     Counted from the model matrix ``fit_rsm`` builds, so any column it adds
-    beyond ``quadratic_term_count`` (a block or indicator column) counts too.
+    beyond ``quadratic_term_count`` (a block or indicator column) counts too:
+    the runs' block term (``fit_blocks``) is built here as the fit builds it.
     """
-    X, _ = _build_design_matrix(runs, factor_names, factors, model_type="quadratic")
+    X, _ = _build_design_matrix(runs, factor_names, factors, model_type="quadratic",
+                                blocks=fit_blocks(runs))
     return int(X.shape[1])
 
 
@@ -91,13 +93,15 @@ def lack_of_fit_p(
     df_lof = m - p for n runs at m distinct settings and p model terms.
     There is no test without replicates (df_pe = 0), without a setting more
     than the model has terms (df_lof = 0), or when the replicates agree
-    exactly (SS_pe = 0).
+    exactly (SS_pe = 0). When the model has a block term (``RSMModel.blocks``)
+    a replicate must match on block as well as settings, as in the ANOVA's
+    pure error: the block shift is in the model, not in the scatter.
     """
     if model.diagnostics is None:
         return None
     ss_res = sum(r ** 2 for r in model.diagnostics.residuals)
     return _lack_of_fit_p(ss_res, len(model.coefficients), valid_runs,
-                          responses, factor_names)
+                          responses, factor_names, by_block=bool(model.blocks))
 
 
 def scheffe_lack_of_fit_p(
@@ -125,14 +129,18 @@ def _lack_of_fit_p(
     valid_runs: list[ExperimentRun],
     responses: dict[int, float],
     factor_names: list[str],
+    by_block: bool = False,
 ) -> float | None:
     """The lack-of-fit F test's p-value for a fit with residual sum of
-    squares *ss_res* and *n_terms* terms (see ``lack_of_fit_p``)."""
+    squares *ss_res* and *n_terms* terms (see ``lack_of_fit_p``). With
+    *by_block*, replicates are grouped by block as well as settings."""
     from scipy.stats import f as f_dist
 
     groups: dict[tuple[str, ...], list[float]] = {}
     for run in valid_runs:
         key = tuple(run.factor_values[name] for name in factor_names)
+        if by_block:
+            key = (str(run.block_id),) + key
         groups.setdefault(key, []).append(responses[run.run_id])
     df_pe = len(valid_runs) - len(groups)
     df_lof = len(groups) - n_terms

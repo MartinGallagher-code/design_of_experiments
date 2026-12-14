@@ -185,6 +185,9 @@ class Predictor:
     ) -> None:
         self.factor_names = list(factor_names)
         self.factor_map = {f.name: f for f in factors}
+        # The block ids the response surface has a term for (none for a
+        # mixture's Scheffé model, or runs in one block).
+        self.blocks: list[int] = []
         y = np.array([responses[r.run_id] for r in valid_runs], dtype=float)
         # A mixture is predicted from its Scheffé model, the one doe optimize
         # searches the simplex with: no intercept, so its residual degrees of
@@ -200,7 +203,9 @@ class Predictor:
         else:
             model: RSMModel
             model, self.label = choose_model(valid_runs, responses, factor_names, factors)
-            X, self.terms = _build_design_matrix(valid_runs, factor_names, factors, self.label)
+            self.blocks = model.blocks
+            X, self.terms = _build_design_matrix(valid_runs, factor_names, factors, self.label,
+                                                 blocks=self.blocks)
             self.beta = np.array([model.coefficients[t] for t in self.terms])
         self.n_runs = len(y)
 
@@ -241,7 +246,11 @@ class Predictor:
         return np.sum((rows @ self._v / self._sv) ** 2, axis=1)
 
     def _row(self, settings: dict[str, float | str]) -> np.ndarray:
-        """*settings* coded and expanded exactly as the fit's design matrix."""
+        """*settings* coded and expanded exactly as the fit's design matrix.
+
+        Block 0 is none of the design's blocks (they count from 1), so with
+        a block term the prediction is the average over the blocks.
+        """
         if self.mixture_form is not None:
             return scheffe_row([float(settings[n]) for n in self.factor_names],
                                self.mixture_form)
@@ -250,7 +259,8 @@ class Predictor:
             for name, value in settings.items()
         })
         X, _ = _build_design_matrix([run], self.factor_names,
-                                    list(self.factor_map.values()), self.label)
+                                    list(self.factor_map.values()), self.label,
+                                    blocks=self.blocks)
         return X[0]
 
     def predict(self, settings: dict[str, float | str], level: float) -> Prediction:
