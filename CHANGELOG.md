@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] — 2026-12-14
+
+Leftovers found while checking the documentation (shared_tools ticket
+DOE-027).
+
+### Fixed
+
+- `settings.min_resolution` (and `doe generate --resolution`) of 6 or more
+  always fell back to the full factorial, because a design's resolution was
+  never counted above V. It is now the length of the shortest defining
+  word: six factors at Resolution VI take the 32-run half fraction
+  (I = ABCDEF) instead of 64 runs, seven at Resolution VII take 64 instead
+  of 128. The alias-structure note in `doe analyze` and `report.html` names
+  the exact resolution ("Resolution VI: ...").
+- The alias-structure heading wrote a resolution as that many I's
+  ("Resolution IIII", "Resolution IIIII"); it is now in Roman numerals
+  ("Resolution IV", "Resolution V"), on the console and in `report.html`.
+- `doe analyze --results-dir DIR` wrote `report.html` to
+  `processed_directory` or `out_directory`, away from the results it read;
+  it now writes it into `DIR`. Without `--results-dir` nothing changes.
+- `doe optimize --multi` with more than three factors drew its random search
+  grid from NumPy's unseeded global generator, so the same data could give
+  a different recommendation each run. The grid is now drawn from a seeded
+  generator.
+- Coverage could change from run to run: several tests built their design
+  without a seed, so the run order, and with it which runs a test dropped
+  and the rounding noise of exact fits, changed every time. Those tests are
+  now seeded.
+- README: the project tree listed a `website/` directory that does not
+  exist, a top-level `templates/` (it is `doe/templates/`) and a
+  `publish.yml` workflow (it is `release.yml`). It now matches the
+  repository.
+- `augment_design`'s comment said a D-optimal augmentation adds 4 runs by
+  default; it adds `max(4, k + 1)` for k factors, as the code does.
+- A test passed five factor names to a seven-factor generator search.
+
 ## [0.6.2] — 2026-12-09
 
 Settings are decoded over a factor's whole range, as the fit coded them

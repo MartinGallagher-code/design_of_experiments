@@ -171,7 +171,8 @@ def test_best_generator_choice_candidate_cap():
     base = ["a", "b", "c", "d", "e"]
     pool = _interaction_pool(base)  # 26 interactions
     # C(26, 2) == 325 > 200 -> the break at MAX_CANDIDATES fires.
-    result = _best_generator_choice(base, pool, 2, ["A", "B", "C", "D", "E"])
+    # Five base factors plus two generated ones: seven factor names.
+    result = _best_generator_choice(base, pool, 2, list("ABCDEFG"))
     assert len(result) == 2
     assert all(gen in pool for gen in result)
 

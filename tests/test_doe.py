@@ -1291,7 +1291,7 @@ class TestReportGeneration:
         cfg = _make_doe_config(
             metadata={"name": "Test Plan", "description": "A test experiment"},
         )
-        matrix = generate_design(cfg)
+        matrix = generate_design(cfg, seed=42)
 
         # Create result files for each run
         results_dir = str(tmp_path / "results")
@@ -1316,7 +1316,7 @@ class TestReportGeneration:
         cfg = _make_doe_config(
             metadata={"name": "Section Test", "description": "Check sections"},
         )
-        matrix = generate_design(cfg)
+        matrix = generate_design(cfg, seed=42)
 
         results_dir = str(tmp_path / "results")
         results = {run.run_id: {"response": float(run.run_id)} for run in matrix.runs}
@@ -1341,7 +1341,7 @@ class TestReportGeneration:
         cfg = _make_doe_config(
             metadata={"name": "Self-contained Test"},
         )
-        matrix = generate_design(cfg)
+        matrix = generate_design(cfg, seed=42)
 
         results_dir = str(tmp_path / "results")
         results = {run.run_id: {"response": float(run.run_id * 5)} for run in matrix.runs}
@@ -1367,7 +1367,7 @@ class TestReportGeneration:
         cfg = _make_doe_config(
             metadata={"name": "Plot Embed Test"},
         )
-        matrix = generate_design(cfg)
+        matrix = generate_design(cfg, seed=42)
 
         results_dir = str(tmp_path / "results")
         results = {run.run_id: {"response": float(run.run_id * 3)} for run in matrix.runs}
@@ -1391,7 +1391,7 @@ class TestReportGeneration:
                 "description": 'Desc with "quotes" & <tags>',
             },
         )
-        matrix = generate_design(cfg)
+        matrix = generate_design(cfg, seed=42)
 
         results_dir = str(tmp_path / "results")
         results = {run.run_id: {"response": float(run.run_id)} for run in matrix.runs}
@@ -1783,7 +1783,7 @@ class TestOrdinalTrends:
         factors = [Factor(name="speed", levels=["1", "2", "3"], type="ordinal")]
         responses = [ResponseVar(name="output")]
         cfg = _make_doe_config(factors=factors, responses=responses, operation="full_factorial", block_count=1)
-        matrix = generate_design(cfg)
+        matrix = generate_design(cfg, seed=42)
         results_dir = str(tmp_path / "results")
         # Linear response: output = 10 * speed_level
         response_map = {}
@@ -1805,7 +1805,7 @@ class TestOrdinalTrends:
         factors = [Factor(name="temp", levels=["1", "2", "3"], type="ordinal")]
         responses = [ResponseVar(name="yield")]
         cfg = _make_doe_config(factors=factors, responses=responses, operation="full_factorial", block_count=2)
-        matrix = generate_design(cfg)
+        matrix = generate_design(cfg, seed=42)
         results_dir = str(tmp_path / "results")
         # U-shaped: yield = (speed - 2)^2 + 5
         response_map = {}
@@ -1827,7 +1827,7 @@ class TestOrdinalTrends:
         ]
         responses = [ResponseVar(name="score")]
         cfg = _make_doe_config(factors=factors, responses=responses)
-        matrix = generate_design(cfg)
+        matrix = generate_design(cfg, seed=42)
         results_dir = str(tmp_path / "results")
         response_map = {r.run_id: {"score": float(i)} for i, r in enumerate(matrix.runs)}
         _write_result_files(results_dir, response_map)
@@ -1841,7 +1841,7 @@ class TestOrdinalTrends:
         factors = [Factor(name="speed", levels=["1", "2"], type="ordinal")]
         responses = [ResponseVar(name="output")]
         cfg = _make_doe_config(factors=factors, responses=responses)
-        matrix = generate_design(cfg)
+        matrix = generate_design(cfg, seed=42)
         results_dir = str(tmp_path / "results")
         response_map = {r.run_id: {"output": float(r.factor_values["speed"])} for r in matrix.runs}
         _write_result_files(results_dir, response_map)
@@ -1900,7 +1900,7 @@ class TestKneePointDetection:
                           type="ordinal", unit="threads")]
         responses = [ResponseVar(name="throughput", optimize="maximize")]
         cfg = _make_doe_config(factors=factors, responses=responses, operation="full_factorial")
-        matrix = generate_design(cfg)
+        matrix = generate_design(cfg, seed=42)
         results_dir = str(tmp_path / "results")
         # Saturating response
         saturation_map = {"1": 10, "2": 20, "4": 38, "8": 42, "16": 43, "32": 43.5, "64": 43.8}

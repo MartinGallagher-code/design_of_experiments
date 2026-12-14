@@ -66,7 +66,7 @@ def _write_results(results_dir, results):
 def _populate_results(cfg_path, results_dir, value_fn=None):
     """Generate the design, save the matrix, and write result files."""
     cfg = load_config(cfg_path, strict=False)
-    matrix = generate_design(cfg)
+    matrix = generate_design(cfg, seed=42)
     os.makedirs(results_dir, exist_ok=True)
     # Persist the matrix so analyze/report load it deterministically.
     doe.cli._save_matrix(matrix, results_dir)
@@ -181,6 +181,40 @@ def test_analyze_full(tmp_path, monkeypatch, capsys):
     assert "Summary Statistics" in out
     assert "CSV exported" in out
     assert "HTML report" in out
+
+
+def test_analyze_report_html_beside_results_dir(tmp_path, monkeypatch, capsys):
+    """With --results-dir, report.html goes beside the results it read,
+    not into the config's processed_directory or out_directory."""
+    out_dir = str(tmp_path / "results")
+    processed = str(tmp_path / "processed")
+    other = str(tmp_path / "elsewhere")
+    cfg = _write_config(tmp_path, _config_dict(
+        out_directory=out_dir,
+        extra_settings={"processed_directory": processed}))
+    _populate_results(cfg, other)
+    _run(monkeypatch, ["analyze", "--config", cfg, "--results-dir", other,
+                       "--no-plots"])
+    out = capsys.readouterr().out
+    expected = os.path.join(other, "report.html")
+    assert f"HTML report: {expected}" in out
+    assert os.path.isfile(expected)
+    assert not os.path.exists(os.path.join(processed, "report.html"))
+    assert not os.path.exists(os.path.join(out_dir, "report.html"))
+
+
+def test_analyze_report_html_default_location(tmp_path, monkeypatch, capsys):
+    """Without --results-dir, report.html still goes to processed_directory."""
+    out_dir = str(tmp_path / "results")
+    processed = str(tmp_path / "processed")
+    cfg = _write_config(tmp_path, _config_dict(
+        out_directory=out_dir,
+        extra_settings={"processed_directory": processed}))
+    _populate_results(cfg, out_dir)
+    os.makedirs(processed, exist_ok=True)
+    _run(monkeypatch, ["analyze", "--config", cfg, "--no-plots"])
+    capsys.readouterr()
+    assert os.path.isfile(os.path.join(processed, "report.html"))
 
 
 def test_analyze_no_report_knee_norsm(tmp_path, monkeypatch, capsys):
@@ -653,7 +687,7 @@ def test_sensitivity_no_numeric(tmp_path, monkeypatch, capsys):
 
 def _two_sessions(tmp_path, cfg_path):
     cfg_obj = load_config(cfg_path, strict=False)
-    matrix = generate_design(cfg_obj)
+    matrix = generate_design(cfg_obj, seed=42)
     base = str(tmp_path / "baseline")
     cand = str(tmp_path / "candidate")
     for d, bump in ((base, 0.0), (cand, 3.0)):

@@ -50,7 +50,7 @@ class DOEConfig:
     out_directory: str
     lhs_samples: int = 0                    # 0 = auto: max(10, 2 * n_factors)
     sweep_points: int = 0                    # 0 = auto: use lhs_samples or default 8
-    min_resolution: int = 0                  # 0 = auto (max within smallest run budget); 3/4/5+ = pin
+    min_resolution: int = 0                  # 0 = auto (max within smallest run budget); 3, 4, 5, 6, ... = pin
     replicate_center: int = 0                # N center-point replicates per block (numeric factors only)
     whole_plot_replicates: int = 1           # split-plot: replicates of each whole-plot (HTC) level
     constraints: list[str] = field(default_factory=list)  # python-syntax filter expressions

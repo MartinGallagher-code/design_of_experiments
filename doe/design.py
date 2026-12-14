@@ -345,14 +345,19 @@ def _design_resolution(coded_design: np.ndarray) -> int:
 
     Resolution III: main effects fully aliased with at least one 2FI.
     Resolution IV : main effects clean of 2FIs, but 2FIs aliased in pairs.
-    Resolution V+ : all 2FIs orthogonal to each other.
+    Resolution V+ : all 2FIs orthogonal to each other; the exact resolution
+    is the length of the shortest defining word (5, 6, ...). A design with
+    no defining word (the full factorial) has no confounding at all, so it
+    scores one more than its number of factors, above any word it could have.
     """
     score_me_2fi, score_2fi_2fi = _resolution_diagnostics(coded_design)
     if score_me_2fi > 1.0 - 1e-6:
         return 3
     if score_2fi_2fi > 1.0 - 1e-6:
         return 4
-    return 5
+    from .aliasing import shortest_word_length
+    word = shortest_word_length(coded_design, start=5)
+    return coded_design.shape[1] + 1 if word is None else word
 
 
 def _resolution_diagnostics(coded_design: np.ndarray) -> tuple[float, float]:
@@ -1003,8 +1008,8 @@ def augment_design(
         # Append N D-optimal runs that maximise det(X'X) for the *pooled*
         # design (existing rows treated as fixed, new rows chosen by
         # coordinate exchange from a candidate set of corner+midpoint
-        # combinations). Defaults to 4 new runs; override via
-        # cfg.lhs_samples (reused as a "how many augmentation runs?" knob).
+        # combinations). Defaults to max(4, k + 1) new runs for k factors;
+        # override via cfg.lhs_samples (a "how many augmentation runs?" knob).
         n_new = cfg.lhs_samples if cfg.lhs_samples > 0 else max(4, len(cfg.factors) + 1)
         new_runs = _d_optimal_augment(existing_runs, cfg, n_new, max_run_id, max_block_id)
         max_block_id = max(r.block_id for r in new_runs)
