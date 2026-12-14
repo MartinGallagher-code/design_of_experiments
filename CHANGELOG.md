@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] — 2026-12-14
+
+`doe augment` star points are rotatable over the numeric factors only and
+stay within the values a factor can take; augmented blocks are modelled
+(shared_tools ticket DOE-015).
+
+### Fixed
+
+- `augment --type star_points` used alpha = sqrt(k) with k counting every
+  factor, categoricals included, and called it rotatable. The rotatable
+  alpha is (2^k)^(1/4) over the k factors that are starred (continuous or
+  ordinal, with numeric levels): 1.682 for three, where it gave 2 with a
+  categorical present.
+- A star point could be written far below anything its factor can take
+  (block_kb = -181, jobs = -5 on a 7-factor screen), with no warning. A
+  point below 0 for a factor whose levels are all positive (below 1 for a
+  whole-number one), or below 0 for one with no negative level, is now
+  refused, naming each point; `--out-of-range clamp` moves it to the
+  factor's lowest level and `--out-of-range allow` writes it, both with a
+  warning.
+- A categorical factor with numbers for levels was put at their midpoint
+  (1.5 for `["1", "2"]`) in star and centre points. It is held at its first
+  level, and `augment` says which factors it held.
+- The response-surface fit ignored blocks, so the new block `augment` puts
+  its runs in was read as a factor effect or as curvature. The fit
+  (`analyze`, `optimize`, `predict`, `report`) now has an effect-coded
+  `Block[b]` term for each block after the first when the runs span more
+  than one; the other coefficients, and every prediction, are the average
+  over the blocks.
+
+### Added
+
+- `augment --alpha rotatable|face|<number>` (default `rotatable`),
+  `--out-of-range refuse|clamp|allow` (default `refuse`) and `--center N`.
+- `augment --type star_points` adds 2 centre runs to the star points' block
+  (`--center` to change), so the block can be told apart from curvature.
+- `augment` warns when the new block is confounded with curvature in a
+  quadratic fit, as centre points alone are when the existing runs have
+  none.
+
 ## [0.6.2] — 2026-12-09
 
 Settings are decoded over a factor's whole range, as the fit coded them

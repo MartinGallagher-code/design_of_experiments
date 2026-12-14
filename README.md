@@ -382,13 +382,19 @@ Computes statistical power for detecting effects of a given size. If `--sigma` i
 
 ### `augment` — Extend an existing design
 ```
-doe augment --config FILE --type TYPE [--output FILE] [--format sh|py] [--seed N]
+doe augment --config FILE --type TYPE [--alpha A] [--out-of-range MODE] [--center N] [--output FILE] [--format sh|py] [--seed N]
 ```
+
+The new runs go in a new block, and the response-surface fit has a block
+term whenever the runs span more than one block.
 
 | Flag | Description |
 |------|-------------|
 | `--config` | Path to JSON config file (required) |
-| `--type` | Augmentation type: `fold_over`, `star_points`, or `center_points` |
+| `--type` | Augmentation type: `fold_over`, `star_points`, `center_points` or `d_optimal` |
+| `--alpha` | `star_points`: distance of each star point from the centre in coded units: `rotatable` ((2^k)^(1/4) over the k numeric factors; default), `face` (1) or a number |
+| `--out-of-range` | `star_points`: a star point below what its factor can take (below 0, or below 1 for positive whole numbers) is `refuse`d (default), `clamp`ed to the lowest level, or `allow`ed; both with a warning |
+| `--center` | Centre runs in the new block (default: 3 for `center_points`, 2 for `star_points`) |
 | `--output` | Output script path (default: `run_experiments_augmented.sh`) |
 | `--format` | Script format: `sh` or `py` (default: `sh`) |
 

@@ -18,7 +18,7 @@ for the canonical, always-up-to-date list.
 |-------------------|--------------|
 | `doe generate`    | Render a runner script + persist `design_matrix.json`. |
 | `doe info`        | Print the design summary without writing files. |
-| `doe augment`     | Append fold-over / star / centre points to an existing design. |
+| `doe augment`     | Append fold-over / star / centre / D-optimal points to an existing design, in a new block (see below). |
 | `doe export-worksheet` | CSV / Markdown worksheet with one row per run for paper records. |
 | `doe export-data` | CSV / TSV of design + responses for spreadsheet analysis. |
 
@@ -33,6 +33,30 @@ for the canonical, always-up-to-date list.
 | `--resolution N` | Fractional factorial: bump run count until at least Resolution N. |
 | `--replicate-center N` | Append N centre-point runs per block. |
 | `--format py` | Emit a Python runner instead of bash. |
+
+`doe augment --type star_points` puts two star points on each continuous or
+ordinal factor with numeric levels, at coded ±alpha, and 2 centre runs
+(`--center N`) in the same new block. A categorical factor is never starred:
+it is held at its first level, and the command says so.
+
+| Flag | Effect |
+|------|--------|
+| `--alpha rotatable` | The default: alpha = (2^k)^(1/4) over the k starred factors, 1.682 for three. Rotatable when the existing runs are the full factorial over them. |
+| `--alpha face` | alpha = 1: the star points sit on the faces of the cube, inside the levels. |
+| `--alpha 1.5` | Any positive number. |
+| `--out-of-range refuse` | The default. A star point below what its factor can take is an error naming each such point. doe knows a factor's limits only from its levels' sign: all positive means it must stay above 0 (at least 1 for a whole-number factor), none negative means at least 0. |
+| `--out-of-range clamp` | Such a point is moved to the factor's lowest level, with a warning. |
+| `--out-of-range allow` | Such a point is written as it is, with a warning. |
+| `--center N` | Centre runs in the new block: 3 by default for `center_points`, 2 for `star_points`. |
+
+Every augmentation puts its runs in a new block, and the response-surface
+fit (`analyze`, `optimize`, `predict`, `report`) has an effect-coded
+`Block[b]` term for each block after the first whenever the runs span more
+than one. The other coefficients are then the average over the blocks, and
+so is every prediction. A new block that a quadratic fit cannot tell apart
+from curvature (centre points alone, added to a factorial that has none, or
+star points with `--center 0`) is reported as a warning: put centre points
+in the first block too (`doe generate --replicate-center N`).
 
 ## Running
 

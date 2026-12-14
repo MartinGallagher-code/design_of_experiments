@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import math
 import random
 from typing import TYPE_CHECKING
 
@@ -261,11 +262,12 @@ def _centre_setting(factor: Factor) -> str:
     For a factor with numeric levels, the midpoint of its lowest and highest
     level: the point the fit codes as 0 (``rsm._decode_factor_value``), so a
     factor with more than two levels is centred on its whole range, not on
-    its first two. A factor whose levels are not numbers, or that has only
-    one, keeps its first level.
+    its first two. A categorical factor is held at its first level even when
+    its levels are numbers: it has no middle. A factor whose levels are not
+    numbers, or that has only one, keeps its first level too.
     """
     from .rsm import _decode_factor_value
-    if len(factor.levels) >= 2:
+    if factor.type in ("continuous", "ordinal") and len(factor.levels) >= 2:
         try:
             return format_level(factor, _decode_factor_value(0.0, factor))
         except ValueError:
@@ -900,12 +902,105 @@ def _d_optimal_augment(
     return list(existing_runs) + runs_for(current)
 
 
+# Default number of centre runs each augmentation type adds.
+_AUGMENT_CENTRE_RUNS = {"center_points": 3, "star_points": 2}
+
+
+def star_alpha(alpha: str | float, n_star: int) -> float:
+    """The coded distance from the centre at which ``augment`` puts a star point.
+
+    ``"rotatable"`` is ``(2**k) ** (1/4)``, where *k* is the number of
+    factors that get star points (continuous or ordinal, with numeric
+    levels): 1.682 for three. It makes the design rotatable when the
+    existing runs are the full two-level factorial over those factors.
+    ``"face"`` is 1: the star points sit on the faces of the factorial
+    cube, inside the levels. A positive number is used as given.
+    """
+    if isinstance(alpha, str):
+        key = alpha.strip().lower()
+        if key == "rotatable":
+            return float((2 ** n_star) ** 0.25)
+        if key == "face":
+            return 1.0
+        try:
+            value = float(key)
+        except ValueError:
+            value = math.nan
+    else:
+        value = float(alpha)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(
+            f"alpha must be 'rotatable', 'face' or a positive number, not {alpha!r}")
+    return value
+
+
+def _star_factors(cfg: DOEConfig) -> list[Factor]:
+    """The factors ``augment`` puts star points on: continuous or ordinal
+    factors whose levels are numbers spanning a range. Categorical factors
+    are held at a level, never starred."""
+    from .rsm import _factor_range
+    chosen = []
+    for factor in cfg.factors:
+        if factor.type not in ("continuous", "ordinal"):
+            continue
+        try:
+            low, high = _factor_range(factor)
+        except ValueError:
+            continue
+        if high > low:
+            chosen.append(factor)
+    return chosen
+
+
+def _allowed_minimum(factor: Factor) -> tuple[float, bool, str] | None:
+    """The least value a star point may take for *factor*, or None if any.
+
+    A star point leaves the range of the levels by design, but not the
+    range of values the factor can take. doe knows that range only from the
+    levels' sign: when every level is positive a setting must stay positive
+    (at least 1 for a whole-number factor, ``levels.is_whole_number``), and
+    when none is negative it must not go below 0. Returns the bound,
+    whether the bound itself is allowed, and the reason, for messages.
+    """
+    from .rsm import _factor_range
+    low, _high = _factor_range(factor)
+    if low > 0:
+        if is_whole_number(factor):
+            return 1.0, True, "at least 1: its levels are positive whole numbers"
+        return 0.0, False, "above 0: its levels are all positive"
+    if low == 0:
+        return 0.0, True, "at least 0: none of its levels is negative"
+    return None
+
+
+def _block_confounded_with_curvature(
+    runs: list[ExperimentRun], factor_names: list[str], factors: list[Factor],
+) -> bool:
+    """Whether a quadratic fit of *runs* cannot tell its blocks apart from
+    its own terms: the block columns add less to the rank of the model
+    matrix than there are of them. A block of centre points added to a
+    two-level factorial with none is the usual case: the block shift and
+    the squared terms are then the same column."""
+    import numpy as np
+    from .rsm import _build_design_matrix
+    blocks = sorted({r.block_id for r in runs})
+    plain, _ = _build_design_matrix(runs, factor_names, factors, model_type="quadratic")
+    blocked, _ = _build_design_matrix(runs, factor_names, factors,
+                                      model_type="quadratic", blocks=blocks)
+    gain = int(np.linalg.matrix_rank(blocked)) - int(np.linalg.matrix_rank(plain))
+    return gain < len(blocks) - 1
+
+
 def augment_design(
     existing_matrix: DesignMatrix,
     cfg: DOEConfig,
     augment_type: str = "fold_over",
+    *,
+    alpha: str | float = "rotatable",
+    out_of_range: str = "refuse",
+    n_center: int | None = None,
 ) -> DesignMatrix:
-    """Augment an existing design with additional runs.
+    """Augment an existing design with additional runs, in a new block.
 
     Parameters
     ----------
@@ -914,19 +1009,53 @@ def augment_design(
     cfg : DOEConfig
         The experiment configuration.
     augment_type : str
-        One of "fold_over", "star_points", "center_points".
+        One of "fold_over", "star_points", "center_points", "d_optimal".
+    alpha : str or float
+        star_points: the coded distance of each star point from the centre,
+        ``"rotatable"`` (default), ``"face"`` or a positive number
+        (:func:`star_alpha`).
+    out_of_range : str
+        star_points: what to do with a star point outside the values its
+        factor can take (:func:`_allowed_minimum`): ``"refuse"`` (default)
+        raises ``ValueError``; ``"clamp"`` moves it to the factor's lowest
+        level and records a warning; ``"allow"`` writes it as it is and
+        records a warning (for a factor whose levels' sign says nothing about
+        its real limits).
+    n_center : int or None
+        Centre runs to add: 3 by default for center_points, and 2 for
+        star_points, which puts them in the star points' block.
 
     Returns
     -------
-    DesignMatrix with additional runs appended.
+    DesignMatrix with additional runs appended. ``metadata["warnings"]``
+    lists what the caller should be told: clamped or allowed star points, and a new
+    block that a quadratic fit cannot separate from curvature;
+    ``metadata["notes"]`` names the factors held at a level.
     """
-    import numpy as np
+    if out_of_range not in ("refuse", "clamp", "allow"):
+        raise ValueError(
+            f"out_of_range must be 'refuse', 'clamp' or 'allow', not {out_of_range!r}")
+    if n_center is None:
+        n_center = _AUGMENT_CENTRE_RUNS.get(augment_type, 0)
+    if n_center < 0:
+        raise ValueError(f"the number of centre runs cannot be negative ({n_center})")
 
     existing_runs = existing_matrix.runs
     max_run_id = max(r.run_id for r in existing_runs)
     max_block_id = max(r.block_id for r in existing_runs)
     factor_names = existing_matrix.factor_names
     new_runs = list(existing_runs)
+    factor_map = {f.name: f for f in cfg.factors}
+    centre = {fname: _centre_setting(factor_map[fname]) for fname in factor_names}
+    warnings: list[str] = []
+    notes: list[str] = []
+
+    def add_run(vals: dict[str, str]) -> None:
+        nonlocal max_run_id
+        max_run_id += 1
+        new_runs.append(ExperimentRun(
+            run_id=max_run_id, block_id=max_block_id + 1, factor_values=vals,
+        ))
 
     if augment_type == "fold_over":
         # Mirror each run: swap high/low levels for 2-level factors
@@ -936,7 +1065,6 @@ def augment_design(
                 factor_levels[f.name] = f.levels
 
         for run in existing_runs:
-            max_run_id += 1
             new_vals = {}
             for fname in factor_names:
                 if fname in factor_levels:
@@ -944,61 +1072,68 @@ def augment_design(
                     new_vals[fname] = levels[1] if run.factor_values[fname] == levels[0] else levels[0]
                 else:
                     new_vals[fname] = run.factor_values[fname]
-            new_runs.append(ExperimentRun(
-                run_id=max_run_id,
-                block_id=max_block_id + 1,
-                factor_values=new_vals,
-            ))
+            add_run(new_vals)
 
     elif augment_type == "star_points":
-        # Add axial (star) points for continuous factors, at coded
-        # ±alpha on the scale the fit codes each factor over: its whole
-        # range, lowest level to highest (rsm._factor_range).
+        # Axial (star) points at coded ±alpha on the scale the fit codes
+        # each factor over: its whole range, lowest level to highest
+        # (rsm._factor_range). Only numeric continuous/ordinal factors are
+        # starred, and alpha counts only them.
         from .rsm import _decode_factor_value, _factor_range
-        for j, factor in enumerate(cfg.factors):
-            if factor.type not in ("continuous", "ordinal"):
-                continue
-            try:
-                _factor_range(factor)
-            except ValueError:
-                continue
-
-            alpha = np.sqrt(len(cfg.factors))  # rotatable alpha
-
-            for sign in [-1, 1]:
-                max_run_id += 1
-                vals = {}
-                for fname in factor_names:
-                    if fname == factor.name:
-                        # A star point lies outside [low, high] by design:
-                        # rounded for a whole-number factor, never clamped.
-                        vals[fname] = format_level(
-                            factor, _decode_factor_value(sign * alpha, factor),
-                            clamp=False,
-                        )
-                    else:
-                        # Other factors at center
-                        f2 = next(f for f in cfg.factors if f.name == fname)
-                        vals[fname] = _centre_setting(f2)
-                new_runs.append(ExperimentRun(
-                    run_id=max_run_id,
-                    block_id=max_block_id + 1,
-                    factor_values=vals,
-                ))
+        starred = _star_factors(cfg)
+        if not starred:
+            raise ValueError(
+                "star_points needs at least one continuous or ordinal factor "
+                "with numeric levels")
+        a = star_alpha(alpha, len(starred))
+        starred_names = {f.name for f in starred}
+        for fname in factor_names:
+            if fname not in starred_names:
+                notes.append(f"{fname} is not starred: held at {centre[fname]}")
+        refused: list[str] = []
+        for factor in starred:
+            bound = _allowed_minimum(factor)
+            for sign in (-1, 1):
+                # A star point may lie outside [low, high]: rounded for a
+                # whole-number factor, and checked against the values the
+                # factor can take rather than against its levels.
+                text = format_level(
+                    factor, _decode_factor_value(sign * a, factor), clamp=False)
+                if bound is not None:
+                    least, inclusive, why = bound
+                    value = float(text)
+                    if value < least or (value == least and not inclusive):
+                        if out_of_range == "refuse":
+                            refused.append(f"{factor.name} = {text} (must be {why})")
+                            continue
+                        if out_of_range == "allow":
+                            warnings.append(
+                                f"star point {factor.name} = {text} is outside the "
+                                f"values its levels suggest it can take (must be "
+                                f"{why}); written as it is (--out-of-range allow)")
+                        else:
+                            clamped = format_level(factor, _factor_range(factor)[0])
+                            warnings.append(
+                                f"star point {factor.name} = {text} is outside the "
+                                f"values it can take (must be {why}); clamped to "
+                                f"{clamped}, its lowest level")
+                            text = clamped
+                vals = dict(centre)
+                vals[factor.name] = text
+                add_run(vals)
+        if refused:
+            raise ValueError(
+                f"star points at alpha = {a:.4g} fall outside the values their "
+                f"factors can take: {'; '.join(refused)}. Use --alpha face, a "
+                "smaller --alpha, or --out-of-range clamp or allow")
+        for _ in range(n_center):
+            add_run(dict(centre))
 
     elif augment_type == "center_points":
-        # Add 3 center points
-        for _ in range(3):
-            max_run_id += 1
-            vals = {}
-            for factor in cfg.factors:
-                vals[factor.name] = _centre_setting(factor)
-            new_runs.append(ExperimentRun(
-                run_id=max_run_id,
-                block_id=max_block_id + 1,
-                factor_values=vals,
-            ))
-
+        if n_center == 0:
+            raise ValueError("center_points needs at least one centre run")
+        for _ in range(n_center):
+            add_run(dict(centre))
     elif augment_type == "d_optimal":
         # Append N D-optimal runs that maximise det(X'X) for the *pooled*
         # design (existing rows treated as fixed, new rows chosen by
@@ -1016,6 +1151,14 @@ def augment_design(
             "fold_over, star_points, center_points, d_optimal"
         )
 
+    if augment_type in ("star_points", "center_points") and _block_confounded_with_curvature(
+            new_runs, factor_names, cfg.factors):
+        warnings.append(
+            f"block {max_block_id + 1} is confounded with curvature: a quadratic "
+            "fit cannot tell the new block's shift from the squared terms, so "
+            "neither can be estimated. Centre points in the earlier block(s) "
+            "separate them (doe generate --replicate-center N)")
+
     return DesignMatrix(
         runs=new_runs,
         factor_names=factor_names,
@@ -1027,6 +1170,8 @@ def augment_design(
             "n_blocks": max_block_id + 1,
             "n_total_runs": len(new_runs),
             "augment_type": augment_type,
+            "warnings": warnings,
+            "notes": notes,
         },
     )
 

@@ -448,7 +448,7 @@ The star points extend beyond the factorial range by a distance α (alpha). This
 
 **Weaknesses:**
 - Requires numeric factor levels (can't use categorical factors)
-- Star points go outside the factorial range — may be physically infeasible (e.g., temperature below freezing or pressure above equipment limits)
+- Star points go outside the factorial range — may be physically infeasible (e.g., temperature below freezing or pressure above equipment limits). `doe augment --type star_points` refuses a star point below 0 for a factor whose levels are all positive (below 1 for a whole-number one) unless you pass `--alpha face` or `--out-of-range clamp`
 - More runs than Box-Behnken for 3–4 factors
 
 **Tool usage:**

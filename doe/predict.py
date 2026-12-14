@@ -183,7 +183,8 @@ class Predictor:
         self.factor_map = {f.name: f for f in factors}
         self.model: RSMModel
         self.model, self.label = choose_model(valid_runs, responses, factor_names, factors)
-        X, self.terms = _build_design_matrix(valid_runs, factor_names, factors, self.label)
+        X, self.terms = _build_design_matrix(valid_runs, factor_names, factors, self.label,
+                                             blocks=self.model.blocks)
         self.beta = np.array([self.model.coefficients[t] for t in self.terms])
         y = np.array([responses[r.run_id] for r in valid_runs], dtype=float)
         self.n_runs = len(y)
@@ -225,13 +226,18 @@ class Predictor:
         return np.sum((rows @ self._v / self._sv) ** 2, axis=1)
 
     def _row(self, settings: dict[str, float | str]) -> np.ndarray:
-        """*settings* coded and expanded exactly as the fit's design matrix."""
+        """*settings* coded and expanded exactly as the fit's design matrix.
+
+        Block 0 is none of the design's blocks (they count from 1), so with
+        a block term the prediction is the average over the blocks.
+        """
         run = ExperimentRun(run_id=0, block_id=0, factor_values={
             name: value if isinstance(value, str) else repr(value)
             for name, value in settings.items()
         })
         X, _ = _build_design_matrix([run], self.factor_names,
-                                    list(self.factor_map.values()), self.label)
+                                    list(self.factor_map.values()), self.label,
+                                    blocks=self.model.blocks)
         return X[0]
 
     def predict(self, settings: dict[str, float | str], level: float) -> Prediction:

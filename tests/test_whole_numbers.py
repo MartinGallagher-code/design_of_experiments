@@ -286,15 +286,19 @@ def _base():
 
 def test_augment_star_points_whole_and_outside():
     cfg, base = _base()
-    m = augment_design(base, cfg, "star_points")
+    m = augment_design(base, cfg, "star_points", out_of_range="clamp")
     new = m.runs[len(base.runs):]
-    assert len(new) == 6
+    assert len(new) == 6 + 2
     for run in new:
         assert all(_is_whole(v) for v in run.factor_values.values()), run.factor_values
-    # alpha = sqrt(3) puts a star point past the range on purpose: 16.5 +/- 26.85.
+    # The rotatable alpha, 8 ** (1/4) = 1.682, puts a star point past the
+    # range on purpose: 16.5 +/- 26.07. The low one, -10, is below 1, so it
+    # is clamped to the lowest level, with a warning.
     star = sorted(int(r.factor_values["iodepth"]) for r in new
                   if r.factor_values["iodepth"] != "16")
-    assert star == [-10, 43]
+    assert star == [1, 43]
+    assert len(m.metadata["warnings"]) == 3
+    assert "iodepth = -10" in m.metadata["warnings"][0]
     # The other factors sit at their (rounded) centre.
     assert {r.factor_values["numjobs"] for r in new if r.factor_values["iodepth"] != "16"} == {"4"}
 
