@@ -30,7 +30,7 @@ You are designing an 800-seat concert hall with hardwood flooring and need to de
 
 ## Why Plackett-Burman?
 
-- A highly efficient screening design requiring only N+1 runs for N factors
+- A highly efficient screening design needing only the next multiple of 4 above N runs for N factors (8 runs for 4 to 7 factors)
 - Focuses on estimating main effects, making it perfect for an initial screening stage
 - Best when the goal is to quickly separate important factors from trivial ones
 - We have 5 factors in this experiment

@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are developing a SAC305 lead-free solder reflow profile for a 4-layer PCB and need to maximize joint shear strength while minimizing X-ray void percentage. Five thermal profile parameters -- preheat temperature, soak duration, peak temperature, time above liquidus, and post-peak cooling rate -- all potentially affect joint metallurgy, but a full 32-run factorial would consume too many prototype boards. A fractional factorial screening design identifies which profile zones most influence joint quality in half the runs, providing a foundation for later augmentation with star points to build a full response surface model.
+You are developing a SAC305 lead-free solder reflow profile for a 4-layer PCB and need to maximize joint shear strength while minimizing X-ray void percentage. Five thermal profile parameters -- preheat temperature, soak duration, peak temperature, time above liquidus, and post-peak cooling rate -- all potentially affect joint metallurgy, but a full 32-run factorial would consume too many prototype boards. A fractional factorial screening design identifies which profile zones most influence joint quality in a quarter of the runs (8 instead of 32), providing a foundation for later augmentation with star points to build a full response surface model.
 
 **This use case demonstrates:**
 - Fractional Factorial design

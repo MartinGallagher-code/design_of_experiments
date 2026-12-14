@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are growing butterhead lettuce in a nutrient film technique (NFT) hydroponic system and need to determine which of six nutrient solution parameters -- nitrogen, phosphorus, potassium, pH, EC, and calcium -- have the greatest impact on growth rate and leaf color. Each batch of nutrient solution takes a full grow cycle to evaluate, so you need an efficient screening design. A Plackett-Burman design lets you test all six factors in just 12 runs, quickly identifying the dominant nutrients before investing in a detailed optimization study.
+You are growing butterhead lettuce in a nutrient film technique (NFT) hydroponic system and need to determine which of six nutrient solution parameters -- nitrogen, phosphorus, potassium, pH, EC, and calcium -- have the greatest impact on growth rate and leaf color. Each batch of nutrient solution takes a full grow cycle to evaluate, so you need an efficient screening design. A Plackett-Burman design lets you test all six factors in just 8 runs, quickly identifying the dominant nutrients before investing in a detailed optimization study.
 
 **This use case demonstrates:**
 - Plackett-Burman design
@@ -31,7 +31,7 @@ You are growing butterhead lettuce in a nutrient film technique (NFT) hydroponic
 
 ## Why Plackett-Burman?
 
-- A highly efficient screening design requiring only N+1 runs for N factors
+- A highly efficient screening design needing only the next multiple of 4 above N runs for N factors (8 runs for 4 to 7 factors)
 - Focuses on estimating main effects, making it perfect for an initial screening stage
 - Best when the goal is to quickly separate important factors from trivial ones
 - We have 6 factors in this experiment

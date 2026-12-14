@@ -5084,7 +5084,10 @@ class TestSuggest:
         from doe.suggest import suggest
         s = suggest(n_factors=3, n_responses=1, budget=20, goal="response_surface")
         assert s.operation == "box_behnken"
-        assert s.replicate_center == 3
+        # bbdesign already holds 3 centre points: 12 edge midpoints + 3 = 15,
+        # and no extra replicate_center is asked for on top of them.
+        assert s.replicate_center == 0
+        assert s.estimated_runs == 15
 
     def test_response_surface_picks_central_composite_for_more_factors(self):
         from doe.suggest import suggest

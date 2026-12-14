@@ -5,6 +5,55 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] — 2026-12-14
+
+`doe suggest` and `doe init` report the designs they build (shared_tools
+ticket DOE-021).
+
+### Fixed
+
+- `doe suggest` estimated run counts with its own formulas, which did not
+  match the design code. Box-Behnken on 3 factors was "13 runs" with
+  `replicate_center: 3`, where `doe generate` built 15 + 3 = 18; the central
+  composite was 2^k + 2k + 5 where the face-centred design holds
+  2^k + 2k + 8 (22 for 3 factors); definitive screening was 2k + 1 also for
+  an even k (2k + 3); the Latin hypercube seed was not written to
+  `lhs_samples`, so the config built 10 runs whatever the estimate said; the
+  3-level full factorial was "3^k runs" but `doe init` wrote two levels per
+  factor. Each candidate is now built with the design code on placeholder
+  factors and counted, so the run count shown is the run count
+  `doe generate` produces. Box-Behnken and the central composite no longer
+  ask for `replicate_center` on top of the centre points they already hold,
+  the Latin hypercube suggestion carries `lhs_samples`, and `doe init`
+  writes three levels per continuous factor for the 3-level full factorial.
+- The budget was not checked: `--factors 7 --budget 4` said "supports 8
+  runs". A design that needs more runs than the budget is now reported as
+  over budget.
+- `doe suggest --categorical` larger than `--factors` (or negative) was
+  accepted; it is now refused, as `doe init` already did.
+- The resolution text came from the run count, not the design: a 2^(4-1)
+  design (resolution IV) and the full 2^3 factorial were both "Resolution
+  III will mix main effects with 2FIs". It now comes from the built
+  design's alias structure, and a design that is the full factorial gets
+  none. Screening suggests the smallest Resolution-IV fractional factorial
+  the budget affords, otherwise Plackett-Burman (so 7 factors in 8 runs is
+  now Plackett-Burman).
+- `doe init --template` printed the suggester's reasoning for its own pick
+  under the heading "'<configured design>' rationale (as configured)". It
+  now describes the configured design (its run count and, for a screening
+  design, its alias structure) and prints the suggester's reasoning under
+  the name of the design it is about.
+- With a response-surface goal and categorical factors, `doe init` wrote
+  the categorical factors into a Box-Behnken or central composite, which
+  cannot decode them; they are now held in `fixed_factors`, as the
+  rationale already advised.
+- Template READMEs that disagreed with their designs: `parallel_io_tuning`
+  said 16 runs at resolution V for a design of 8 runs at resolution III;
+  `ml_hyperparameter_screening` showed 16 runs for 8; the Plackett-Burman
+  templates said "N+1 runs" and "12 runs" for 8; five fractional factorial
+  templates said "half the runs" for a quarter; the definitive screening
+  template's "2k+1 runs" now notes 2k+3 for an even k.
+
 ## [0.6.2] — 2026-12-09
 
 Settings are decoded over a factor's whole range, as the fit coded them

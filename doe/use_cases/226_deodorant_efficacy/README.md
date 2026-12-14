@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are developing a natural twist-up deodorant and need to screen five ingredients -- baking soda, arrowroot powder, coconut oil, essential oils, and beeswax -- for their effects on odor control duration and skin irritation. The central trade-off is that baking soda is the most effective odor neutralizer but causes sensitivity at high concentrations, and you do not know which other ingredients interact with it. A fractional factorial efficiently identifies the dominant formulation drivers in half the runs, letting you reformulate before committing to panel testing.
+You are developing a natural twist-up deodorant and need to screen five ingredients -- baking soda, arrowroot powder, coconut oil, essential oils, and beeswax -- for their effects on odor control duration and skin irritation. The central trade-off is that baking soda is the most effective odor neutralizer but causes sensitivity at high concentrations, and you do not know which other ingredients interact with it. A fractional factorial efficiently identifies the dominant formulation drivers in a quarter of the runs (8 instead of 32), letting you reformulate before committing to panel testing.
 
 **This use case demonstrates:**
 - Fractional Factorial design

@@ -5,7 +5,7 @@
 You are optimizing dragonfly network routing on a 3072-node HPC cluster with 16 groups of 48 switches each. Five factors — routing mode, virtual channel count, traffic pattern, link bandwidth, and job placement strategy — all potentially affect message latency and bisection throughput. A Plackett-Burman screening design efficiently identifies which factors dominate performance before committing to a full response-surface study.
 
 **This use case demonstrates:**
-- Plackett-Burman screening design (5 factors in 12 runs per block)
+- Plackett-Burman screening design (5 factors in 8 runs per block)
 - Adaptive routing optimization on dragonfly interconnects
 - Congestion-aware traffic management and placement strategies
 - Interaction effects between routing algorithm and communication pattern
