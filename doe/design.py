@@ -722,11 +722,13 @@ def _d_optimal(cfg: DOEConfig) -> list[ExperimentRun]:
     given number of runs.
     """
     import numpy as np
-    from .rsm import _build_design_matrix
+    from .rsm import _build_design_matrix, _factor_columns
 
-    n_factors = len(cfg.factors)
+    # The linear model's columns besides the intercept: one per factor, but
+    # k - 1 for a factor with k > 2 levels coded by its levels.
+    n_columns = sum(len(_factor_columns(f)) for f in cfg.factors)
     # Default n_runs: 2 * n_terms for linear model
-    n_runs = cfg.lhs_samples if cfg.lhs_samples > 0 else max(n_factors + 2, 2 * n_factors)
+    n_runs = cfg.lhs_samples if cfg.lhs_samples > 0 else max(n_columns + 2, 2 * n_columns)
 
     # Build a candidate set. For continuous factors with only 2 levels we'd
     # otherwise be stuck with corner-only candidates, so add interior points

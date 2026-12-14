@@ -23,6 +23,7 @@ from .models import (
     LenthAnalysis,
 )
 from .analysis import analyze, _load_all_results, _compute_main_effects
+from .optimize import quadratic_column_count
 from .rsm import fit_rsm
 
 
@@ -323,8 +324,7 @@ def _run_optimization(
         # RSM models
         rsm_linear = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors, model_type="linear")
         rsm_quad = None
-        n_factors = len(matrix.factor_names)
-        n_quad_terms = 1 + n_factors + n_factors * (n_factors - 1) // 2 + n_factors
+        n_quad_terms = quadratic_column_count(valid_runs, matrix.factor_names, cfg.factors)
         if len(valid_runs) >= n_quad_terms + 1:
             try:
                 rsm_quad = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors, model_type="quadratic")

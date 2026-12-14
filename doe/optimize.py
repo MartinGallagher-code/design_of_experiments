@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-from itertools import combinations
 from typing import Any, cast
 
 from .levels import format_level, is_whole_number
@@ -276,7 +275,7 @@ def multi_objective(
     Finds the factor settings that maximize D.
     """
     import numpy as np
-    from .rsm import _encode_factor_value
+    from .rsm import predict_runs
 
     results_dir = results_dir or cfg.out_directory or "results"
     all_data = _load_all_results(matrix.runs, results_dir, partial=partial)
@@ -289,6 +288,7 @@ def multi_objective(
     # Collect all response data and fit RSM models
     response_data = {}  # resp_name -> {run_id: value}
     rsm_models = {}     # resp_name -> RSMModel
+    rsm_types: dict[str, str] = {}  # resp_name -> "linear" | "quadratic"
     valid_runs_all = None
 
     for resp in cfg.responses:
@@ -311,10 +311,10 @@ def multi_objective(
             valid_runs_all &= set(r.run_id for r in valid_runs)
 
         # Fit best RSM model
-        n_factors = len(matrix.factor_names)
-        n_quad_terms = 1 + n_factors + n_factors * (n_factors - 1) // 2 + n_factors
+        n_quad_terms = quadratic_column_count(valid_runs, matrix.factor_names, cfg.factors)
 
-        rsm = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors, model_type="linear")
+        rsm = linear_model = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors,
+                                     model_type="linear")
 
         if len(valid_runs) >= n_quad_terms + 1:
             try:
@@ -326,6 +326,7 @@ def multi_objective(
 
         rsm.response_name = resp.name
         rsm_models[resp.name] = rsm
+        rsm_types[resp.name] = "linear" if rsm is linear_model else "quadratic"
 
     if len(response_data) < 2:
         print("Not enough responses with data for multi-objective optimization.")
@@ -455,7 +456,21 @@ def multi_objective(
             for fname, pts in zip(matrix.factor_names, grid_points_per_factor)
         ])
 
-    # Evaluate RSM predictions at each grid point
+    # Evaluate RSM predictions at each grid point, coded and expanded as
+    # each model's fit was (a factor with more than two levels coded by its
+    # levels has indicator columns)
+    grid_runs = [
+        ExperimentRun(run_id=0, block_id=0, factor_values={
+            fname: str(point[j]) for j, fname in enumerate(matrix.factor_names)
+        })
+        for point in grid
+    ]
+    grid_predictions = {
+        name: predict_runs(model.coefficients, grid_runs, matrix.factor_names,
+                           cfg.factors, rsm_types[name])
+        for name, model in rsm_models.items()
+    }
+
     best_grid_D = best_D
     best_grid_point: Any = None
     best_grid_individual: dict[str, float] | None = None
@@ -472,27 +487,7 @@ def multi_objective(
                 all_valid = False
                 break
 
-            model = rsm_models[resp.name]
-            # Build prediction from coefficients
-            coded_vals = {}
-            for j, fname in enumerate(matrix.factor_names):
-                factor = factor_map[fname]
-                val_str = str(point[j]) if not isinstance(point[j], str) else point[j]
-                coded_vals[fname] = _encode_factor_value(val_str, factor)
-
-            # Evaluate model
-            pred = model.coefficients.get("intercept", 0.0)
-            for fname in matrix.factor_names:
-                pred += model.coefficients.get(fname, 0.0) * coded_vals[fname]
-            # Interaction terms
-            for a, b in combinations(matrix.factor_names, 2):
-                key = f"{a}*{b}"
-                pred += model.coefficients.get(key, 0.0) * coded_vals[a] * coded_vals[b]
-            # Quadratic terms
-            for fname in matrix.factor_names:
-                key = f"{fname}^2"
-                pred += model.coefficients.get(key, 0.0) * coded_vals[fname] ** 2
-
+            pred = float(grid_predictions[resp.name][i])
             predictions[resp.name] = pred
             low, high = resp_bounds[resp.name]
             d = _desirability(pred, low, high, resp.optimize)

@@ -193,9 +193,19 @@ many it lists and in whatever order: `["1", "4", "16", "32"]` is coded over
 1..32. Every setting doe hands back from a fitted surface (`optimize`, the
 stationary point, `--steepest`, `next-batch`, `augment`, `sensitivity`) is
 decoded on that same scale.
-A two-level categorical factor is −1 for the first of its `levels` (sorted)
-and +1 for the second; one with more levels is coded by its place in that
-sorted list, spread from −1 to +1. `prediction_interval` and
+A two-level categorical factor is one term, −1 for the first of its `levels`
+(sorted) and +1 for the second. One with k > 2 levels is k − 1 effect-coded
+terms, `name[level]` for each level but the first sorted: a run at that level
+is 1 in its own term and 0 in the others, and a run at the first level is −1
+in all of them. So each term is a level's difference from the average of the
+levels, and the order of the levels does not change any prediction. In the
+quadratic model a categorical factor has interaction terms with every other
+factor (`iodepth*scheduler[none]`) but no squared term. `optimize` tries
+each of its levels (each combination, with several such factors) and reports
+the best; the stationary point leaves it out, so it is the stationary point
+of the surface averaged over its levels; `--steepest` holds it at its best
+level. The D-optimal design (`operation: "d_optimal"`) uses the same terms,
+so it spreads its runs over every level. `prediction_interval` and
 `confidence_interval` are present as `--kind` asks, and `null` at a point
 the runs cannot determine.
 
