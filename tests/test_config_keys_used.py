@@ -198,18 +198,23 @@ def test_stop_flag_clears_when_a_later_call_does_not_stop(tmp_path):
 
 # --- runner.result_file ------------------------------------------------------
 
-def test_result_file_is_gone_but_old_configs_still_load(tmp_path):
+def test_result_file_is_gone_but_old_configs_still_load(tmp_path, capsys):
     from doe.codegen import _blank_config_template
     assert "result_file" not in _blank_config_template()["runner"]
     path = tmp_path / "config.json"
     path.write_text(json.dumps({
-        "factors": [{"name": "A", "levels": ["1", "2"]}],
+        "factors": [{"name": "A", "levels": ["1", "2"],
+                     "type": "categorical"}],
         "runner": {"arg_style": "env", "result_file": "json"},
         "settings": {"operation": "full_factorial"},
     }))
-    cfg = load_config(str(path), strict=False)
+    cfg = load_config(str(path), strict=False, strict_keys=False)
     assert cfg.runner.arg_style == "env"
     assert not hasattr(cfg.runner, "result_file")
+    assert ("Warning: unknown key 'result_file' in runner; it is ignored."
+            in capsys.readouterr().out)
+    with pytest.raises(ValueError, match="unknown key 'result_file' in runner"):
+        load_config(str(path), strict=False, strict_keys=True)
 
 
 # --- descriptions ------------------------------------------------------------

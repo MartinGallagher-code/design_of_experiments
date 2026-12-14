@@ -90,7 +90,17 @@ def plan_next_batch(
     -------
     tuple of (DesignMatrix, AdaptiveState)
         The new batch of runs and the current adaptive state.
+
+    Raises
+    ------
+    ValueError
+        If the strategy is not one of ``ADAPTIVE_STRATEGIES`` or
+        ``response_name`` names no response (each used to fall back silently,
+        to ``balanced`` and to the first response).
     """
+    from .config import check_adaptive
+    check_adaptive(adaptive_cfg, [r.name for r in cfg.responses])
+
     results_dir = results_dir or cfg.out_directory or "results"
 
     # Adaptive state lives at the BASE level (not in any rotating session
