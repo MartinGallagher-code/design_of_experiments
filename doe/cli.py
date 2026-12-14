@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 from importlib.abc import Traversable
-from typing import TypedDict, cast
+from typing import NoReturn, TypedDict, cast
 import csv
 import io
 import json
@@ -30,6 +30,20 @@ from doe.models import (
 
 
 _MATRIX_FILENAME = "design_matrix.json"
+
+
+class CommandError(Exception):
+    """A doe command failed or refused to do what it was asked.
+
+    ``main()`` prints the message on stderr as ``Error: <message>`` and exits
+    with status 1, so scripts and CI can see the failure.
+    """
+
+
+def _exit_error(message: str) -> NoReturn:
+    """Print ``Error: <message>`` on stderr and exit with status 1."""
+    print(f"Error: {message}", file=sys.stderr)
+    raise SystemExit(1)
 
 
 class _TemplateInfo(TypedDict):
@@ -552,6 +566,13 @@ def main() -> None:
                          "'adaptive_state_<NAME>.json' under cfg.out_directory. "
                          "Default state file persists across --session switches.")
 
+    # Every command that reads a config can be told to reject unknown keys.
+    for sub in subparsers.choices.values():
+        if "--config" in sub._option_string_actions:
+            sub.add_argument("--strict", action="store_true",
+                             help="Make an unknown key in the config an error, "
+                                  "not a warning")
+
     args = parser.parse_args()
 
     if args.version:
@@ -561,21 +582,27 @@ def main() -> None:
         parser.print_help()
         raise SystemExit(1)
 
+    import doe.config
+    doe.config.STRICT_KEYS = bool(getattr(args, "strict", False))
+
+    # Exit statuses: 0 success, 1 a failure or refusal (the message on
+    # stderr), 2 a usage error (argparse).
     try:
         _dispatch(args)
+    except CommandError as e:
+        _exit_error(str(e))
     except FileNotFoundError as e:
-        print(f"Error: {e}")
+        _exit_error(str(e))
     except json.JSONDecodeError as e:
-        print(f"Error: invalid JSON in config file: {e}")
+        _exit_error(f"invalid JSON in config file: {e}")
     except ValueError as e:
-        print(f"Error: {e}")
+        _exit_error(str(e))
     except PermissionError as e:
-        print(f"Error: {e}")
+        _exit_error(str(e))
     except OSError as e:
         if "No such file or directory" in str(e):
-            print(f"Error: {e}")
-        else:
-            raise
+            _exit_error(str(e))
+        raise
 
 
 def _dispatch(args: argparse.Namespace) -> None:
@@ -626,7 +653,6 @@ def _dispatch(args: argparse.Namespace) -> None:
                 print(f"\nNote: excluded run IDs from analysis: {sorted(args.filter_runs)}")
         except FileNotFoundError:
             _no_results_message(cfg, matrix)
-            return
         _print_report(report)
         if args.csv:
             from doe.analysis import export_csv
@@ -663,7 +689,6 @@ def _dispatch(args: argparse.Namespace) -> None:
             _run_optimize(matrix, cfg, args)
         except FileNotFoundError:
             _no_results_message(cfg, matrix)
-            return
 
     elif args.command == "predict":
         status = _run_predict(args)
@@ -679,7 +704,6 @@ def _dispatch(args: argparse.Namespace) -> None:
             generate_report(matrix, cfg, results_dir=results_dir, output_path=args.output, partial=args.partial, include_paths=args.include)
         except FileNotFoundError:
             _no_results_message(cfg, matrix)
-            return
 
     elif args.command == "record":
         cfg = load_config(args.config)
@@ -864,11 +888,10 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "scaffold-config":
         if os.path.exists(args.output) and not args.force:
-            print(
-                f"Error: '{args.output}' already exists. "
+            raise CommandError(
+                f"'{args.output}' already exists. "
                 f"Pass --force to overwrite or --output FILE to write elsewhere."
             )
-            return
         from doe.codegen import generate_config_template
         generate_config_template(args.output)
         print(f"Wrote starter config -> {args.output}")
@@ -885,11 +908,10 @@ def _dispatch(args: argparse.Namespace) -> None:
         default_name = "test.py" if args.language == "py" else "test.sh"
         output_path = args.output or default_name
         if os.path.exists(output_path) and not args.force:
-            print(
-                f"Error: '{output_path}' already exists. "
+            raise CommandError(
+                f"'{output_path}' already exists. "
                 f"Pass --force to overwrite or --output FILE to write elsewhere."
             )
-            return
         from doe.codegen import generate_test_scaffold
         generate_test_scaffold(cfg, output_path, language=args.language)
         print(f"Wrote test scaffold -> {output_path}")
@@ -917,7 +939,6 @@ def _dispatch(args: argparse.Namespace) -> None:
             )
         except FileNotFoundError:
             _no_results_message(cfg, matrix)
-            return
         if state.should_stop:
             print(f"Stopping recommended: {state.stop_reason}")
             print(f"Completed {state.phase} phases with {state.total_runs} total runs.")
@@ -933,8 +954,20 @@ def _dispatch(args: argparse.Namespace) -> None:
             print(f"Design matrix updated: {len(merged.runs)} total runs")
 
 
-def _no_results_message(cfg: DOEConfig, matrix: DesignMatrix) -> None:
-    """Print a friendly message when results are missing."""
+def _no_results_message(cfg: DOEConfig, matrix: DesignMatrix) -> NoReturn:
+    """Explain on stderr that results are missing, then exit with status 1.
+
+    The command could not do its work, so it is a failure: the guidance goes to
+    stderr with the rest of the error output, and the exit status says so.
+    """
+    import contextlib
+    with contextlib.redirect_stdout(sys.stderr):
+        _print_no_results(cfg, matrix)
+    raise SystemExit(1)
+
+
+def _print_no_results(cfg: DOEConfig, matrix: DesignMatrix) -> None:
+    """Print the missing-results guidance."""
     results_dir = cfg.out_directory or "results"
     n_runs = len(matrix.runs)
     print(f"No results found in '{results_dir}/'.")
@@ -1070,17 +1103,14 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
     --factors / --responses / --budget / --goal, using the same logic
     as 'doe suggest'."""
     if args.budget is None:
-        print("Error: --budget is required when bootstrapping with --factors.")
-        return
+        raise CommandError("--budget is required when bootstrapping with --factors.")
     if args.factors < 1 or args.budget < 1:
-        print("Error: --factors and --budget must both be positive.")
-        return
+        raise CommandError("--factors and --budget must both be positive.")
     if args.categorical < 0 or args.categorical > args.factors:
-        print(
-            f"Error: --categorical ({args.categorical}) must be between "
+        raise CommandError(
+            f"--categorical ({args.categorical}) must be between "
             f"0 and --factors ({args.factors})."
         )
-        return
 
     from doe.suggest import suggest
     from doe.codegen import generate_config_template, generate_test_scaffold
@@ -1092,11 +1122,9 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
     test_path = os.path.join(out_dir, "test.py") if args.with_test else None
 
     if os.path.exists(config_path):
-        print(f"Error: '{config_path}' already exists; refusing to overwrite.")
-        return
+        raise CommandError(f"'{config_path}' already exists; refusing to overwrite.")
     if test_path and os.path.exists(test_path):
-        print(f"Error: '{test_path}' already exists; refusing to overwrite.")
-        return
+        raise CommandError(f"'{test_path}' already exists; refusing to overwrite.")
 
     kinds = (
         ["categorical"] * args.categorical
@@ -1267,20 +1295,19 @@ def _handle_init(args: argparse.Namespace) -> None:
         if len(matches) == 1:
             template_name = matches[0]
         elif len(matches) > 1:
-            print(f"Ambiguous template '{args.template}'. Matches:")
-            for m in matches:
-                print(f"  {m}")
-            return
+            raise CommandError(
+                f"ambiguous template '{args.template}'. Matches:\n"
+                + "\n".join(f"  {m}" for m in matches)
+            )
         else:
-            print(f"Unknown template '{args.template}'. Run 'doe init --list' to see available templates.")
-            return
+            raise CommandError(f"unknown template '{args.template}'. "
+                               f"Run 'doe init --list' to see available templates.")
 
     info = templates[template_name]
     out_dir = os.path.join(args.output_dir, template_name)
 
     if os.path.exists(out_dir):
-        print(f"Error: directory '{out_dir}' already exists.")
-        return
+        raise CommandError(f"directory '{out_dir}' already exists.")
 
     os.makedirs(out_dir)
 
@@ -1412,8 +1439,7 @@ def _handle_record(matrix: DesignMatrix, cfg: DOEConfig, run_arg: str) -> None:
         try:
             run_id = int(run_arg)
         except ValueError:
-            print(f"Error: --run must be a number or 'all', got '{run_arg}'")
-            return
+            raise CommandError(f"--run must be a number or 'all', got '{run_arg}'") from None
 
         run = None
         for r in matrix.runs:
@@ -1421,8 +1447,7 @@ def _handle_record(matrix: DesignMatrix, cfg: DOEConfig, run_arg: str) -> None:
                 run = r
                 break
         if run is None:
-            print(f"Error: run {run_id} not found. Valid run IDs: 1-{len(matrix.runs)}")
-            return
+            raise CommandError(f"run {run_id} not found. Valid run IDs: 1-{len(matrix.runs)}")
 
         try:
             _record_single_run(run, matrix, cfg, results_dir)
@@ -1634,9 +1659,8 @@ def _handle_export_data(matrix: DesignMatrix, cfg: DOEConfig, fmt: str = "csv",
     if missing_runs and not partial:
         missing_ids = ", ".join(str(r) for r in missing_runs[:10])
         suffix = f" (and {len(missing_runs) - 10} more)" if len(missing_runs) > 10 else ""
-        print(f"Error: missing results for runs: {missing_ids}{suffix}", file=__import__('sys').stderr)
-        print("Use --partial to include runs with missing response values.", file=__import__('sys').stderr)
-        raise SystemExit(1)
+        raise CommandError(f"missing results for runs: {missing_ids}{suffix}\n"
+                           "Use --partial to include runs with missing response values.")
 
     # Build rows
     buf = io.StringIO()
@@ -1748,16 +1772,14 @@ def _handle_sensitivity(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
         numeric_names.append(fname)
         bounds.append((low, high))
     if not numeric_names:
-        print("No numeric factors with a usable range; nothing to analyse.")
-        return
+        raise CommandError("no numeric factors with a usable range; nothing to analyse.")
 
     target_responses = (
         [r for r in cfg.responses if r.name == args.response]
         if args.response else list(cfg.responses)
     )
     if not target_responses:
-        print(f"Response '{args.response}' not found in config.")
-        return
+        raise CommandError(f"response '{args.response}' not found in config.")
 
     all_data = _load_all_results(matrix.runs, results_dir, partial=args.partial)
     n = len(matrix.runs)
@@ -1870,9 +1892,8 @@ def _handle_power(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
             pass
 
     if sigma is None:
-        print("Error: --sigma is required when no results are available for estimation.")
-        print("Usage: doe power --config FILE --sigma FLOAT [--delta FLOAT]")
-        return
+        raise CommandError("--sigma is required when no results are available for estimation.\n"
+                           "Usage: doe power --config FILE --sigma FLOAT [--delta FLOAT]")
 
     df_model = sum(len(f.levels) - 1 for f in cfg.factors)
     df_error = max(1, n - 1 - df_model)
@@ -1884,8 +1905,7 @@ def _handle_power(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
         delta=delta, alpha=alpha,
     )
     if ap is None:
-        print("Cannot compute power: df_error is zero (saturated design).")
-        return
+        raise CommandError("cannot compute power: df_error is zero (saturated design).")
 
     _print_achieved_power(ap, header_prefix="Power Analysis")
 
@@ -1909,6 +1929,13 @@ def _print_matrix(matrix: DesignMatrix, cfg: DOEConfig | None = None) -> None:
     if cfg and cfg.fixed_factors:
         ff_str = ", ".join(f"{k}={v}" for k, v in cfg.fixed_factors.items())
         print(f"Fixed     : {ff_str}")
+    if cfg:
+        described = [(f.name, f.description) for f in cfg.factors if f.description]
+        described += [(r.name, r.description) for r in cfg.responses if r.description]
+        if described:
+            print("\nDescriptions:")
+            for name, desc in described:
+                print(f"  {name}: {desc}")
     if matrix.metadata.get("alias_structure"):
         print(f"\nAlias Structure:")
         for alias in cast("list[object]", matrix.metadata["alias_structure"]):

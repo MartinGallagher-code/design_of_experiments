@@ -190,8 +190,7 @@ The tool is driven by a JSON configuration file. Here is a full example:
         {"name": "cost",  "optimize": "minimize", "unit": "USD", "description": "Production cost", "weight": 1.0}
     ],
     "runner": {
-        "arg_style": "double-dash",
-        "result_file": "json"
+        "arg_style": "double-dash"
     },
     "settings": {
         "block_count": 1,
@@ -223,11 +222,16 @@ Each factor can be specified as a dict or a legacy array:
 |-------|----------|-------------|
 | `name` | Yes | Unique factor name |
 | `levels` | Yes | At least 2 levels |
-| `type` | No | `categorical` (default), `continuous`, or `ordinal` |
+| `type` | When the levels are numbers | `continuous`, `ordinal`, or `categorical`; without it, numeric levels are an error and other levels are `categorical` |
 | `unit` | No | Unit of measurement |
 | `description` | No | Human-readable description |
 
-**Legacy array format**: `["factor_name", "level1", "level2", ...]`
+**Legacy array format**: `["factor_name", "level1", "level2", ...]` (always categorical)
+
+A key the loader does not know (say `operaton` or `optimise`) is reported
+with a "did you mean" suggestion and ignored; add `--strict` to any command
+that takes `--config` to make it an error. Keys beginning with `_` are
+comments.
 
 #### `fixed_factors` (optional)
 Key-value pairs passed to every run unchanged:
@@ -251,7 +255,6 @@ If omitted, defaults to a single response named `"response"`.
 | Field | Default | Description |
 |-------|---------|-------------|
 | `arg_style` | `double-dash` | How factors are passed to the test script: `double-dash` (`--name value`), `env` (environment variables), or `positional` |
-| `result_file` | `json` | Result file format |
 
 #### `settings` (required)
 | Field | Default | Description |

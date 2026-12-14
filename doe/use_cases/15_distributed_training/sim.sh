@@ -18,16 +18,18 @@ while [[ $# -gt 0 ]]; do
     --gpu_count) gpu_count="$2"; shift 2 ;;
     --batch_per_gpu) batch_per_gpu="$2"; shift 2 ;;
     --gradient_compression) gradient_compression="$2"; shift 2 ;;
+    --model) model="$2"; shift 2 ;;
+    --dataset) dataset="$2"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
     *) echo "Unknown arg: $1"; exit 1 ;;
   esac
 done
 
 # Compute images_per_sec and scaling_efficiency
-read images_per_sec scaling_efficiency <<< $(awk \
+read images_per_sec scaling_efficiency <<< $(awk -v now="$(date +%s)" \
   -v gpus="$gpu_count" -v bpg="$batch_per_gpu" -v gc="$gradient_compression" '
 BEGIN {
-  srand(systime() + gpus * 100 + bpg);
+  srand(now + gpus * 100 + bpg);
   noise_i = (rand() - 0.5) * 40;
   noise_s = (rand() - 0.5) * 2.0;
 

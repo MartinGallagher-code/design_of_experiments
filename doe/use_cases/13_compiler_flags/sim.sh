@@ -27,17 +27,19 @@ while [[ $# -gt 0 ]]; do
     --unroll) unroll="$2"; shift 2 ;;
     --fast_math) fast_math="$2"; shift 2 ;;
     --pgo) pgo="$2"; shift 2 ;;
+    --compiler) compiler="$2"; shift 2 ;;
+    --benchmark) benchmark="$2"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
     *) echo "Unknown arg: $1"; exit 1 ;;
   esac
 done
 
 # Compute exec_time and binary_size
-read exec_time binary_size <<< $(awk \
+read exec_time binary_size <<< $(awk -v now="$(date +%s)" \
   -v opt="$opt_level" -v vec="$vectorize" -v lto="$lto" -v march="$march" \
   -v unroll="$unroll" -v fm="$fast_math" -v pgo="$pgo" '
 BEGIN {
-  srand(systime());
+  srand(now);
   noise_t = (rand() - 0.5) * 2.0;
   noise_s = (rand() - 0.5) * 0.4;
 
