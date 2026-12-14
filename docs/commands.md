@@ -115,7 +115,7 @@ have no results yet.
 
 | Flag | Effect |
 |------|--------|
-| `--results-dir DIR` | Override the default `out_directory`. Defaults to `<out>/latest` when present. |
+| `--results-dir DIR` | Override the default `out_directory`. Defaults to `<out>/latest` when present. When given, `report.html` is written into `DIR`, beside the results it was built from; otherwise into `processed_directory`, else `out_directory`, else `results/`. |
 | `--partial` | Skip missing run files instead of erroring. |
 | `--knee` | Run knee-point detection, and draw each knee found to `knee_<response>_<factor>.png` (unless `--no-plots`). |
 | `--no-rsm` | Skip the quadratic RSM refit and the model-adequacy / stationary-point / cross-validation sections. |

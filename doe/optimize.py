@@ -647,9 +647,10 @@ def multi_objective(
     else:
         # Latin hypercube-style random sampling
         n_samples = 5000
+        rng = np.random.default_rng(0)  # same data, same recommendation
         grid = np.column_stack([
-            np.random.choice(pts, size=n_samples) if pts.dtype.kind in ('U', 'S', 'O')
-            else _whole(np.random.uniform(pts.min(), pts.max(), size=n_samples),
+            rng.choice(pts, size=n_samples) if pts.dtype.kind in ('U', 'S', 'O')
+            else _whole(rng.uniform(pts.min(), pts.max(), size=n_samples),
                         factor_map[fname])
             for fname, pts in zip(matrix.factor_names, grid_points_per_factor)
         ])

@@ -317,7 +317,7 @@ Computes main effects, interaction effects, ANOVA table, and generates plots inc
 | Flag | Description |
 |------|-------------|
 | `--config` | Path to JSON config file (required) |
-| `--results-dir` | Override `out_directory` from config |
+| `--results-dir` | Override `out_directory` from config; `report.html` is then written there, beside the results |
 | `--no-plots` | Skip generating plot images |
 | `--csv` | Export results to CSV files in the specified directory |
 | `--partial` | Analyze only completed runs, skip missing results |
@@ -511,22 +511,39 @@ design_of_experiments/
 │   ├── cli.py              # CLI entry point (argparse, subcommands)
 │   ├── models.py           # Dataclasses (Factor, DOEConfig, DesignMatrix, AnovaTable, etc.)
 │   ├── config.py           # JSON config loading and validation
-│   ├── design.py           # Design matrix generation (11 design types + augmentation)
+│   ├── design.py           # Design matrix generation (design types + augmentation)
+│   ├── aliasing.py         # Alias / confounding structure of two-level designs
+│   ├── constraints.py      # Constraint expressions that filter generated runs
+│   ├── levels.py           # Whole-number factors
 │   ├── codegen.py          # Runner script generation (Jinja2)
+│   ├── runner.py           # Helpers for user-written Python test scripts
+│   ├── simulate.py         # Drive the design from a Python function (doe simulate)
 │   ├── analysis.py         # Results analysis, ANOVA, plotting, CSV export
 │   ├── rsm.py              # Response surface modeling, surface optimization, steepest ascent
+│   ├── mixture.py          # Scheffé analysis for mixture designs
 │   ├── optimize.py         # Optimization recommendations
 │   ├── predict.py          # Predictions with intervals (doe predict)
-│   └── report.py           # Self-contained HTML report generation
-├── templates/
-│   ├── runner_sh.j2        # Bash runner template (with error recovery)
-│   └── runner_py.j2        # Python runner template (with error recovery)
+│   ├── power.py            # Power calculations (doe power)
+│   ├── sensitivity.py      # Sobol sensitivity indices (doe sensitivity)
+│   ├── knee.py             # Knee-point detection (doe analyze --knee)
+│   ├── adaptive.py         # Adaptive / sequential experimentation (doe next-batch)
+│   ├── bo.py               # Gaussian-process surrogate + Expected Improvement
+│   ├── suggest.py          # Design recommendation (doe suggest)
+│   ├── calibrate.py        # Simulator calibration (doe calibrate)
+│   ├── compare.py          # Compare two result sessions (doe compare)
+│   ├── trend.py            # Multi-session trends (doe trend)
+│   ├── archive.py          # Reproducible session archives (doe archive)
+│   ├── serve.py            # Local HTTP server for browsing sessions (doe serve)
+│   ├── report.py           # Self-contained HTML report generation
+│   ├── templates/          # Jinja2 templates: runner scripts (sh, py, parallel py,
+│   │                       #   Slurm) and test-script scaffolds (sh, py)
+│   └── use_cases/          # The worked use cases (doe init --template NAME)
+├── docs/                   # The manual (MkDocs, published on Read the Docs)
 ├── tests/                  # Test suite (pytest)
-├── website/                # Project website with 221 use case walkthroughs
 ├── pyproject.toml          # Package metadata and build config
 └── .github/workflows/
     ├── ci.yml              # CI pipeline (Python 3.9/3.10/3.11/3.12)
-    └── publish.yml         # PyPI publish on release
+    └── release.yml         # Tag, GitHub release and PyPI publish on a version bump
 ```
 
 ## Development

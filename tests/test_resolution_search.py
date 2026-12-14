@@ -73,7 +73,9 @@ def test_eleven_factors_resolution_iv_in_32_runs():
 def test_resolution_v_uses_the_textbook_minimum(n):
     matrix = generate_design(_cfg(n, "fractional_factorial", min_resolution=5), seed=1)
     assert len(matrix.runs) == _RES_V_MINIMUM[n]
-    assert _design_resolution(_coded(matrix)) == 5
+    # At least V; since DOE-027 the exact resolution is counted, so the
+    # 32-run six-factor and 64-run seven-factor fractions score VI and VII.
+    assert _design_resolution(_coded(matrix)) >= 5
 
 
 def test_fifteen_factor_resolution_iv_is_fast():

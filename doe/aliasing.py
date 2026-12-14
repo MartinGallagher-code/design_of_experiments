@@ -206,9 +206,13 @@ def compute_alias_structure(
                 "interactions, but 2FIs are aliased in pairs."
             )
         else:
-            resolution = 5
+            # No full alias of length 3 or 4: the shortest defining word,
+            # when there is one, gives the resolution exactly (V, VI, ...).
+            word = shortest_word_length(Z, start=5)
+            resolution = 5 if word is None else word
             notes.append(
-                "Resolution V or higher: main effects and 2FIs are all "
+                f"Resolution {roman_numeral(resolution)}"
+                f"{' or higher' if word is None else ''}: main effects and 2FIs are all "
                 "estimable independently."
             )
     else:
@@ -250,3 +254,43 @@ def compute_alias_structure(
         main_effects=main_entries,
         two_factor_interactions=twofi_entries,
     )
+
+
+def shortest_word_length(coded: np.ndarray, start: int = 1) -> int | None:
+    """Length of the shortest defining word of a two-level design.
+
+    A defining word is a set of columns whose elementwise product is constant
+    (all +1 or all -1): those effects are confounded with the mean, and the
+    length of the shortest such word is the design's resolution. *coded* holds
+    the design in ±1 coding, one column per factor. Words shorter than
+    *start* are not looked for. Returns ``None`` when no word of length
+    *start* or more exists, as in a full factorial.
+    """
+    n_runs, n_cols = coded.shape
+    # A ±1 column is a bit pattern (bit set where the entry is -1); the
+    # product of columns is then the XOR of their patterns, and a product is
+    # constant when that XOR is all zeros or all ones.
+    patterns = [int("".join("1" if v < 0 else "0" for v in coded[:, j]), 2)
+                for j in range(n_cols)]
+    all_ones = (1 << n_runs) - 1
+    for size in range(max(1, start), n_cols + 1):
+        for combo in combinations(patterns, size):
+            product = 0
+            for p in combo:
+                product ^= p
+            if product in (0, all_ones):
+                return size
+    return None
+
+
+def roman_numeral(n: int) -> str:
+    """*n* (1 to 3999) in Roman numerals, as resolutions are written: 4 -> 'IV'."""
+    numerals = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"),
+                (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"),
+                (5, "V"), (4, "IV"), (1, "I")]
+    out = ""
+    for value, letters in numerals:
+        while n >= value:
+            out += letters
+            n -= value
+    return out

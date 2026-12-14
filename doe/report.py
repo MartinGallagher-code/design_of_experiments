@@ -1050,7 +1050,8 @@ def _build_alias_structure(alias: AliasStructure | None) -> str:
 
     label = alias.design_type.replace("_", " ").title()
     if alias.resolution is not None:
-        label += f" (Resolution {'I' * alias.resolution})"
+        from .aliasing import roman_numeral
+        label += f" (Resolution {roman_numeral(alias.resolution)})"
 
     notes_html = ""
     if alias.notes:

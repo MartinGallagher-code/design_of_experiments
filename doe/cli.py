@@ -226,7 +226,7 @@ def main() -> None:
                           "Pass without an argument for timestamp-only.")
     gen.add_argument("--resolution", type=int, default=None, metavar="N",
                      help="For fractional_factorial designs: minimum required "
-                          "resolution (3 / 4 / 5+). Bumps run count when "
+                          "resolution (3, 4, 5, 6, ...). Bumps run count when "
                           "necessary. Overrides settings.min_resolution.")
     gen.add_argument("--replicate-center", type=int, default=None, metavar="N",
                      dest="replicate_center",
@@ -712,7 +712,7 @@ def _dispatch(args: argparse.Namespace) -> None:
                 print(f"CSV exported: {p}")
         if not args.no_report:
             from doe.report import generate_report
-            processed_dir = cfg.processed_directory or cfg.out_directory or "results"
+            processed_dir = args.results_dir or cfg.processed_directory or cfg.out_directory or "results"
             report_path = os.path.join(processed_dir, "report.html")
             generate_report(matrix, cfg, results_dir=results_dir, output_path=report_path, partial=args.partial, filter_factors=args.factor,
                             no_plots=args.no_plots, exclude_run_ids=args.filter_runs, fit_rsm=not args.no_rsm, cv_folds=args.cv_folds)
@@ -2287,7 +2287,8 @@ def _print_achieved_power(ap: AchievedPower, header_prefix: str = "Achieved Powe
 def _print_alias_structure(alias: AliasStructure) -> None:
     label = alias.design_type.replace("_", " ").title()
     if alias.resolution is not None:
-        label += f" (Resolution {'I' * alias.resolution})"
+        from doe.aliasing import roman_numeral
+        label += f" (Resolution {roman_numeral(alias.resolution)})"
     print(f"\n=== Alias Structure: {label} ===")
     for note in alias.notes:
         print(f"  Note: {note}")
