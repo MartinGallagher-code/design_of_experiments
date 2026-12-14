@@ -20,19 +20,48 @@ from .models import (
     AchievedPower,
     CrossValidation,
     AliasEntry,
+    LenthAnalysis,
 )
 from .analysis import analyze, _load_all_results, _compute_main_effects
+from .mixture import is_mixture_operation
+from .models import ExperimentRun
+from .optimize import (
+    lack_of_fit_p, mixture_optimum, model_quality, quadratic_column_count,
+    scheffe_lack_of_fit_p,
+)
 from .rsm import fit_rsm
 
 
-class _OptimizationRecord(TypedDict):
-    """Structured optimization result for a single response."""
+class _MixtureRecord(TypedDict):
+    """A mixture response's Scheffé model and its optimum on the simplex
+    (``optimize.mixture_optimum``). ``fitted`` is False when no model could
+    be fitted, and the other fields are then empty."""
+    fitted: bool
+    model_form: str
+    saturated: bool
+    r2: float
+    adj_r2: float
+    coefficients: list[tuple[str, float]]
+    settings: dict[str, float]
+    proportions: dict[str, float]
+    predicted_value: float
+    quality: str
+
+
+class _OptimizationBase(TypedDict):
+    """What every response's optimization record has."""
     response_name: str
     direction: str
     unit: str
     best_run_id: int
     best_settings: dict[str, str]
     best_value: float
+    mixture: _MixtureRecord | None   # set for a mixture design, None otherwise
+
+
+class _OptimizationRecord(_OptimizationBase, total=False):
+    """Structured optimization result for a single response. The response
+    surface fields are absent for a mixture, which has ``mixture`` instead."""
     linear_r2: float
     linear_adj_r2: float
     linear_coeffs: dict[str, float]
@@ -54,6 +83,10 @@ def generate_report(
     partial: bool = False,
     filter_factors: list[str] | None = None,
     include_paths: list[str] | None = None,
+    no_plots: bool = False,
+    exclude_run_ids: list[int] | None = None,
+    fit_rsm: bool = True,
+    cv_folds: int | None = None,
 ) -> str:
     """Run analysis and generate a self-contained HTML report.
 
@@ -72,6 +105,12 @@ def generate_report(
         When True, skip missing result files and analyze only completed runs.
     filter_factors : list[str] | None
         When provided, restrict analysis to only the named factor(s).
+    no_plots : bool
+        When True, draw no plots and embed none (``doe analyze --no-plots``).
+    exclude_run_ids, fit_rsm, cv_folds
+        Passed to :func:`doe.analysis.analyze`, as ``doe analyze``'s
+        ``--filter-runs``, ``--no-rsm`` and ``--cv-folds`` set them; the
+        excluded runs are left out of the optimisation section too.
 
     Returns
     -------
@@ -79,7 +118,9 @@ def generate_report(
         The *output_path* that was written.
     """
     results_dir_resolved = results_dir or cfg.out_directory or "results"
-    report = analyze(matrix, cfg, results_dir=results_dir, no_plots=False, partial=partial, filter_factors=filter_factors)
+    report = analyze(matrix, cfg, results_dir=results_dir, no_plots=no_plots, partial=partial,
+                     filter_factors=filter_factors, exclude_run_ids=exclude_run_ids,
+                     fit_rsm=fit_rsm, cv_folds=cv_folds)
 
     # --- Encode plot images as base64 data URIs ---
     pareto_images: dict[str, str] = {}
@@ -93,7 +134,10 @@ def generate_report(
     # --- Collect RSM surface plot images ---
     rsm_images: dict[str, list[tuple[str, str]]] = {}  # resp_name -> [(label, data_uri)]
     processed_dir = cfg.processed_directory or results_dir_resolved
-    if os.path.isdir(processed_dir):
+    # None for a mixture (analyze draws none), so an older run's files left
+    # in the directory are not shown either.
+    if (not no_plots and os.path.isdir(processed_dir)
+            and not is_mixture_operation(cfg.operation)):
         import glob as _glob
         for resp in cfg.responses:
             safe = resp.name.replace("/", "_").replace(" ", "_")
@@ -108,14 +152,24 @@ def generate_report(
                     rsm_images[resp.name].append((label, _encode_image(rsm_path)))
 
     # --- Run optimization analysis ---
-    optimization_data = _run_optimization(matrix, cfg, results_dir_resolved, partial=partial)
+    excluded = set(exclude_run_ids or [])
+    opt_matrix = matrix
+    if excluded:
+        opt_matrix = DesignMatrix(
+            runs=[r for r in matrix.runs if r.run_id not in excluded],
+            factor_names=matrix.factor_names,
+            operation=matrix.operation,
+            metadata=matrix.metadata,
+        )
+    optimization_data = _run_optimization(opt_matrix, cfg, results_dir_resolved, partial=partial)
 
     # --- Build HTML sections ---
     plan_name = html.escape(str(cfg.metadata.get("name", "Unnamed Experiment")))
     plan_desc = html.escape(str(cfg.metadata.get("description", "")))
     timestamp = html.escape(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
-    header_html = _build_header(plan_name, plan_desc, timestamp, partial=partial)
+    header_html = _build_header(plan_name, plan_desc, timestamp, partial=partial,
+                                excluded_run_ids=sorted(excluded))
     design_summary_html = _build_design_summary(matrix, cfg)
     normal_images: dict[str, str] = {}
     for resp_name, path in report.normal_plot_paths.items():
@@ -174,12 +228,19 @@ def _encode_image(path: str) -> str:
     return f"data:image/png;base64,{data}"
 
 
-def _build_header(name: str, description: str, timestamp: str, partial: bool = False) -> str:
+def _build_header(name: str, description: str, timestamp: str, partial: bool = False,
+                  excluded_run_ids: list[int] | None = None) -> str:
     desc_block = f'<p class="description">{description}</p>' if description else ""
     partial_block = (
         '  <p style="color: #b8860b; font-weight: bold; margin-top: 8px;">'
         'Note: This is a partial analysis based on incomplete experiment data.</p>\n'
     ) if partial else ""
+    if excluded_run_ids:
+        partial_block += (
+            '  <p style="color: #b8860b; font-weight: bold; margin-top: 8px;">'
+            'Note: run IDs excluded from the analysis: '
+            f'{html.escape(", ".join(str(i) for i in excluded_run_ids))}.</p>\n'
+        )
     return (
         f'<header>\n'
         f'  <h1>{name}</h1>\n'
@@ -202,12 +263,29 @@ def _build_design_summary(matrix: DesignMatrix, cfg: DOEConfig) -> str:
         ftype = html.escape(f.type)
         flevels = html.escape(", ".join(f.levels))
         funit = html.escape(f.unit) if f.unit else "&mdash;"
+        fdesc = html.escape(f.description) if f.description else "&mdash;"
         factor_rows += (
             f"      <tr>"
             f"<td>{fname}</td>"
             f"<td>{ftype}</td>"
             f"<td class=\"mono\">{flevels}</td>"
             f"<td>{funit}</td>"
+            f"<td>{fdesc}</td>"
+            f"</tr>\n"
+        )
+
+    response_rows = ""
+    for r in cfg.responses:
+        rname = html.escape(r.name)
+        rgoal = html.escape(r.optimize)
+        runit = html.escape(r.unit) if r.unit else "&mdash;"
+        rdesc = html.escape(r.description) if r.description else "&mdash;"
+        response_rows += (
+            f"      <tr>"
+            f"<td>{rname}</td>"
+            f"<td>{rgoal}</td>"
+            f"<td>{runit}</td>"
+            f"<td>{rdesc}</td>"
             f"</tr>\n"
         )
 
@@ -223,9 +301,18 @@ def _build_design_summary(matrix: DesignMatrix, cfg: DOEConfig) -> str:
         '  </table>\n'
         '  <h3>Factor Details</h3>\n'
         '  <table class="data-table">\n'
-        '    <thead><tr><th>Name</th><th>Type</th><th>Levels</th><th>Unit</th></tr></thead>\n'
+        '    <thead><tr><th>Name</th><th>Type</th><th>Levels</th><th>Unit</th>'
+        '<th>Description</th></tr></thead>\n'
         '    <tbody>\n'
         f'{factor_rows}'
+        '    </tbody>\n'
+        '  </table>\n'
+        '  <h3>Responses</h3>\n'
+        '  <table class="data-table">\n'
+        '    <thead><tr><th>Name</th><th>Goal</th><th>Unit</th>'
+        '<th>Description</th></tr></thead>\n'
+        '    <tbody>\n'
+        f'{response_rows}'
         '    </tbody>\n'
         '  </table>\n'
         '  </div>\n'
@@ -264,14 +351,28 @@ def _run_optimization(
         best_settings = {fname: best_run.factor_values[fname] for fname in matrix.factor_names}
         best_value = responses[best_run.run_id]
 
+        if is_mixture_operation(cfg.operation):
+            results.append({
+                "response_name": resp.name,
+                "direction": direction,
+                "unit": resp.unit or "",
+                "best_run_id": best_run.run_id,
+                "best_settings": best_settings,
+                "best_value": best_value,
+                "mixture": _mixture_record(valid_runs, responses, matrix, cfg,
+                                           resp.name, direction),
+            })
+            continue
+
         # RSM models
-        rsm_linear = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors, model_type="linear")
+        rsm_linear = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors,
+                             model_type="linear", direction=direction)
         rsm_quad = None
-        n_factors = len(matrix.factor_names)
-        n_quad_terms = 1 + n_factors + n_factors * (n_factors - 1) // 2 + n_factors
+        n_quad_terms = quadratic_column_count(valid_runs, matrix.factor_names, cfg.factors)
         if len(valid_runs) >= n_quad_terms + 1:
             try:
-                rsm_quad = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors, model_type="quadratic")
+                rsm_quad = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors,
+                                   model_type="quadratic", direction=direction)
             except Exception:
                 pass
 
@@ -283,16 +384,9 @@ def _run_optimization(
         total_abs = sum(abs(e.main_effect) for e in effects) or 1.0
         importance = [(e.factor_name, e.main_effect, abs(e.main_effect) / total_abs * 100) for e in effects]
 
-        # R² quality
-        r2 = best_model.r_squared
-        if r2 > 0.9:
-            quality = "Excellent fit — surface predictions are reliable."
-        elif r2 > 0.7:
-            quality = "Good fit — general trends are captured, some noise remains."
-        elif r2 > 0.5:
-            quality = "Moderate fit — use predictions directionally, not precisely."
-        else:
-            quality = "Weak fit — consider adding center points or using a different design."
+        # Model quality: R², overridden by significant lack of fit
+        lof_p = lack_of_fit_p(best_model, valid_runs, responses, matrix.factor_names)
+        quality = model_quality(best_model.r_squared, lof_p)
 
         results.append({
             "response_name": resp.name,
@@ -301,6 +395,7 @@ def _run_optimization(
             "best_run_id": best_run.run_id,
             "best_settings": best_settings,
             "best_value": best_value,
+            "mixture": None,
             "linear_r2": rsm_linear.r_squared,
             "linear_adj_r2": rsm_linear.adj_r_squared,
             "linear_coeffs": rsm_linear.coefficients,
@@ -315,6 +410,81 @@ def _run_optimization(
         })
 
     return results
+
+
+def _mixture_record(
+    valid_runs: list[ExperimentRun],
+    responses: dict[int, float],
+    matrix: DesignMatrix,
+    cfg: DOEConfig,
+    response_name: str,
+    direction: str,
+) -> _MixtureRecord:
+    """The Scheffé model and simplex optimum ``doe optimize`` reports."""
+    found = mixture_optimum(valid_runs, responses, matrix.factor_names, cfg.factors,
+                            response_name, direction)
+    if found is None:
+        return {"fitted": False, "model_form": "", "saturated": False,
+                "r2": float("nan"), "adj_r2": float("nan"), "coefficients": [],
+                "settings": {}, "proportions": {}, "predicted_value": float("nan"),
+                "quality": ""}
+    model, opt = found
+    saturated = model.n_observations <= model.n_parameters
+    return {
+        "fitted": True,
+        "model_form": model.model_form,
+        "saturated": saturated,
+        "r2": model.r_squared,
+        "adj_r2": model.adj_r_squared,
+        "coefficients": [(t.label, t.coefficient) for t in model.terms],
+        "settings": opt.settings,
+        "proportions": dict(zip(model.component_names, opt.proportions)),
+        "predicted_value": opt.predicted_value,
+        "quality": "" if saturated else model_quality(
+            model.r_squared,
+            scheffe_lack_of_fit_p(model, valid_runs, responses, matrix.factor_names)),
+    }
+
+
+def _mixture_optimization_html(mix: _MixtureRecord) -> str:
+    """The Scheffé model and its simplex optimum, for a mixture response."""
+    if not mix["fitted"]:
+        return ('  <p class="muted">No Scheff&eacute; model could be fitted to these '
+                'runs, so there is no predicted optimum.</p>\n')
+    if mix["saturated"]:
+        fit = "saturated: no run is left to judge the fit"
+    else:
+        fit = f'R&sup2; = {mix["r2"]:.4f}, Adj R&sup2; = {mix["adj_r2"]:.4f}'
+    coeff_rows = "".join(
+        f'      <tr><td>{html.escape(label)}</td><td class="mono">'
+        f'{"+" if coef >= 0 else ""}{coef:.4f}</td></tr>\n'
+        for label, coef in mix["coefficients"]
+    )
+    opt_rows = "".join(
+        f'      <tr><td>{html.escape(name)}</td><td class="mono">{value:.6g} '
+        f'(proportion {mix["proportions"][name]:.4f})</td></tr>\n'
+        for name, value in mix["settings"].items()
+    )
+    quality = (f'  <p class="muted">{html.escape(mix["quality"])}</p>\n'
+               if mix["quality"] else "")
+    return (
+        f'  <h3>Scheff&eacute; Model ({html.escape(mix["model_form"])}, {fit})</h3>\n'
+        f'  <table class="data-table">\n'
+        f'    <thead><tr><th>Term</th><th>Coefficient</th></tr></thead>\n'
+        f'    <tbody>\n'
+        f'{coeff_rows}'
+        f'    </tbody>\n'
+        f'  </table>\n'
+        f'  <h3>Mixture Optimum</h3>\n'
+        f'  <p class="muted">Searched over the simplex: every component &ge; 0, '
+        f'proportions adding to 1.</p>\n'
+        f'  <table class="info-table">\n'
+        f'{opt_rows}'
+        f'      <tr><td><strong>Predicted Value</strong></td><td class="mono"><strong>'
+        f'{mix["predicted_value"]:.4f}</strong></td></tr>\n'
+        f'  </table>\n'
+        f'{quality}'
+    )
 
 
 def _build_optimization(opt_data: list[_OptimizationRecord], cfg: DOEConfig) -> str:
@@ -339,6 +509,19 @@ def _build_optimization(opt_data: list[_OptimizationRecord], cfg: DOEConfig) -> 
             f'      <tr><td><strong>Value</strong></td><td class="mono"><strong>{opt["best_value"]:.4f}</strong></td></tr>\n'
             f'  </table>\n'
         )
+
+        mixture = opt["mixture"]
+        if mixture is not None:
+            sections.append(
+                f'<details open id="optimization-{_anchor_id(opt["response_name"])}">\n'
+                f'  <summary><h2>Optimization: {safe_name}{unit} ({direction})</h2></summary>\n'
+                f'  <div class="section-body">\n'
+                f'{best_html}'
+                f'{_mixture_optimization_html(mixture)}'
+                f'  </div>\n'
+                f'</details>\n'
+            )
+            continue
 
         # RSM model coefficients (best model)
         coeffs = opt["quad_coeffs"] if opt["best_model_label"] == "quadratic" and opt["quad_coeffs"] is not None else opt["linear_coeffs"]
@@ -426,11 +609,12 @@ def _build_results(
         effect_rows = ""
         for e in analysis.effects:
             ci_str = f"{e.ci_low:.4f} &ndash; {e.ci_high:.4f}" if (e.ci_low or e.ci_high) else "&mdash;"
+            se_str = f"{e.std_error:.4f}" if e.std_error is not None else "&mdash;"
             effect_rows += (
                 f"      <tr>"
                 f"<td>{html.escape(e.factor_name)}</td>"
                 f"<td class=\"mono\">{e.main_effect:.4f}</td>"
-                f"<td class=\"mono\">{e.std_error:.4f}</td>"
+                f"<td class=\"mono\">{se_str}</td>"
                 f"<td class=\"mono\">{ci_str}</td>"
                 f"<td class=\"mono\">{e.pct_contribution:.1f}%</td>"
                 f"</tr>\n"
@@ -488,7 +672,9 @@ def _build_results(
                     f'<td class="mono">{pe.ms:.4f}</td><td class="mono">&mdash;</td>'
                     f'<td class="mono">&mdash;</td></tr>\n'
                 )
-            if anova.error_row:
+            # With replicates the Error row is the Pure Error row: show it
+            # once, so the SS column adds up to the Total.
+            if anova.error_row and anova.error_method != "replicates":
                 err = anova.error_row
                 anova_rows_html += (
                     f'      <tr><td>{html.escape(err.source)}</td>'
@@ -505,8 +691,19 @@ def _build_results(
                     f'<td class="mono">&mdash;</td></tr>\n'
                 )
             note = ""
+            if anova.aliased_terms:
+                note += (
+                    '  <p class="muted">Not separately estimable (aliased with '
+                    'terms above): '
+                    + html.escape(", ".join(anova.aliased_terms)) + '</p>\n'
+                )
             if anova.error_method == "lenth":
-                note = '  <p class="muted">Error estimated using Lenth\'s pseudo-standard-error (unreplicated design)</p>\n'
+                note += (
+                    '  <p class="muted">Saturated design: no residual degrees '
+                    'of freedom, so no F tests.</p>\n'
+                )
+                if anova.lenth:
+                    note += _lenth_html(anova.lenth)
             anova_html = (
                 '  <h3>ANOVA</h3>\n'
                 '  <table class="data-table">\n'
@@ -646,6 +843,44 @@ def _build_results(
         )
 
     return "\n".join(sections)
+
+
+def _lenth_html(lenth: LenthAnalysis) -> str:
+    """Lenth's-method effects table for a saturated design."""
+    margins = ""
+    if lenth.margin_of_error is not None and lenth.simultaneous_margin is not None:
+        margins = (
+            f", ME = {lenth.margin_of_error:.4f}, "
+            f"SME = {lenth.simultaneous_margin:.4f}"
+        )
+    rows = ""
+    for le in lenth.effects:
+        t_str = f"{le.t_ratio:.3f}" if le.t_ratio is not None else "&mdash;"
+        p_str = f"{le.p_value:.4f}" if le.p_value is not None else "&mdash;"
+        verdict = (
+            "active (&gt; SME)" if le.simultaneously_active
+            else "active (&gt; ME)" if le.active
+            else "&mdash;"
+        )
+        bold = ' style="font-weight:bold;"' if le.active else ""
+        rows += (
+            f'      <tr{bold}><td>{html.escape(le.term)}</td>'
+            f'<td class="mono">{le.effect:.4f}</td>'
+            f'<td class="mono">{t_str}</td><td class="mono">{p_str}</td>'
+            f'<td>{verdict}</td></tr>\n'
+        )
+    return (
+        "  <h4>Lenth's method</h4>\n"
+        f'  <p class="muted">PSE = {lenth.pse:.4f} on {lenth.n_effects} '
+        f"effects, df = m/3 = {lenth.df:.2f}{margins}</p>\n"
+        '  <table class="data-table">\n'
+        "    <thead><tr><th>Term</th><th>Effect</th><th>t (PSE)</th>"
+        "<th>p-value</th><th>Verdict</th></tr></thead>\n"
+        "    <tbody>\n"
+        f"{rows}"
+        "    </tbody>\n"
+        "  </table>\n"
+    )
 
 
 def _model_adequacy_html(ma: ModelAdequacy | None) -> str:
@@ -788,6 +1023,13 @@ def _achieved_power_html(ap: AchievedPower | None) -> str:
             f'<td class="mono">{mde_str}</td>'
             f'</tr>\n'
         )
+    for entry in ap.per_factor:
+        if entry.error_term:
+            summary += (
+                f'  <p class="muted">{html.escape(entry.factor_name)} is judged '
+                f'against {html.escape(entry.error_term)} (MS = {entry.error_ms:.4f}, '
+                f'df = {entry.error_df}), as in the ANOVA.</p>\n'
+            )
     return (
         '  <h3>Achieved Power</h3>\n'
         f'{summary}'

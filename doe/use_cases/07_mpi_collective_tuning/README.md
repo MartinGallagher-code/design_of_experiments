@@ -5,7 +5,7 @@
 You are tuning MPI collective communication on a 32-node cluster running OpenMPI. Six factors — message size, algorithm choice, processes per node, eager/rendezvous threshold, process binding, and collective auto-tuning — all potentially affect allreduce latency and bandwidth. A Plackett-Burman screening design efficiently identifies which factors matter most before a deeper optimization study.
 
 **This use case demonstrates:**
-- Plackett-Burman screening design (6 factors in 12 runs per block)
+- Plackett-Burman screening design (6 factors in 8 runs per block)
 - Blocking to account for run-to-run cluster variability
 - Trade-off between latency and bandwidth optimization
 - Mixing continuous and categorical factors in HPC contexts

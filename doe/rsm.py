@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from itertools import combinations
+from itertools import combinations, product
+from typing import Callable, cast
+from collections.abc import Mapping
 
 import numpy as np
 
@@ -35,6 +37,9 @@ class RSMModel:
     predicted_optimum: dict[str, str]  # factor_name -> level_value
     predicted_value: float
     diagnostics: ModelDiagnostics | None = None
+    # The block ids the fit has a term for (``_build_design_matrix``'s
+    # *blocks*); empty when the runs it was fitted to are all in one block.
+    blocks: list[int] = field(default_factory=list)
 
 
 def _format_factor_value(factor: Factor, decoded_value: float) -> str:
@@ -70,10 +75,11 @@ def _encode_factor_value(value: str, factor: Factor) -> float:
     - For continuous/ordinal factors: normalize as (value - center) / half_range,
       over the factor's whole range (``_factor_range``)
     - For categorical factors with 2 levels: encode as -1/+1
-    - For categorical factors with >2 levels: encode as index (fallback)
+    - For categorical factors with >2 levels: encode as index, a single
+      coordinate for code that samples a point in coded space (the fit does
+      not use it: it gives such a factor indicator columns, ``_encode_columns``)
 
-    ``_decode_factor_value`` and ``_decode_categorical`` are its inverses:
-    every setting doe hands back from a fitted model is decoded by them.
+    ``_decode_factor_value`` and ``_decode_categorical`` are its inverses.
     """
     levels = factor.levels
     if factor.type in ("continuous", "ordinal"):
@@ -136,43 +142,151 @@ def _decode_categorical(coded: float, factor: Factor) -> str:
     return sorted_levels[max(0, min(len(sorted_levels) - 1, idx))]
 
 
+def _is_numeric_coded(factor: Factor) -> bool:
+    """Whether the fit codes *factor* as one number over its range: a
+    continuous or ordinal factor whose levels all read as numbers. Any other
+    factor is coded by its levels (``_factor_columns``)."""
+    if factor.type not in ("continuous", "ordinal"):
+        return False
+    try:
+        _factor_range(factor)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_indicator_coded(factor: Factor) -> bool:
+    """Whether the fit gives *factor* more than one column: a factor coded
+    by its levels that has more than two of them."""
+    return not _is_numeric_coded(factor) and len(set(factor.levels)) > 2
+
+
+def _factor_columns(factor: Factor) -> list[str]:
+    """The names of *factor*'s columns in the design matrix.
+
+    One column, named after the factor, for a numeric factor and for a
+    factor coded by its levels that has at most two (coded -1 and +1).
+    A factor coded by its levels that has k > 2 gets k - 1 effect-coded
+    columns, ``name[level]`` for every level but the first in sorted order.
+    """
+    if not _is_indicator_coded(factor):
+        return [factor.name]
+    return [f"{factor.name}[{lv}]" for lv in sorted(set(factor.levels))[1:]]
+
+
+def _encode_columns(value: str, factor: Factor) -> list[float]:
+    """*value* coded as *factor*'s columns (``_factor_columns``).
+
+    Effect coding for a factor with k > 2 levels: the column of the run's
+    level is 1 and the others 0, and the first level in sorted order (the
+    one without a column) is -1 in every column. Each column then sums to
+    zero over the levels, so all of them at 0 is the average of the levels,
+    and which level is first changes the coefficients but not one
+    prediction. A value that is not one of the levels is 0 in every column.
+    """
+    if not _is_indicator_coded(factor):
+        return [_encode_factor_value(value, factor)]
+    levels = sorted(set(factor.levels))
+    if value == levels[0]:
+        return [-1.0] * (len(levels) - 1)
+    return [1.0 if value == lv else 0.0 for lv in levels[1:]]
+
+
+def _interaction_coef(coefs: dict[str, float], col_a: str, col_b: str) -> float:
+    """The coefficient of the product of columns *col_a* and *col_b*, named
+    in either order."""
+    return float(coefs.get(f"{col_a}*{col_b}", coefs.get(f"{col_b}*{col_a}", 0.0)))
+
+
 def _build_design_matrix(
     runs: list[ExperimentRun],
     factor_names: list[str],
     factors: list[Factor],
     model_type: str = "linear",
+    blocks: list[int] | None = None,
 ) -> tuple[np.ndarray, list[str]]:
     """Build the design matrix X and return column names.
 
-    For "linear": columns are [1, x1, x2, ...]
-    For "quadratic": columns are [1, x1, x2, ..., x1*x2, ..., x1^2, x2^2, ...]
+    Every factor contributes its columns (``_factor_columns``): one for a
+    numeric factor or a two-level one, k - 1 effect-coded columns for a
+    factor with k > 2 levels coded by its levels.
+
+    For "linear": columns are [1, the factors' columns]
+    For "quadratic": those, then the product of every column of one factor
+    with every column of each later factor (``x1*x2``, ``x1*C[b]``), then
+    the square of every numeric factor (``x1^2``). A factor coded by its
+    levels has no square: its columns' squares add nothing a level effect
+    does not already have.
+
+    With *blocks* (the block ids, first one the reference) holding more than
+    one id, a block term follows: a column ``Block[b]`` for each id after
+    the first, effect-coded (+1 in block b, -1 in the first block, 0
+    otherwise). So the intercept and the factor terms describe the average
+    over the blocks, and a run in none of them (a point to predict at) gets
+    that average.
     """
     factor_map = {f.name: f for f in factors}
     n_runs = len(runs)
-    n_factors = len(factor_names)
 
-    # Encode raw factor values
-    raw = np.zeros((n_runs, n_factors))
-    for i, run in enumerate(runs):
-        for j, fname in enumerate(factor_names):
-            raw[i, j] = _encode_factor_value(
-                run.factor_values[fname], factor_map[fname]
-            )
+    # Encode each factor's columns
+    factor_cols: list[tuple[list[str], np.ndarray]] = []
+    for fname in factor_names:
+        factor = factor_map[fname]
+        names = _factor_columns(factor)
+        block = np.zeros((n_runs, len(names)))
+        for i, run in enumerate(runs):
+            block[i, :] = _encode_columns(run.factor_values[fname], factor)
+        factor_cols.append((names, block))
 
-    col_names = ["intercept"] + list(factor_names)
-    X = np.column_stack([np.ones(n_runs), raw])
+    col_names = ["intercept"]
+    columns = [np.ones(n_runs)]
+    for names, block in factor_cols:
+        col_names.extend(names)
+        columns.extend(block[:, c] for c in range(len(names)))
 
     if model_type == "quadratic":
         # Interaction terms
-        for a, b in combinations(range(n_factors), 2):
-            col_names.append(f"{factor_names[a]}*{factor_names[b]}")
-            X = np.column_stack([X, raw[:, a] * raw[:, b]])
-        # Squared terms
-        for j in range(n_factors):
-            col_names.append(f"{factor_names[j]}^2")
-            X = np.column_stack([X, raw[:, j] ** 2])
+        for (names_a, block_a), (names_b, block_b) in combinations(factor_cols, 2):
+            for ca, name_a in enumerate(names_a):
+                for cb, name_b in enumerate(names_b):
+                    col_names.append(f"{name_a}*{name_b}")
+                    columns.append(block_a[:, ca] * block_b[:, cb])
+        # Squared terms, numeric factors only
+        for fname, (names, block) in zip(factor_names, factor_cols):
+            if _is_numeric_coded(factor_map[fname]):
+                col_names.append(f"{fname}^2")
+                columns.append(block[:, 0] ** 2)
 
-    return X, col_names
+    if blocks is not None and len(blocks) > 1:
+        reference = blocks[0]
+        for b in blocks[1:]:
+            col_names.append(f"Block[{b}]")
+            columns.append(np.array([
+                1.0 if run.block_id == b else -1.0 if run.block_id == reference else 0.0
+                for run in runs
+            ]))
+
+    return np.column_stack(columns), col_names
+
+
+def fit_blocks(runs: list[ExperimentRun]) -> list[int]:
+    """The block ids ``fit_rsm`` gives *runs* a block term for: every block
+    id, sorted, when the runs span more than one block; none otherwise."""
+    blocks = sorted({r.block_id for r in runs})
+    return blocks if len(blocks) > 1 else []
+
+
+def predict_runs(
+    coefficients: dict[str, float],
+    runs: list[ExperimentRun],
+    factor_names: list[str],
+    factors: list[Factor],
+    model_type: str,
+) -> np.ndarray:
+    """The fitted surface's value at each run's settings: the runs coded and
+    expanded as the fit's design matrix, times the coefficients."""
+    X, names = _build_design_matrix(runs, factor_names, factors, model_type)
+    return np.asarray(X @ np.array([coefficients.get(n, 0.0) for n in names]), dtype=float)
 
 
 def fit_rsm(
@@ -181,6 +295,7 @@ def fit_rsm(
     factor_names: list[str],
     factors: list[Factor],  # list of Factor objects
     model_type: str = "linear",  # "linear" or "quadratic"
+    direction: str = "maximize",  # "maximize" or "minimize"
 ) -> RSMModel:
     """Fit a polynomial regression model to DOE results.
 
@@ -192,6 +307,9 @@ def fit_rsm(
     factor_names : ordered list of factor names
     factors : list of Factor objects (for encoding info)
     model_type : "linear" or "quadratic"
+    direction : "maximize" or "minimize": the response's goal. The predicted
+        optimum is the observed run with the highest fitted value for
+        "maximize" and the lowest for "minimize".
 
     Returns
     -------
@@ -209,7 +327,12 @@ def fit_rsm(
             predicted_value=0.0,
         )
 
-    X, col_names = _build_design_matrix(valid_runs, factor_names, factors, model_type)
+    # A block term whenever the runs span more than one block: augment puts
+    # its runs in a new block, and a block shift left out of the model
+    # would be read as a factor effect or as curvature.
+    blocks = fit_blocks(valid_runs)
+    X, col_names = _build_design_matrix(valid_runs, factor_names, factors, model_type,
+                                        blocks=blocks)
     y = np.array([responses[r.run_id] for r in valid_runs])
 
     # Least-squares fit
@@ -232,8 +355,9 @@ def fit_rsm(
     # Build coefficients dict
     coefficients = {col_names[i]: float(beta[i]) for i in range(len(beta))}
 
-    # Find predicted optimum: evaluate all observed factor combinations
-    best_idx = int(np.argmax(y_pred))
+    # Find predicted optimum: evaluate all observed factor combinations and
+    # take the best fitted value by the response's goal.
+    best_idx = int(np.argmin(y_pred) if direction == "minimize" else np.argmax(y_pred))
     best_run = valid_runs[best_idx]
     predicted_optimum = {fname: best_run.factor_values[fname] for fname in factor_names}
     predicted_value = float(y_pred[best_idx])
@@ -270,6 +394,7 @@ def fit_rsm(
         predicted_optimum=predicted_optimum,
         predicted_value=predicted_value,
         diagnostics=diagnostics,
+        blocks=blocks,
     )
 
 
@@ -338,8 +463,153 @@ def optimize_surface(
     factors: list[Factor],
     direction: str = "maximize",
     n_restarts: int = 10,
+    constraints: list[str] | None = None,
+    fixed_factors: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Find the true optimum of a fitted RSM surface using scipy.optimize.
+
+    A factor with more than two levels coded by its levels
+    (``_is_indicator_coded``) has no coordinate to search along: every
+    combination of such factors' levels is tried, the surface is optimised
+    over the other factors at each (``_optimize_coded``), and the best is
+    kept, preferring a point that is accepted. Without such factors this
+    is ``_optimize_coded`` on the whole surface. Returns the dict
+    ``_optimize_coded`` describes.
+
+    With ``constraints`` (the config's expressions, which may name
+    ``fixed_factors``), only settings that satisfy them are searched. When
+    the unconstrained optimum breaks one, the best feasible point is found
+    by sampling the coded box and polishing the best sample with a pattern
+    search that never leaves the feasible region (``_feasible_optimum``), at
+    each combination of the levels of indicator-coded factors that satisfies
+    them; ``converged`` is then False, ``reason`` names the constraint broken
+    and the unconstrained settings, and the result carries
+    ``unconstrained_settings`` and ``broken_constraint``.
+    """
+    result = _optimize_levels(model, factor_names, factors, direction, n_restarts)
+    settings = cast("dict[str, str]", result["optimal_settings"])
+    if not constraints or not settings:
+        return result
+    from .constraints import broken_constraint, parse_constraints
+    parsed = parse_constraints(list(constraints))
+    fixed = dict(fixed_factors or {})
+    broken = broken_constraint(settings, parsed, fixed)
+    if broken is None:
+        return result
+    unconstrained = ", ".join(f"{k}={v}" for k, v in settings.items())
+    extra: dict[str, object] = {"unconstrained_settings": settings,
+                                "broken_constraint": broken}
+    constrained = _optimize_levels(
+        model, factor_names, factors, direction, n_restarts,
+        feasible=lambda s: broken_constraint(s, parsed, fixed) is None)
+    if not constrained["optimal_settings"]:
+        return {"optimal_settings": {}, "predicted_value": 0.0,
+                "converged": False, "accepted": False,
+                "reason": (f"The unconstrained optimum ({unconstrained}) breaks "
+                           f"the constraint {broken!r}, and no sampled point in "
+                           "the factor ranges satisfies every constraint"),
+                **extra}
+    return {**constrained, "converged": False, "accepted": True,
+            "reason": (f"The unconstrained optimum ({unconstrained}) breaks the "
+                       f"constraint {broken!r}; this is the best point found that "
+                       "satisfies every constraint"),
+            **extra}
+
+
+def _optimize_levels(
+    model: RSMModel,
+    factor_names: list[str],
+    factors: list[Factor],
+    direction: str,
+    n_restarts: int,
+    feasible: Callable[[dict[str, str]], bool] | None = None,
+) -> dict[str, object]:
+    """``optimize_surface`` without constraints or, with *feasible* (a test
+    of a point's full settings), the best point *feasible* accepts."""
+    factor_map = {f.name: f for f in factors}
+    fixed = [f for f in factor_names if _is_indicator_coded(factor_map[f])]
+    if not fixed:
+        return _optimize_coded(model.coefficients, factor_names, factors,
+                               direction, n_restarts, feasible=feasible)
+    free = [f for f in factor_names if f not in fixed]
+    level_lists = [sorted(set(factor_map[f].levels)) for f in fixed]
+    sign = 1.0 if direction == "maximize" else -1.0
+    best: dict[str, object] = {}
+    best_key: tuple[bool, float] = (False, -np.inf)
+    best_levels: dict[str, str] = {}
+    for combo in product(*level_lists):
+        levels = dict(zip(fixed, combo))
+        reduced = _fix_levels(model.coefficients, levels, free, factor_map)
+        if free:
+            result = _optimize_coded(reduced, free, factors, direction, n_restarts,
+                                     feasible=feasible, held=levels)
+            if feasible is not None and not result["optimal_settings"]:
+                continue  # no feasible point at these levels
+        elif feasible is not None and not feasible(levels):
+            continue
+        else:
+            result = {"optimal_settings": {}, "predicted_value": reduced["intercept"],
+                      "converged": True, "accepted": True,
+                      "reason": "every factor is set by its levels"}
+        key = (bool(result["accepted"]), sign * float(cast(float, result["predicted_value"])))
+        if not best or key > best_key:
+            best, best_key, best_levels = result, key, levels
+    if not best:
+        return {"optimal_settings": {}, "predicted_value": 0.0, "converged": False,
+                "accepted": False,
+                "reason": "no combination of levels satisfies every constraint"}
+    settings = cast("dict[str, str]", best["optimal_settings"])
+    if free and not settings:
+        return best  # no restart returned a point at any combination
+    n_combos = int(np.prod([len(lv) for lv in level_lists]))
+    out = dict(best)
+    out["optimal_settings"] = {
+        f: best_levels[f] if f in best_levels else settings[f] for f in factor_names
+    }
+    out["reason"] = (f"{best['reason']}; at the best of the {n_combos} combinations "
+                     f"of the levels of {', '.join(fixed)}")
+    return out
+
+
+def _fix_levels(
+    coefs: dict[str, float],
+    levels: dict[str, str],
+    free: list[str],
+    factor_map: dict[str, Factor],
+) -> dict[str, float]:
+    """The surface's coefficients over the *free* factors, with each factor
+    in *levels* held at that level: its columns' terms folded into the
+    intercept and the free factors' linear terms."""
+    values: dict[str, float] = {}
+    for fname, level in levels.items():
+        factor = factor_map[fname]
+        values.update(zip(_factor_columns(factor), _encode_columns(level, factor)))
+    intercept = float(coefs.get("intercept", 0.0))
+    intercept += sum(float(coefs.get(c, 0.0)) * v for c, v in values.items())
+    for a, b in combinations(list(values), 2):
+        intercept += _interaction_coef(coefs, a, b) * values[a] * values[b]
+    reduced = {"intercept": intercept}
+    for f in free:
+        reduced[f] = float(coefs.get(f, 0.0)) + sum(
+            _interaction_coef(coefs, c, f) * v for c, v in values.items())
+        if f"{f}^2" in coefs:
+            reduced[f"{f}^2"] = coefs[f"{f}^2"]
+    for a, b in combinations(free, 2):
+        reduced[f"{a}*{b}"] = _interaction_coef(coefs, a, b)
+    return reduced
+
+
+def _optimize_coded(
+    coefs: dict[str, float],
+    factor_names: list[str],
+    factors: list[Factor],
+    direction: str = "maximize",
+    n_restarts: int = 10,
+    feasible: Callable[[dict[str, str]], bool] | None = None,
+    held: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    """Find the optimum of the surface *coefs* over *factor_names*, each of
+    which has one coordinate, using scipy.optimize.
 
     Uses L-BFGS-B with multiple random restarts to avoid local optima.
     Operates in coded space [-1, 1] then decodes to natural units. The solver
@@ -358,10 +628,14 @@ def optimize_surface(
       converged, or it stopped early at a point that passes the same test
       computed exactly (``_check_surface_optimum``);
     - ``reason``: one sentence saying which, and why.
+
+    With *feasible*, a test of a point's settings (with *held*, the levels
+    of the factors held fixed, added), the result is instead the best point
+    it accepts that ``_feasible_optimum`` finds, with ``converged`` False;
+    ``optimal_settings`` is empty when no sampled point is feasible.
     """
     from scipy.optimize import minimize as scipy_minimize
 
-    coefs = model.coefficients
     n_factors = len(factor_names)
 
     def predict_coded(x_coded: np.ndarray) -> float:
@@ -442,32 +716,109 @@ def optimize_surface(
     # so the value predicted is the surface's at the rounded point: the
     # settings returned are the ones it predicts for.
     factor_map = {f.name: f for f in factors}
-    optimal_settings = {}
-    x_reported = np.array(best_result.x, dtype=float)
-    for i, fname in enumerate(factor_names):
-        factor = factor_map[fname]
-        coded_val = best_result.x[i]
-        if factor.type in ("continuous", "ordinal"):
-            try:
-                setting = _format_factor_value(
-                    factor, _decode_factor_value(coded_val, factor))
-                optimal_settings[fname] = setting
-                if is_whole_number(factor):
-                    x_reported[i] = _encode_factor_value(setting, factor)
-            except ValueError:
-                optimal_settings[fname] = f"{coded_val:.4f}"
-        else:
-            optimal_settings[fname] = _decode_categorical(coded_val, factor)
+
+    def decode(x_coded: np.ndarray) -> tuple[dict[str, str], np.ndarray]:
+        settings: dict[str, str] = {}
+        x_rep = np.array(x_coded, dtype=float)
+        for i, fname in enumerate(factor_names):
+            factor = factor_map[fname]
+            coded_val = x_coded[i]
+            if factor.type in ("continuous", "ordinal"):
+                try:
+                    setting = _format_factor_value(
+                        factor, _decode_factor_value(coded_val, factor))
+                    settings[fname] = setting
+                    if is_whole_number(factor):
+                        x_rep[i] = _encode_factor_value(setting, factor)
+                except ValueError:
+                    settings[fname] = f"{coded_val:.4f}"
+            else:
+                settings[fname] = _decode_categorical(coded_val, factor)
+        return settings, x_rep
+
+    optimal_settings, x_reported = decode(np.asarray(best_result.x, dtype=float))
+    converged = bool(best_result.success)
+
+    if feasible is not None:
+        held_levels = dict(held or {})
+        x_feasible = _feasible_optimum(
+            objective, n_factors,
+            lambda x: feasible({**held_levels, **decode(x)[0]}),
+            rng,
+        )
+        converged = False
+        if x_feasible is None:
+            return {"optimal_settings": {}, "predicted_value": 0.0,
+                    "converged": False, "accepted": False,
+                    "reason": "no sampled point satisfies every constraint"}
+        optimal_settings, x_reported = decode(x_feasible)
+        accepted = True
+        reason = "the best point found that satisfies every constraint"
 
     predicted_value = predict_coded(x_reported)
 
     return {
         "optimal_settings": optimal_settings,
         "predicted_value": float(predicted_value),
-        "converged": bool(best_result.success),
+        "converged": converged,
         "accepted": accepted,
         "reason": reason,
     }
+
+
+# The constrained search in coded space: how many random points it samples,
+# and the step its pattern search starts from and stops below.
+_FEASIBLE_SAMPLES = 4096
+_FEASIBLE_STEP = 0.25
+_FEASIBLE_MIN_STEP = 1e-4
+
+
+def _feasible_optimum(
+    objective: Callable[[np.ndarray], float],
+    n_factors: int,
+    feasible: Callable[[np.ndarray], bool],
+    rng: np.random.Generator,
+) -> np.ndarray | None:
+    """The lowest ``objective`` found in the coded box ``[-1, 1]^k`` among
+    points ``feasible`` accepts, or ``None`` if no sampled point is feasible.
+
+    Samples the box (its corners and centre too), then polishes the best
+    feasible sample with a pattern search along every axis and every
+    diagonal pair of axes, which can follow a slanted constraint boundary.
+    Each step it takes stays inside the box and the feasible region; the
+    step halves whenever none improves, down to ``_FEASIBLE_MIN_STEP``.
+    """
+    import itertools
+
+    corners = [np.array(c, dtype=float) for c in itertools.islice(
+        itertools.product((-1.0, 1.0), repeat=n_factors), 256)]
+    samples = [np.zeros(n_factors), *corners,
+               *rng.uniform(-1.0, 1.0, size=(_FEASIBLE_SAMPLES, n_factors))]
+    best: np.ndarray | None = None
+    best_value = np.inf
+    for x in samples:
+        value = objective(x)
+        if value < best_value and feasible(x):
+            best, best_value = x, value
+    if best is None:
+        return None
+
+    eye = np.eye(n_factors)
+    directions = [sign * eye[i] for i in range(n_factors) for sign in (1.0, -1.0)]
+    for i, j in itertools.combinations(range(n_factors), 2):
+        for si, sj in itertools.product((1.0, -1.0), repeat=2):
+            directions.append((si * eye[i] + sj * eye[j]) / np.sqrt(2.0))
+    step = _FEASIBLE_STEP
+    while step >= _FEASIBLE_MIN_STEP:
+        improved = False
+        for d in directions:
+            trial = np.clip(best + step * d, -1.0, 1.0)
+            value = objective(trial)
+            if value < best_value - 1e-15 and feasible(trial):
+                best, best_value, improved = trial, value, True
+        if not improved:
+            step /= 2.0
+    return best
 
 
 def compute_model_adequacy(
@@ -697,27 +1048,13 @@ def compute_cross_validation(
                                    model_type=model_type)
         except Exception:
             continue
-        # Predict each test run via the model's prediction in coded space.
-        coefs = train_model.coefficients
+        # Predict each test run, coded and expanded as the fit's design matrix.
+        fold_preds = predict_runs(train_model.coefficients, test_runs,
+                                  factor_names, factors, model_type)
         preds: list[float] = []
         actuals: list[float] = []
         held_ids: list[int] = []
-        for run in test_runs:
-            x = _np.array([
-                _encode_factor_value(run.factor_values[f], _factor_lookup(factors)[f])
-                for f in factor_names
-            ])
-            pred = coefs.get("intercept", 0.0)
-            for i, fname in enumerate(factor_names):
-                pred += coefs.get(fname, 0.0) * x[i]
-            if model_type == "quadratic":
-                for i, fi in enumerate(factor_names):
-                    for j in range(i + 1, len(factor_names)):
-                        fj = factor_names[j]
-                        cross_key = coefs.get(f"{fi}*{fj}",
-                                              coefs.get(f"{fj}*{fi}", 0.0))
-                        pred += cross_key * x[i] * x[j]
-                    pred += coefs.get(f"{fi}^2", 0.0) * x[i] ** 2
+        for run, pred in zip(test_runs, fold_preds):
             actual = float(responses[run.run_id])
             preds.append(float(pred))
             actuals.append(actual)
@@ -750,10 +1087,6 @@ def compute_cross_validation(
     )
 
 
-def _factor_lookup(factors: list[Factor]) -> dict[str, Factor]:
-    return {f.name: f for f in factors}
-
-
 # numpy already imported at module top
 _np = np
 
@@ -772,8 +1105,15 @@ def characterize_stationary_point(
 
     Returns ``None`` if the model has no quadratic terms (so no
     characterization is possible).
+
+    A factor with more than two levels coded by its levels has no
+    coordinate, so it is left out: the point is the stationary point of
+    the surface averaged over its levels (all its effect-coded columns at 0).
     """
     coefs = model.coefficients
+    factor_map = {f.name: f for f in factors}
+    factor_names = [f for f in factor_names
+                    if f not in factor_map or not _is_indicator_coded(factor_map[f])]
     n = len(factor_names)
     if n == 0:
         return None
@@ -911,10 +1251,26 @@ def steepest_ascent(
     The gradient in coded space is the vector of linear coefficients.
     Returns a list of dicts, each with factor settings at that step. The
     path is meant to leave the design region, so a whole-number factor's
-    setting is rounded but not clamped to its levels.
+    setting is rounded but not clamped to its levels. A factor with more
+    than two levels coded by its levels has no gradient: it is held at the
+    level whose effect is best in *direction*, on every step.
     """
     coefs = model.coefficients
     factor_map = {f.name: f for f in factors}
+    sign = -1.0 if direction == "minimize" else 1.0
+
+    held: dict[str, str] = {}
+    held_effect = 0.0
+    for fname in factor_names:
+        factor = factor_map[fname]
+        if _is_indicator_coded(factor):
+            effects = {
+                lv: sum(float(coefs.get(c, 0.0)) * v for c, v in
+                        zip(_factor_columns(factor), _encode_columns(lv, factor)))
+                for lv in sorted(set(factor.levels))
+            }
+            held[fname] = max(effects, key=lambda lv: sign * effects[lv])
+            held_effect += effects[held[fname]]
 
     # Gradient = linear coefficients
     gradient = np.array([coefs.get(fname, 0.0) for fname in factor_names])
@@ -931,14 +1287,16 @@ def steepest_ascent(
     for step in range(n_steps + 1):
         coded_point = step_vector * step * 0.5  # 0.5 coded units per step
         settings = {}
-        predicted = coefs.get("intercept", 0.0)
+        predicted = coefs.get("intercept", 0.0) + held_effect
         for i, fname in enumerate(factor_names):
             factor = factor_map[fname]
             coded_val = coded_point[i]
             predicted += coefs.get(fname, 0.0) * coded_val
 
             # Decode to natural units, over the factor's whole range
-            if factor.type in ("continuous", "ordinal"):
+            if fname in held:
+                settings[fname] = held[fname]
+            elif factor.type in ("continuous", "ordinal"):
                 try:
                     settings[fname] = format_level(
                         factor, _decode_factor_value(coded_val, factor), clamp=False,

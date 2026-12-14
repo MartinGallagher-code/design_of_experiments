@@ -5,6 +5,19 @@ beginning with `_` are ignored and reserved for inline documentation
 (`scaffold-config` populates them with `_<key>_options` listing
 alternatives).
 
+Any other key not listed here is reported when the config loads, with the
+nearest known key, and then ignored:
+
+```
+Warning: unknown key 'operaton' in settings (did you mean 'operation'?); it is ignored.
+Warning: unknown key 'objective' in response 'y' (did you mean 'optimize'?); it is ignored.
+```
+
+Pass `--strict` to any command that takes `--config` to make unknown keys
+an error instead (every one is listed, on stderr, and the command exits
+with status 1). `metadata` and `fixed_factors` are
+free-form, so their keys are not checked.
+
 ## Top level
 
 ```json
@@ -48,6 +61,18 @@ short form (`["name", "lo", "hi", ...]`).
 }
 ```
 
+`type` must be `continuous` (a numeric range), `ordinal` (ordered steps) or
+`categorical` (labels); anything else is an error. It may be left out only
+when the levels are not all numbers, and the factor is then `categorical`:
+a factor with numeric levels and no `type` is an error, because it used to
+be taken as categorical without a word. `central_composite` and
+`box_behnken` refuse a categorical factor, since their centre and star
+points lie between levels. The short form is always categorical, and one
+with numeric levels draws a warning.
+
+A factor's or response's `description` is shown by `doe info` (and
+`doe generate --dry-run`) and in the report's Design Summary.
+
 ### Whole-number factors (`dtype`)
 
 A factor that counts things (threads, queue depth, jobs) must be given
@@ -77,7 +102,7 @@ Python's `round` does: 16.5 becomes 16 and 4.5 becomes 4.
 | `doe optimize` | a rounded surface optimum, and the value predicted there rather than at the unrounded point; with several responses, a desirability grid of whole numbers |
 | `doe next-batch`, every strategy | rounded new points |
 | `doe predict` | whole numbers along a `--grid` axis (so it can have fewer than `--steps`), and a held factor at its rounded middle; a value you give with `--at` is used as given, with a note if it is not whole |
-| `doe augment` | rounded centre points; star points rounded but left outside the range, where a rotatable star point belongs |
+| `doe augment` | rounded centre points; star points rounded but left outside the range, where a rotatable star point belongs, though never below 1 unless `--out-of-range` says so |
 | `doe optimize --steepest`, the stationary point in `doe analyze` | rounded, but not moved inside the range: the path is meant to leave it, and a stationary point can lie outside it |
 | `mixture_simplex_lattice`, `mixture_simplex_centroid` | never rounded: the values are proportions, and rounding one would break their sum |
 
@@ -128,15 +153,28 @@ a response to minimise, and near the highest for one to maximise.
 
 ## `constraints`
 
-List of Python-syntax expression strings; runs that fail any constraint
-are filtered out at design-generation time.
+List of Python-syntax expression strings. A run is feasible only if every
+expression is true for its settings. An expression may name a fixed factor
+(`fixed_factors`) as well as a varied one; where a name is in both, the
+fixed value is used, as the runner passes it last.
 
 ```json
 "constraints": [
   "temperature + pressure <= 250",
-  "catalyst != 'A' or temperature <= 150"
+  "catalyst != 'A' or temperature <= 150",
+  "block_kb * queue_depth * jobs <= 65536"
 ]
 ```
+
+(Here `jobs` can be a fixed factor.) Every command that proposes runs
+applies them, including constraints added after the first design was run:
+
+| Command | What it does with a run that breaks a constraint |
+|---------|---------------------------------------------------|
+| `doe generate` | Drops it and prints how many were dropped. |
+| `doe next-batch` | Drops it and prints how many were dropped. `refine` centres on the best *feasible* run measured and redraws a run that breaks one; `explore` picks the farthest *feasible* candidate. Each strategy is then asked again, for a larger draw each time, until the batch is full; if it still is not, the message says how many runs are missing. |
+| `doe augment` | `d_optimal` chooses only feasible candidates. Fold-over, star and centre runs are fixed points with nothing to draw instead: those that break a constraint are dropped and the message says how many. |
+| `doe optimize` | Searches only the feasible region. When the unconstrained optimum breaks a constraint it says so, names the constraint and the unconstrained settings, and reports the best feasible point under `Surface optimum within the constraints`. `--multi` recommends only feasible settings and notes when an infeasible point had a higher desirability; `--steepest` stops the path at the first step that would break a constraint. |
 
 Allowed: arithmetic, comparisons, boolean logic, membership tests.
 Banned: attribute access, function calls, imports.
@@ -156,12 +194,42 @@ Banned: attribute access, function calls, imports.
 | `out_directory`       | string | `"results"`        | Where `run_*.json` go. |
 | `processed_directory` | string | `out_directory`    | Where plots / CSVs go. |
 
+### Split-plot designs (`split_plot`)
+
+Exactly one factor has `"role": "whole_plot"`: the hard-to-change factor,
+set once per whole plot. Each of its levels gets `whole_plot_replicates`
+whole plots, and every combination of the other (subplot) factors is run
+inside each whole plot.
+
+- **Run order.** The order of the whole plots is shuffled, then the order
+  of the runs inside each whole plot; `--seed` makes both repeatable. The
+  runs of one whole plot always stay together. With `block_count` above 1,
+  blocks run in order and the shuffling happens inside each block.
+- **Whole-plot ids.** Every whole plot has its own `whole_plot_id`, unique
+  across blocks: with 4 whole plots per block, block 2's are 5 to 8.
+- **ANOVA.** The whole-plot factor is tested against Whole-Plot Error
+  (between whole plots under the same level). Every subplot factor, every
+  whole-plot x subplot interaction and every subplot x subplot interaction
+  is tested against Subplot Error. Interactions of three or more factors
+  are pooled into Subplot Error, and with `block_count` above 1 the
+  difference between blocks is part of Whole-Plot Error.
+- **Achieved power.** The same split: the whole-plot factor's power and
+  minimum detectable effect come from Whole-Plot Error (a note under the
+  table gives its MS and df), every other factor's from Subplot Error.
+  With `whole_plot_replicates: 1` Whole-Plot Error has no df, so the
+  whole-plot factor shows power 0 and an infinite MDE.
+
 ## `runner`
 
 | Key            | Type   | Default       | Notes |
 |----------------|--------|---------------|-------|
 | `arg_style`    | string | `double-dash` | `double-dash` (`--name value`), `env` (`NAME=value`), `positional`. |
-| `result_file`  | string | `json`        | Reserved for future result formats. |
+
+Results are always read from `run_<id>.json`. Configs written by doehelper
+0.7.0 and earlier carry a `result_file` key here. It is no longer a known
+key: loading such a config prints `Warning: unknown key 'result_file' in
+runner; it is ignored.` (an error with `--strict`). Delete the key to
+silence it.
 
 ## `adaptive`
 
@@ -177,3 +245,27 @@ Optional. Required for `doe next-batch` to do anything useful.
   "stopping_max_phases":      10
 }
 ```
+
+A `strategy` not in that list, or a `response_name` that is not one of the
+`responses`, is an error (they used to fall back to `balanced` and to the
+first response).
+
+Each `doe next-batch` checks the stopping rules first. When one is met it
+prints `Stopping recommended: <reason>` and generates nothing; that call is
+not a phase. A rule set to `0` is off.
+
+| Key | Stops when |
+|-----|------------|
+| `stopping_max_phases` | this many batches have been generated. |
+| `stopping_effect_threshold` | the largest fitted effect is below this, in the response's units. |
+| `stopping_power_threshold` | the power to detect the largest fitted effect has reached this (0 to 1). |
+
+The effect and power rules fit a first-order model to every run so far, for
+the response `next-batch` works on. A numeric factor's effect is the fitted
+change from its lowest level to its highest, so the settings adaptive
+batches add in between do not count as levels of their own; a categorical
+factor's is the spread of its fitted level effects. The power is that of the
+model's F test for the factor with the largest effect (alpha 0.05), taking
+the fitted effect as the true one. Neither rule fires until there are more
+runs than model terms, and the power rule needs at least one degree of
+freedom left for error.

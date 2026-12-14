@@ -9,16 +9,65 @@ of 1.0 is full aliasing; 0 is orthogonality; values in between mark partial
 aliasing (typical in Plackett-Burman designs).
 
 The same routine handles both fractional factorial (full aliases) and
-Plackett-Burman (partial aliases) designs.
+Plackett-Burman designs (full aliases at 8 and 16 runs, which are regular
+fractions; partial at 12 and 20).
 """
 
 from __future__ import annotations
 
+import string
 from itertools import combinations
+from typing import Any
 
 import numpy as np
 
 from .models import AliasEntry, AliasStructure, DesignMatrix
+
+
+def fracfact_alias_map(design: np.ndarray) -> Any:
+    """``pyDOE3.fracfact_aliasing``'s result, computed in a fraction of the time.
+
+    Returns the same ``(alias_map, alias_vector)``: every factor combination
+    grouped with those whose contrast column is identical, written
+    ``a = bcd = ...``. pyDOE3 multiplies the design's columns out for each of
+    the 2^n combinations (about 5 s at 15 factors); a ±1 column is a bit
+    pattern here, so a contrast is one XOR of its prefix's pattern. Like
+    pyDOE3 it refuses more than 20 factors, and hands any design that is not
+    all ±1 to pyDOE3.
+    """
+    import pyDOE3
+
+    n_factors = design.shape[1]
+    if n_factors > 20:
+        raise ValueError("Design too big, use 20 factors or less")
+    if not np.all(np.abs(design) == 1):
+        return pyDOE3.fracfact_aliasing(design)
+
+    cols = [int.from_bytes(np.packbits(design[:, j] < 0).tobytes(), "big")
+            for j in range(n_factors)]
+    # Combinations come in pyDOE3's order (by size, then lexicographic), so
+    # each group's list is already sorted the way pyDOE3 sorts it.
+    groups: dict[int, list[tuple[int, ...]]] = {}
+    prev: dict[tuple[int, ...], int] = {(): 0}
+    for size in range(1, n_factors + 1):
+        cur: dict[tuple[int, ...], int] = {}
+        for combo in combinations(range(n_factors), size):
+            key = prev[combo[:-1]] ^ cols[combo[-1]]
+            cur[combo] = key
+            groups.setdefault(key, []).append(combo)
+        prev = cur
+    aliases = sorted(groups.values(), key=lambda g: ([len(a) for a in g], g))
+
+    names = string.ascii_lowercase
+    readable = [" = ".join("".join(names[f] for f in a) for a in g) for g in aliases]
+    # Count aliased pairs by interaction order: pyDOE3 adds 1 at
+    # [size_i - 1, size_j - 1] for every pair i < j within a group.
+    alias_matrix = np.zeros((n_factors, n_factors))
+    for g in (g for g in aliases if len(g) > 1):
+        counts = np.bincount([len(a) for a in g], minlength=n_factors + 1)[1:]
+        pairs = np.outer(counts, counts)
+        alias_matrix += np.triu(pairs, 1) + np.diag(counts * (counts - 1) // 2)
+    return readable, alias_matrix[pyDOE3.alias_vector_indices(n_factors)]
 
 
 def compute_alias_structure(
@@ -167,12 +216,36 @@ def compute_alias_structure(
                 "estimable independently."
             )
     else:
-        notes.append(
-            "Plackett-Burman: main effects are orthogonal to each other but "
-            "partially correlated with two-factor interactions. Treat large "
-            "main effects with caution unless you can confirm with a "
-            "follow-up resolution-V design."
-        )
+        # 8- and 16-run Plackett-Burman designs are regular 2^(k-p)
+        # fractions, so their main effects are fully aliased with 2FIs;
+        # 12- and 20-run designs only correlate them partially, and the
+        # 24-run design does both.
+        me_2fi = [
+            r for entry in main_entries
+            for partner, r in entry.aliased_with if "*" in partner
+        ]
+        full = any((1.0 - r) < full_alias_tol for r in me_2fi)
+        partial = any((1.0 - r) >= full_alias_tol for r in me_2fi)
+        if not me_2fi:
+            notes.append(
+                "Plackett-Burman: main effects are orthogonal to each other "
+                "and clear of two-factor interactions."
+            )
+        else:
+            if full and partial:
+                how = ("fully aliased with some two-factor interactions and "
+                       "partially correlated with others")
+            elif full:
+                how = ("fully aliased with two-factor interactions (8- and "
+                       "16-run designs are regular fractions, aliased like a "
+                       "Resolution III fractional factorial)")
+            else:
+                how = "partially correlated with two-factor interactions"
+            notes.append(
+                f"Plackett-Burman: main effects are orthogonal to each other "
+                f"but {how}. Treat large main effects with caution unless you "
+                f"can confirm with a follow-up resolution-V design."
+            )
 
     return AliasStructure(
         design_type=matrix.operation,
