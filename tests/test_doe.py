@@ -1265,7 +1265,7 @@ class TestModels:
     def test_runner_config_defaults(self):
         rc = RunnerConfig()
         assert rc.arg_style == "double-dash"
-        assert rc.result_file == "json"
+        assert not hasattr(rc, "result_file")
 
     def test_design_matrix_metadata_default(self):
         dm = DesignMatrix(runs=[], factor_names=[], operation="full_factorial")

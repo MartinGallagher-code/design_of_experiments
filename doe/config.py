@@ -48,7 +48,7 @@ _SETTINGS_KEYS = (
     "processed_directory", "lhs_samples", "sweep_points", "min_resolution",
     "replicate_center", "whole_plot_replicates",
 )
-_RUNNER_KEYS = ("arg_style", "result_file")
+_RUNNER_KEYS = ("arg_style",)
 _ADAPTIVE_KEYS = (
     "strategy", "batch_size", "stopping_effect_threshold",
     "stopping_power_threshold", "stopping_max_phases", "response_name",
@@ -279,9 +279,11 @@ def _parse_responses(raw: list[Any]) -> list[ResponseVar]:
 
 
 def _parse_runner(raw: dict[str, Any]) -> RunnerConfig:
+    # A "result_file" key (doehelper 0.7.0 and earlier wrote one) is not a
+    # known key, so it draws the unknown-key warning and is ignored: results
+    # are always run_<id>.json.
     return RunnerConfig(
         arg_style=raw.get("arg_style", "double-dash"),
-        result_file=raw.get("result_file", "json"),
     )
 
 

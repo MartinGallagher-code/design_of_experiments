@@ -190,8 +190,7 @@ The tool is driven by a JSON configuration file. Here is a full example:
         {"name": "cost",  "optimize": "minimize", "unit": "USD", "description": "Production cost", "weight": 1.0}
     ],
     "runner": {
-        "arg_style": "double-dash",
-        "result_file": "json"
+        "arg_style": "double-dash"
     },
     "settings": {
         "block_count": 1,
@@ -256,7 +255,6 @@ If omitted, defaults to a single response named `"response"`.
 | Field | Default | Description |
 |-------|---------|-------------|
 | `arg_style` | `double-dash` | How factors are passed to the test script: `double-dash` (`--name value`), `env` (environment variables), or `positional` |
-| `result_file` | `json` | Result file format |
 
 #### `settings` (required)
 | Field | Default | Description |

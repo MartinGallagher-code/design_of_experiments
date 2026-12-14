@@ -1904,6 +1904,13 @@ def _print_matrix(matrix: DesignMatrix, cfg: DOEConfig | None = None) -> None:
     if cfg and cfg.fixed_factors:
         ff_str = ", ".join(f"{k}={v}" for k, v in cfg.fixed_factors.items())
         print(f"Fixed     : {ff_str}")
+    if cfg:
+        described = [(f.name, f.description) for f in cfg.factors if f.description]
+        described += [(r.name, r.description) for r in cfg.responses if r.description]
+        if described:
+            print("\nDescriptions:")
+            for name, desc in described:
+                print(f"  {name}: {desc}")
     if matrix.metadata.get("alias_structure"):
         print(f"\nAlias Structure:")
         for alias in cast("list[object]", matrix.metadata["alias_structure"]):
