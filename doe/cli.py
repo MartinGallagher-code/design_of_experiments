@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import argparse
 from importlib.abc import Traversable
-from typing import TypedDict, cast
+from typing import NoReturn, TextIO, TypedDict, cast
 import csv
 import io
 import json
 import os
+import sys
 
 from doe.config import load_config
 from doe.design import generate_design
@@ -24,11 +25,26 @@ from doe.models import (
     DesignMatrix,
     DOEConfig,
     ExperimentRun,
+    LenthAnalysis,
     TrendReport,
 )
 
 
 _MATRIX_FILENAME = "design_matrix.json"
+
+
+class CommandError(Exception):
+    """A doe command failed or refused to do what it was asked.
+
+    ``main()`` prints the message on stderr as ``Error: <message>`` and exits
+    with status 1, so scripts and CI can see the failure.
+    """
+
+
+def _exit_error(message: str) -> NoReturn:
+    """Print ``Error: <message>`` on stderr and exit with status 1."""
+    print(f"Error: {message}", file=sys.stderr)
+    raise SystemExit(1)
 
 
 class _TemplateInfo(TypedDict):
@@ -106,12 +122,16 @@ def _results_dir_for(cfg: DOEConfig) -> str:
     return cfg.out_directory or "results"
 
 
-def _resolve_results_dir(cfg: DOEConfig, results_dir_arg: str | None) -> str:
+def _resolve_results_dir(cfg: DOEConfig, results_dir_arg: str | None,
+                         stream: TextIO | None = None) -> str:
     """Pick the results directory for read commands.
 
     If the user passed --results-dir, use it verbatim. Otherwise prefer
     ``<out>/latest`` when that symlink exists (so session-aware runs are
     picked up automatically), and fall back to ``<out>``.
+
+    The "Using latest session" notice goes to *stream* (stdout when None);
+    the exports pass stderr so it never lands in the data they print.
     """
     if results_dir_arg:
         return results_dir_arg
@@ -122,23 +142,54 @@ def _resolve_results_dir(cfg: DOEConfig, results_dir_arg: str | None) -> str:
             target = os.readlink(latest)
         except OSError:
             target = ""
-        print(f"Using latest session: {latest}" + (f" -> {target}" if target else ""))
+        print(f"Using latest session: {latest}" + (f" -> {target}" if target else ""),
+              file=stream or sys.stdout)
         return latest
     return base
 
 
-def _load_or_generate(cfg: DOEConfig, results_dir: str | None = None) -> DesignMatrix:
-    """Load persisted design matrix, falling back to regeneration with a warning."""
+def _load_or_generate(
+    cfg: DOEConfig, results_dir: str | None = None, seed: int | None = None,
+) -> DesignMatrix:
+    """Load persisted design matrix, falling back to regeneration with a warning.
+
+    *seed* is the command's ``--seed``: it is used only when the matrix has to
+    be regenerated. A seed given while a saved matrix exists is reported as
+    ignored (on stderr, so a design exported to stdout stays clean).
+    """
     directory = results_dir or _results_dir_for(cfg)
     matrix = _load_matrix(directory)
     if matrix is not None:
+        if seed is not None:
+            print(
+                f"Note: --seed {seed} ignored: using the saved design in "
+                f"'{os.path.join(directory, _MATRIX_FILENAME)}'.",
+                file=sys.stderr,
+            )
         return matrix
-    print(
-        f"Warning: {_MATRIX_FILENAME} not found in '{directory}'. "
-        "Regenerating design without a seed — run-ID mapping may be wrong. "
-        "Re-run 'doe generate' to save the matrix."
-    )
-    return generate_design(cfg)
+    if seed is None:
+        how = ("Regenerating design without a seed — run-ID mapping may be wrong. "
+               "Pass the --seed given to 'doe generate', or re-run 'doe generate' "
+               "to save the matrix.")
+    else:
+        how = (f"Regenerating design with seed {seed} — run IDs match only if "
+               f"'doe generate' was given --seed {seed}.")
+    print(f"Warning: {_MATRIX_FILENAME} not found in '{directory}'. {how}",
+          file=sys.stderr)
+    return generate_design(cfg, seed=seed)
+
+
+def _run_command(path: str, fmt: str, parallel: int, executor: str) -> str:
+    """The command that runs a generated runner script.
+
+    A Slurm runner is submitted with sbatch; a --parallel runner and a
+    --format py runner are Python scripts; anything else is a bash script.
+    """
+    if executor == "slurm":
+        return f"sbatch {path}"
+    if parallel > 1 or fmt == "py":
+        return f"python3 {path}"
+    return f"bash {path}"
 
 
 def _print_version() -> None:
@@ -228,6 +279,9 @@ def main() -> None:
     # --- info ---
     info = subparsers.add_parser("info", help="Show design info without generating anything")
     info.add_argument("--config", required=True, metavar="FILE")
+    info.add_argument("--seed", type=int, default=None, metavar="N",
+                      help="Random seed for run order (and Latin hypercube points): "
+                           "the same seed shows the design 'doe generate --seed N' builds")
 
     # --- optimize ---
     opt = subparsers.add_parser("optimize", help="Recommend optimal factor settings from results")
@@ -289,12 +343,20 @@ def main() -> None:
     rec = subparsers.add_parser("record", help="Interactively record results for experiment runs")
     rec.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
     rec.add_argument("--run", required=True, help="Run number to record (or 'all' for pending runs)")
-    rec.add_argument("--seed", type=int, default=42, help="Random seed for run order (default: 42)")
+    rec.add_argument("--seed", type=int, default=None, metavar="N",
+                     help="Seed to regenerate the design if design_matrix.json is missing (give the one passed to 'doe generate'); ignored otherwise")
+    rec.add_argument("--results-dir", default=None, metavar="DIR",
+                     help="Results directory (default: <out_directory>/latest if that "
+                          "session link exists, else out_directory, else 'results')")
 
     # --- status ---
     sta = subparsers.add_parser("status", help="Show experiment progress")
     sta.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
-    sta.add_argument("--seed", type=int, default=42, help="Random seed for run order (default: 42)")
+    sta.add_argument("--seed", type=int, default=None, metavar="N",
+                     help="Seed to regenerate the design if design_matrix.json is missing (give the one passed to 'doe generate'); ignored otherwise")
+    sta.add_argument("--results-dir", default=None, metavar="DIR",
+                     help="Results directory (default: <out_directory>/latest if that "
+                          "session link exists, else out_directory, else 'results')")
 
     # --- power ---
     pwr = subparsers.add_parser("power", help="Compute statistical power for each factor")
@@ -312,7 +374,9 @@ def main() -> None:
                      help="Type of augmentation")
     aug.add_argument("--output", default="run_experiments_augmented.sh", help="Output script path")
     aug.add_argument("--format", choices=["sh", "py"], default="sh", help="Script format")
-    aug.add_argument("--seed", type=int, default=None, help="Random seed for run order")
+    aug.add_argument("--seed", type=int, default=None, metavar="N",
+                     help="Random seed for the new runs' order (and the d_optimal "
+                          "starting subset); without one the order changes each call")
     aug.add_argument("--session", nargs="?", const="", default=None, metavar="PREFIX",
                      help="Generate a session-aware runner (see 'doe generate --session').")
 
@@ -343,15 +407,23 @@ def main() -> None:
     ew.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
     ew.add_argument("--format", choices=["csv", "markdown"], default="csv", help="Output format (default: csv)")
     ew.add_argument("--output", default=None, metavar="FILE", help="Output file path (default: stdout)")
-    ew.add_argument("--seed", type=int, default=42, help="Random seed for run order (default: 42)")
+    ew.add_argument("--seed", type=int, default=None, metavar="N",
+                    help="Seed to regenerate the design if design_matrix.json is missing (give the one passed to 'doe generate'); ignored otherwise")
+    ew.add_argument("--results-dir", default=None, metavar="DIR",
+                    help="Results directory (default: <out_directory>/latest if that "
+                         "session link exists, else out_directory, else 'results')")
 
     # --- export-data ---
     ed = subparsers.add_parser("export-data", help="Export design matrix and response values as CSV/TSV")
     ed.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
     ed.add_argument("--format", choices=["csv", "tsv"], default="csv", help="Output format (default: csv)")
     ed.add_argument("--output", default=None, metavar="FILE", help="Output file path (default: stdout)")
-    ed.add_argument("--seed", type=int, default=42, help="Random seed for run order (default: 42)")
+    ed.add_argument("--seed", type=int, default=None, metavar="N",
+                    help="Seed to regenerate the design if design_matrix.json is missing (give the one passed to 'doe generate'); ignored otherwise")
     ed.add_argument("--partial", action="store_true", help="Include runs with missing results")
+    ed.add_argument("--results-dir", default=None, metavar="DIR",
+                     help="Results directory (default: <out_directory>/latest if that "
+                          "session link exists, else out_directory, else 'results')")
 
     # --- compare ---
     cmp = subparsers.add_parser(
@@ -443,12 +515,16 @@ def main() -> None:
                      help="Parametric simulator as 'module:function' or 'path.py:function'")
     cal.add_argument("--params", required=True, nargs="+", metavar="SPEC",
                      help="Parameter specs as 'name:low:high' or 'name:initial:low:high'.")
-    cal.add_argument("--observed", required=True, metavar="DIR",
-                     help="Session directory holding the observed (real-world) results")
+    cal.add_argument("--observed", default=None, metavar="DIR",
+                     help="Session directory holding the observed (real-world) results "
+                          "(default: the results directory, resolved as --results-dir)")
     cal.add_argument("--report", default=None, metavar="FILE",
                      help="Optional path to write the JSON calibration report")
-    cal.add_argument("--seed", type=int, default=42,
-                     help="Random seed for design generation (default: 42)")
+    cal.add_argument("--seed", type=int, default=None, metavar="N",
+                     help="Seed to regenerate the design if design_matrix.json is missing (give the one passed to 'doe generate'); ignored otherwise")
+    cal.add_argument("--results-dir", default=None, metavar="DIR",
+                     help="Results directory (default: <out_directory>/latest if that "
+                          "session link exists, else out_directory, else 'results')")
 
     # --- simulate ---
     sim = subparsers.add_parser(
@@ -467,8 +543,8 @@ def main() -> None:
                           "'doe generate --session').")
     sim.add_argument("--overwrite", action="store_true",
                      help="Re-evaluate runs whose result file already exists")
-    sim.add_argument("--seed", type=int, default=42,
-                     help="Random seed for design generation (default: 42)")
+    sim.add_argument("--seed", type=int, default=None, metavar="N",
+                     help="Seed to regenerate the design if design_matrix.json is missing (give the one passed to 'doe generate'); ignored otherwise")
 
     # --- serve ---
     srv = subparsers.add_parser(
@@ -518,13 +594,22 @@ def main() -> None:
     nb.add_argument("--output", default="run_next_batch.sh", help="Output script path")
     nb.add_argument("--format", choices=["sh", "py"], default="sh", help="Script format")
     nb.add_argument("--seed", type=int, default=None, help="Random seed")
-    nb.add_argument("--partial", action="store_true", help="Analyze only completed runs")
+    # Accepted so existing scripts keep working, but hidden: next-batch always
+    # plans from the runs completed so far, so the option means nothing.
+    nb.add_argument("--partial", action="store_true", help=argparse.SUPPRESS)
     nb.add_argument("--session", nargs="?", const="", default=None, metavar="PREFIX",
                     help="Generate a session-aware runner (see 'doe generate --session').")
     nb.add_argument("--state-name", default=None, metavar="NAME",
                     help="Branch the adaptive trajectory by writing state to "
                          "'adaptive_state_<NAME>.json' under cfg.out_directory. "
                          "Default state file persists across --session switches.")
+
+    # Every command that reads a config can be told to reject unknown keys.
+    for sub in subparsers.choices.values():
+        if "--config" in sub._option_string_actions:
+            sub.add_argument("--strict", action="store_true",
+                             help="Make an unknown key in the config an error, "
+                                  "not a warning")
 
     args = parser.parse_args()
 
@@ -535,21 +620,27 @@ def main() -> None:
         parser.print_help()
         raise SystemExit(1)
 
+    import doe.config
+    doe.config.STRICT_KEYS = bool(getattr(args, "strict", False))
+
+    # Exit statuses: 0 success, 1 a failure or refusal (the message on
+    # stderr), 2 a usage error (argparse).
     try:
         _dispatch(args)
+    except CommandError as e:
+        _exit_error(str(e))
     except FileNotFoundError as e:
-        print(f"Error: {e}")
+        _exit_error(str(e))
     except json.JSONDecodeError as e:
-        print(f"Error: invalid JSON in config file: {e}")
+        _exit_error(f"invalid JSON in config file: {e}")
     except ValueError as e:
-        print(f"Error: {e}")
+        _exit_error(str(e))
     except PermissionError as e:
-        print(f"Error: {e}")
+        _exit_error(str(e))
     except OSError as e:
         if "No such file or directory" in str(e):
-            print(f"Error: {e}")
-        else:
-            raise
+            _exit_error(str(e))
+        raise
 
 
 def _dispatch(args: argparse.Namespace) -> None:
@@ -582,7 +673,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             out_dir = _results_dir_for(cfg)
             _save_matrix(matrix, out_dir)
             print(f"Generated {len(matrix.runs)} runs -> {args.output}")
-            print(f"Run with: bash {args.output}")
+            print(f"Run with: {_run_command(args.output, args.format, args.parallel, args.executor)}")
             if args.session is not None:
                 label = args.session or "(timestamp only)"
                 print(f"Each invocation will create a new session under "
@@ -599,8 +690,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             if args.filter_runs:
                 print(f"\nNote: excluded run IDs from analysis: {sorted(args.filter_runs)}")
         except FileNotFoundError:
-            _no_results_message(cfg, matrix)
-            return
+            _no_results_message(cfg, matrix, results_dir)
         _print_report(report)
         if args.csv:
             from doe.analysis import export_csv
@@ -611,12 +701,13 @@ def _dispatch(args: argparse.Namespace) -> None:
             from doe.report import generate_report
             processed_dir = cfg.processed_directory or cfg.out_directory or "results"
             report_path = os.path.join(processed_dir, "report.html")
-            generate_report(matrix, cfg, results_dir=results_dir, output_path=report_path, partial=args.partial, filter_factors=args.factor)
+            generate_report(matrix, cfg, results_dir=results_dir, output_path=report_path, partial=args.partial, filter_factors=args.factor,
+                            no_plots=args.no_plots, exclude_run_ids=args.filter_runs, fit_rsm=not args.no_rsm, cv_folds=args.cv_folds)
             print(f"\nHTML report: {report_path}")
 
     elif args.command == "info":
         cfg = load_config(args.config, strict=False)
-        matrix = generate_design(cfg)
+        matrix = generate_design(cfg, seed=args.seed)
         _print_matrix(matrix, cfg)
         # Show design evaluation metrics
         try:
@@ -637,7 +728,6 @@ def _dispatch(args: argparse.Namespace) -> None:
             _run_optimize(matrix, cfg, args)
         except FileNotFoundError:
             _no_results_message(cfg, matrix)
-            return
 
     elif args.command == "predict":
         status = _run_predict(args)
@@ -652,18 +742,19 @@ def _dispatch(args: argparse.Namespace) -> None:
             from doe.report import generate_report
             generate_report(matrix, cfg, results_dir=results_dir, output_path=args.output, partial=args.partial, include_paths=args.include)
         except FileNotFoundError:
-            _no_results_message(cfg, matrix)
-            return
+            _no_results_message(cfg, matrix, results_dir)
 
     elif args.command == "record":
         cfg = load_config(args.config)
-        matrix = _load_or_generate(cfg)
-        _handle_record(matrix, cfg, args.run)
+        results_dir = _resolve_results_dir(cfg, args.results_dir)
+        matrix = _load_or_generate(cfg, results_dir=results_dir, seed=args.seed)
+        _handle_record(matrix, cfg, args.run, results_dir)
 
     elif args.command == "status":
         cfg = load_config(args.config)
-        matrix = _load_or_generate(cfg)
-        _handle_status(matrix, cfg)
+        results_dir = _resolve_results_dir(cfg, args.results_dir)
+        matrix = _load_or_generate(cfg, results_dir=results_dir, seed=args.seed)
+        _handle_status(matrix, cfg, results_dir)
 
     elif args.command == "power":
         cfg = load_config(args.config)
@@ -674,7 +765,7 @@ def _dispatch(args: argparse.Namespace) -> None:
         cfg = load_config(args.config)
         matrix = _load_or_generate(cfg)
         from doe.design import augment_design
-        augmented = augment_design(matrix, cfg, augment_type=args.type)
+        augmented = augment_design(matrix, cfg, augment_type=args.type, seed=args.seed)
         from doe.codegen import generate_script
         generate_script(augmented, cfg, args.output, format=args.format,
                         session_prefix=args.session)
@@ -689,14 +780,17 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "export-worksheet":
         cfg = load_config(args.config)
-        matrix = _load_or_generate(cfg)
-        _handle_export_worksheet(matrix, cfg, fmt=args.format, output_path=args.output)
+        results_dir = _resolve_results_dir(cfg, args.results_dir, stream=sys.stderr)
+        matrix = _load_or_generate(cfg, results_dir=results_dir, seed=args.seed)
+        _handle_export_worksheet(matrix, cfg, results_dir, fmt=args.format,
+                                 output_path=args.output)
 
     elif args.command == "export-data":
         cfg = load_config(args.config)
-        matrix = _load_or_generate(cfg)
-        _handle_export_data(matrix, cfg, fmt=args.format, output_path=args.output,
-                            partial=args.partial)
+        results_dir = _resolve_results_dir(cfg, args.results_dir, stream=sys.stderr)
+        matrix = _load_or_generate(cfg, results_dir=results_dir, seed=args.seed)
+        _handle_export_data(matrix, cfg, results_dir, fmt=args.format,
+                            output_path=args.output, partial=args.partial)
 
     elif args.command == "suggest":
         from doe.suggest import suggest
@@ -750,13 +844,27 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "calibrate":
         cfg = load_config(args.config, strict=False)
-        matrix = _load_or_generate(cfg)
+        # The observed directory is a session (or results) directory: it
+        # carries its own copy of the design, so read the design from there
+        # and fall back to the resolved results directory, as analyze does.
+        if args.observed is None:
+            observed_dir = _resolve_results_dir(cfg, args.results_dir)
+            matrix = _load_or_generate(cfg, results_dir=observed_dir, seed=args.seed)
+        else:
+            observed_dir = args.observed
+            observed_matrix = _load_matrix(observed_dir)
+            if observed_matrix is not None:
+                matrix = observed_matrix
+            else:
+                matrix = _load_or_generate(
+                    cfg, results_dir=_resolve_results_dir(cfg, args.results_dir),
+                    seed=args.seed)
         from doe.calibrate import (
             calibrate, parse_param_spec, load_observed,
             write_calibration_report,
         )
         param_specs = [parse_param_spec(s) for s in args.params]
-        observed = load_observed(args.observed, matrix.runs)
+        observed = load_observed(observed_dir, matrix.runs)
         result = calibrate(matrix.runs, observed, args.func, param_specs)
         print("\n=== Calibration ===")
         print(f"  RMSE before: {result.rmse_before:.4f}")
@@ -779,7 +887,7 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "simulate":
         cfg = load_config(args.config, strict=False)
-        matrix = _load_or_generate(cfg, results_dir=args.results_dir)
+        matrix = _load_or_generate(cfg, results_dir=args.results_dir, seed=args.seed)
         from doe.simulate import simulate
         simulate(
             matrix, cfg, func=args.func,
@@ -838,11 +946,10 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "scaffold-config":
         if os.path.exists(args.output) and not args.force:
-            print(
-                f"Error: '{args.output}' already exists. "
+            raise CommandError(
+                f"'{args.output}' already exists. "
                 f"Pass --force to overwrite or --output FILE to write elsewhere."
             )
-            return
         from doe.codegen import generate_config_template
         generate_config_template(args.output)
         print(f"Wrote starter config -> {args.output}")
@@ -859,11 +966,10 @@ def _dispatch(args: argparse.Namespace) -> None:
         default_name = "test.py" if args.language == "py" else "test.sh"
         output_path = args.output or default_name
         if os.path.exists(output_path) and not args.force:
-            print(
-                f"Error: '{output_path}' already exists. "
+            raise CommandError(
+                f"'{output_path}' already exists. "
                 f"Pass --force to overwrite or --output FILE to write elsewhere."
             )
-            return
         from doe.codegen import generate_test_scaffold
         generate_test_scaffold(cfg, output_path, language=args.language)
         print(f"Wrote test scaffold -> {output_path}")
@@ -881,7 +987,12 @@ def _dispatch(args: argparse.Namespace) -> None:
         )
         if args.strategy:
             adaptive_cfg.strategy = args.strategy
-        if args.batch_size:
+        if args.partial:
+            print("Note: --partial has no effect on next-batch, which always plans "
+                  "from the runs completed so far; it will be removed.", file=sys.stderr)
+        if args.batch_size is not None:
+            if args.batch_size < 1:
+                raise ValueError(f"--batch-size must be at least 1, got {args.batch_size}.")
             adaptive_cfg.batch_size = args.batch_size
         try:
             new_matrix, state = plan_next_batch(
@@ -890,8 +1001,7 @@ def _dispatch(args: argparse.Namespace) -> None:
                 state_name=args.state_name,
             )
         except FileNotFoundError:
-            _no_results_message(cfg, matrix)
-            return
+            _no_results_message(cfg, matrix, results_dir)
         if state.should_stop:
             print(f"Stopping recommended: {state.stop_reason}")
             print(f"Completed {state.phase} phases with {state.total_runs} total runs.")
@@ -907,11 +1017,28 @@ def _dispatch(args: argparse.Namespace) -> None:
             print(f"Design matrix updated: {len(merged.runs)} total runs")
 
 
-def _no_results_message(cfg: DOEConfig, matrix: DesignMatrix) -> None:
-    """Print a friendly message when results are missing."""
+def _no_results_message(cfg: DOEConfig, matrix: DesignMatrix,
+                        searched_dir: str | None = None) -> NoReturn:
+    """Explain on stderr that results are missing, then exit with status 1.
+
+    The command could not do its work, so it is a failure: the guidance goes to
+    stderr with the rest of the error output, and the exit status says so.
+    *searched_dir* is the directory the command looked in (its
+    --results-dir, or the latest session); the config's out_directory
+    when not given.
+    """
+    import contextlib
+    with contextlib.redirect_stdout(sys.stderr):
+        _print_no_results(cfg, matrix, searched_dir)
+    raise SystemExit(1)
+
+
+def _print_no_results(cfg: DOEConfig, matrix: DesignMatrix,
+                      searched_dir: str | None = None) -> None:
+    """Print the missing-results guidance."""
     results_dir = cfg.out_directory or "results"
     n_runs = len(matrix.runs)
-    print(f"No results found in '{results_dir}/'.")
+    print(f"No results found in '{searched_dir or results_dir}/'.")
     print()
     print(f"This experiment has {n_runs} runs that need to be completed first.")
     print(f"To run the experiment:")
@@ -1044,17 +1171,14 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
     --factors / --responses / --budget / --goal, using the same logic
     as 'doe suggest'."""
     if args.budget is None:
-        print("Error: --budget is required when bootstrapping with --factors.")
-        return
+        raise CommandError("--budget is required when bootstrapping with --factors.")
     if args.factors < 1 or args.budget < 1:
-        print("Error: --factors and --budget must both be positive.")
-        return
+        raise CommandError("--factors and --budget must both be positive.")
     if args.categorical < 0 or args.categorical > args.factors:
-        print(
-            f"Error: --categorical ({args.categorical}) must be between "
+        raise CommandError(
+            f"--categorical ({args.categorical}) must be between "
             f"0 and --factors ({args.factors})."
         )
-        return
 
     from doe.suggest import suggest
     from doe.codegen import generate_config_template, generate_test_scaffold
@@ -1066,11 +1190,9 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
     test_path = os.path.join(out_dir, "test.py") if args.with_test else None
 
     if os.path.exists(config_path):
-        print(f"Error: '{config_path}' already exists; refusing to overwrite.")
-        return
+        raise CommandError(f"'{config_path}' already exists; refusing to overwrite.")
     if test_path and os.path.exists(test_path):
-        print(f"Error: '{test_path}' already exists; refusing to overwrite.")
-        return
+        raise CommandError(f"'{test_path}' already exists; refusing to overwrite.")
 
     kinds = (
         ["categorical"] * args.categorical
@@ -1142,7 +1264,8 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
 
     if test_path:
         cfg = load_config(config_path, strict=False)
-        generate_test_scaffold(cfg, test_path, language="py")
+        generate_test_scaffold(cfg, test_path, language="py",
+                               generated_by="doe init --with-test")
         print(f"Wrote {test_path}")
         cfg_dict["settings"]["test_script"] = "./" + os.path.basename(test_path)
         with open(config_path, "w", encoding="utf-8") as f:
@@ -1241,20 +1364,19 @@ def _handle_init(args: argparse.Namespace) -> None:
         if len(matches) == 1:
             template_name = matches[0]
         elif len(matches) > 1:
-            print(f"Ambiguous template '{args.template}'. Matches:")
-            for m in matches:
-                print(f"  {m}")
-            return
+            raise CommandError(
+                f"ambiguous template '{args.template}'. Matches:\n"
+                + "\n".join(f"  {m}" for m in matches)
+            )
         else:
-            print(f"Unknown template '{args.template}'. Run 'doe init --list' to see available templates.")
-            return
+            raise CommandError(f"unknown template '{args.template}'. "
+                               f"Run 'doe init --list' to see available templates.")
 
     info = templates[template_name]
     out_dir = os.path.join(args.output_dir, template_name)
 
     if os.path.exists(out_dir):
-        print(f"Error: directory '{out_dir}' already exists.")
-        return
+        raise CommandError(f"directory '{out_dir}' already exists.")
 
     os.makedirs(out_dir)
 
@@ -1362,8 +1484,8 @@ def _print_template_rationale(out_dir: str, info: _TemplateInfo) -> None:
             print(f"    Note: {note}")
 
 
-def _handle_record(matrix: DesignMatrix, cfg: DOEConfig, run_arg: str) -> None:
-    results_dir = cfg.out_directory
+def _handle_record(matrix: DesignMatrix, cfg: DOEConfig, run_arg: str,
+                   results_dir: str) -> None:
     os.makedirs(results_dir, exist_ok=True)
 
     if run_arg.lower() == "all":
@@ -1382,12 +1504,13 @@ def _handle_record(matrix: DesignMatrix, cfg: DOEConfig, run_arg: str) -> None:
                 print()
         except KeyboardInterrupt:
             print("\nRecording interrupted. Progress saved for completed runs.")
+        except EOFError:
+            print("\nInput ended. Progress saved for completed runs.")
     else:
         try:
             run_id = int(run_arg)
         except ValueError:
-            print(f"Error: --run must be a number or 'all', got '{run_arg}'")
-            return
+            raise CommandError(f"--run must be a number or 'all', got '{run_arg}'") from None
 
         run = None
         for r in matrix.runs:
@@ -1395,13 +1518,14 @@ def _handle_record(matrix: DesignMatrix, cfg: DOEConfig, run_arg: str) -> None:
                 run = r
                 break
         if run is None:
-            print(f"Error: run {run_id} not found. Valid run IDs: 1-{len(matrix.runs)}")
-            return
+            raise CommandError(f"run {run_id} not found. Valid run IDs: 1-{len(matrix.runs)}")
 
         try:
             _record_single_run(run, matrix, cfg, results_dir)
         except KeyboardInterrupt:
             print("\nRecording cancelled.")
+        except EOFError:
+            print(f"\nInput ended; run {run_id} not recorded.")
 
 
 def _record_single_run(run: ExperimentRun, matrix: DesignMatrix, cfg: DOEConfig,
@@ -1445,8 +1569,7 @@ def _record_single_run(run: ExperimentRun, matrix: DesignMatrix, cfg: DOEConfig,
     print(f"Saved -> {result_path}")
 
 
-def _handle_status(matrix: DesignMatrix, cfg: DOEConfig) -> None:
-    results_dir = cfg.out_directory
+def _handle_status(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str) -> None:
     total = len(matrix.runs)
     n_factors = len(matrix.factor_names)
     n_responses = len(cfg.responses)
@@ -1468,6 +1591,7 @@ def _handle_status(matrix: DesignMatrix, cfg: DOEConfig) -> None:
     name = cfg.metadata.get("name", "Untitled Experiment")
     print(f"Experiment: {name}")
     print(f"Design: {matrix.operation} | {total} runs | {n_factors} factors | {n_responses} responses")
+    print(f"Results: {results_dir}")
     print()
 
     # Progress bar
@@ -1520,9 +1644,41 @@ def _handle_status(matrix: DesignMatrix, cfg: DOEConfig) -> None:
     print(f"Record results with: doe record --config <config> --run {next_run.run_id}")
 
 
-def _handle_export_worksheet(matrix: DesignMatrix, cfg: DOEConfig, fmt: str = "csv",
-                            output_path: str | None = None) -> None:
-    results_dir = cfg.out_directory
+def _read_result_files(runs: list[ExperimentRun], results_dir: str,
+                       ) -> tuple[dict[int, dict[str, object]], list[int]]:
+    """Read the run_<N>.json files in *results_dir*.
+
+    Returns the results keyed by run ID and the IDs of runs with no file.
+    A file that is not valid JSON raises the same error analyze gives.
+    """
+    results: dict[int, dict[str, object]] = {}
+    missing: list[int] = []
+    for run in runs:
+        result_path = os.path.join(results_dir, f"run_{run.run_id}.json")
+        if not os.path.exists(result_path):
+            missing.append(run.run_id)
+            continue
+        with open(result_path) as f:
+            try:
+                results[run.run_id] = json.load(f)
+            except json.JSONDecodeError as e:
+                raise ValueError(
+                    f"Corrupt result file '{result_path}': {e}. "
+                    f"Delete or fix this file and re-run the experiment for run {run.run_id}."
+                ) from None
+    return results, missing
+
+
+def _format_run_ids(run_ids: list[int]) -> str:
+    """First ten run IDs, comma-separated, with a count of the rest."""
+    shown = ", ".join(str(r) for r in run_ids[:10])
+    if len(run_ids) > 10:
+        shown += f" (and {len(run_ids) - 10} more)"
+    return shown
+
+
+def _handle_export_worksheet(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
+                            fmt: str = "csv", output_path: str | None = None) -> None:
     factor_lookup = {f.name: f for f in cfg.factors}
     multiple_blocks = cast(int, matrix.metadata.get("n_blocks", 1)) > 1
 
@@ -1545,14 +1701,14 @@ def _handle_export_worksheet(matrix: DesignMatrix, cfg: DOEConfig, fmt: str = "c
     columns.extend(response_headers)
     columns.append("Notes")
 
-    # Load existing results where available
-    existing_results: dict[int, dict[str, object]] = {}
-    if results_dir:
-        for run in matrix.runs:
-            result_path = os.path.join(results_dir, f"run_{run.run_id}.json")
-            if os.path.exists(result_path):
-                with open(result_path) as f:
-                    existing_results[run.run_id] = json.load(f)
+    # Load existing results where available. A worksheet is for filling
+    # in, so missing results are not an error, but say which runs have none
+    # and where they were looked for (on stderr, clear of the worksheet).
+    existing_results, missing_runs = _read_result_files(matrix.runs, results_dir)
+    if missing_runs:
+        print(f"Note: {len(matrix.runs) - len(missing_runs)}/{len(matrix.runs)} runs have "
+              f"results in '{results_dir}'; no results yet for runs: "
+              f"{_format_run_ids(missing_runs)} (left blank).", file=sys.stderr)
 
     # Build rows
     rows: list[list[str]] = []
@@ -1582,10 +1738,10 @@ def _handle_export_worksheet(matrix: DesignMatrix, cfg: DOEConfig, fmt: str = "c
         print(output, end="")
 
 
-def _handle_export_data(matrix: DesignMatrix, cfg: DOEConfig, fmt: str = "csv",
-                       output_path: str | None = None, partial: bool = False) -> None:
+def _handle_export_data(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
+                       fmt: str = "csv", output_path: str | None = None,
+                       partial: bool = False) -> None:
     """Export design matrix with response values as a flat CSV or TSV."""
-    results_dir = cfg.out_directory
     delimiter = "\t" if fmt == "tsv" else ","
 
     # Build headers
@@ -1593,24 +1749,21 @@ def _handle_export_data(matrix: DesignMatrix, cfg: DOEConfig, fmt: str = "csv",
     for resp in cfg.responses:
         columns.append(resp.name)
 
-    # Load results
-    results_by_run: dict[int, dict[str, object]] = {}
-    missing_runs: list[int] = []
-    if results_dir:
-        for run in matrix.runs:
-            result_path = os.path.join(results_dir, f"run_{run.run_id}.json")
-            if os.path.exists(result_path):
-                with open(result_path) as f:
-                    results_by_run[run.run_id] = json.load(f)
-            else:
-                missing_runs.append(run.run_id)
+    # Load results; report missing ones as analyze does (an error without
+    # --partial, a note with it, an error when there are none at all).
+    results_by_run, missing_runs = _read_result_files(matrix.runs, results_dir)
 
     if missing_runs and not partial:
-        missing_ids = ", ".join(str(r) for r in missing_runs[:10])
-        suffix = f" (and {len(missing_runs) - 10} more)" if len(missing_runs) > 10 else ""
-        print(f"Error: missing results for runs: {missing_ids}{suffix}", file=__import__('sys').stderr)
-        print("Use --partial to include runs with missing response values.", file=__import__('sys').stderr)
-        raise SystemExit(1)
+        raise CommandError(f"missing results for runs: {_format_run_ids(missing_runs)}. "
+                           f"Expected in: {results_dir}\n"
+                           "Use --partial to include runs with missing response values.")
+    if missing_runs:
+        n_done = len(matrix.runs) - len(missing_runs)
+        if n_done == 0:
+            raise CommandError(f"no result files found in: {results_dir}. "
+                               f"Nothing to export.")
+        print(f"Partial mode: exporting {n_done}/{len(matrix.runs)} completed runs "
+              f"(missing: {_format_run_ids(missing_runs)})", file=sys.stderr)
 
     # Build rows
     buf = io.StringIO()
@@ -1722,16 +1875,14 @@ def _handle_sensitivity(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
         numeric_names.append(fname)
         bounds.append((low, high))
     if not numeric_names:
-        print("No numeric factors with a usable range; nothing to analyse.")
-        return
+        raise CommandError("no numeric factors with a usable range; nothing to analyse.")
 
     target_responses = (
         [r for r in cfg.responses if r.name == args.response]
         if args.response else list(cfg.responses)
     )
     if not target_responses:
-        print(f"Response '{args.response}' not found in config.")
-        return
+        raise CommandError(f"response '{args.response}' not found in config.")
 
     all_data = _load_all_results(matrix.runs, results_dir, partial=args.partial)
     n = len(matrix.runs)
@@ -1808,48 +1959,64 @@ def _handle_sensitivity(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
 def _handle_power(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace) -> None:
     """Compute and display prospective power for each factor.
 
-    Sigma can be supplied directly (--sigma) or estimated post-hoc from
-    residuals when results are present. Either way the computation flows
-    through ``doe.power.achieved_power`` so the CLI output and the
-    automatic block inside ``analyze`` agree.
+    Sigma can be supplied directly (--sigma) or estimated from results:
+    pure error when the design has replicates, else the residual of the
+    main-effects model.  Either way the computation flows through
+    ``doe.power.achieved_power`` so the CLI output and the automatic block
+    inside ``analyze`` agree.  No error df is invented: a design with no
+    runs left over after the main-effects model cannot have its power
+    computed, and says so.
     """
-    from doe.power import achieved_power
+    from doe.power import achieved_power, estimate_sigma, main_effects_error_df
 
     n = len(matrix.runs)
     sigma = args.sigma
     delta = args.delta
     alpha = args.alpha
 
+    df_error = main_effects_error_df(n, cfg.factors)
+    if df_error < 1:
+        n_params = n - df_error
+        raise CommandError(f"Cannot compute power: {n} runs leave no error degrees of freedom "
+                           f"after the {n_params} parameters of the main-effects model "
+                           "(saturated design). Add runs or replicates.")
+
+    if sigma is not None and sigma <= 0:
+        raise CommandError("--sigma must be greater than zero.")
+
     if sigma is None:
+        estimate = None
+        resp = cfg.responses[0]
         try:
             from doe.analysis import _load_all_results, _coerce_response_value
-            from doe.rsm import fit_rsm
             results_dir = _resolve_results_dir(cfg, args.results_dir)
             all_data = _load_all_results(matrix.runs, results_dir, partial=args.partial)
-            resp = cfg.responses[0]
             responses: dict[int, float] = {}
             for run in matrix.runs:
                 data = all_data.get(run.run_id, {})
                 value = _coerce_response_value(data, resp.name, run.run_id, results_dir)
                 if value is not None:
                     responses[run.run_id] = value
-            if responses:
-                valid_runs = [r for r in matrix.runs if r.run_id in responses]
-                model = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors, model_type="linear")
-                if model.diagnostics and model.diagnostics.residuals:
-                    import numpy as np
-                    sigma = float(np.std(model.diagnostics.residuals, ddof=1))
-                    print(f"Estimated sigma from residuals: {sigma:.4f}")
+            have_results = bool(responses)
+            if have_results:
+                estimate = estimate_sigma(matrix.runs, responses, matrix.factor_names)
         except Exception:
-            pass
+            have_results = False
+        if have_results:
+            if estimate is None:
+                raise CommandError(f"Cannot estimate sigma from the results for '{resp.name}': "
+                                   "no replicates and no residual degrees of freedom. Pass --sigma.")
+            if not estimate.sigma > 1e-12:
+                raise CommandError(f"Sigma estimated from {estimate.source} for '{resp.name}' is zero, "
+                                   "which is unusable (the model fits the results exactly). Pass --sigma.")
+            sigma = estimate.sigma
+            print(f"Estimated sigma from {estimate.source} "
+                  f"(response '{resp.name}', {estimate.df} df): {sigma:.4f}")
 
     if sigma is None:
-        print("Error: --sigma is required when no results are available for estimation.")
-        print("Usage: doe power --config FILE --sigma FLOAT [--delta FLOAT]")
-        return
+        raise CommandError("--sigma is required when no results are available for estimation.\n"
+                           "Usage: doe power --config FILE --sigma FLOAT [--delta FLOAT]")
 
-    df_model = sum(len(f.levels) - 1 for f in cfg.factors)
-    df_error = max(1, n - 1 - df_model)
     residual_ms = sigma * sigma
 
     ap = achieved_power(
@@ -1858,8 +2025,7 @@ def _handle_power(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
         delta=delta, alpha=alpha,
     )
     if ap is None:
-        print("Cannot compute power: df_error is zero (saturated design).")
-        return
+        raise CommandError("cannot compute power: df_error is zero (saturated design).")
 
     _print_achieved_power(ap, header_prefix="Power Analysis")
 
@@ -1883,6 +2049,13 @@ def _print_matrix(matrix: DesignMatrix, cfg: DOEConfig | None = None) -> None:
     if cfg and cfg.fixed_factors:
         ff_str = ", ".join(f"{k}={v}" for k, v in cfg.fixed_factors.items())
         print(f"Fixed     : {ff_str}")
+    if cfg:
+        described = [(f.name, f.description) for f in cfg.factors if f.description]
+        described += [(r.name, r.description) for r in cfg.responses if r.description]
+        if described:
+            print("\nDescriptions:")
+            for name, desc in described:
+                print(f"  {name}: {desc}")
     if matrix.metadata.get("alias_structure"):
         print(f"\nAlias Structure:")
         for alias in cast("list[object]", matrix.metadata["alias_structure"]):
@@ -2046,6 +2219,30 @@ def _print_alias_structure(alias: AliasStructure) -> None:
     _section("Two-factor interactions", alias.two_factor_interactions)
 
 
+def _print_lenth(lenth: LenthAnalysis) -> None:
+    """Print the Lenth's-method effects table of a saturated design."""
+    print(
+        f"\n  Lenth's method on the {lenth.n_effects} effects: "
+        f"PSE = {lenth.pse:.4f}, df = m/3 = {lenth.df:.2f}"
+    )
+    if lenth.margin_of_error is not None and lenth.simultaneous_margin is not None:
+        print(
+            f"  Margin of error (95%) ME = {lenth.margin_of_error:.4f}, "
+            f"simultaneous SME = {lenth.simultaneous_margin:.4f}"
+        )
+    print(f"  {'Term':<23} {'Effect':>12} {'t (PSE)':>10} {'p-value':>10}  Verdict")
+    print("  " + "-" * 72)
+    for le in lenth.effects:
+        t_str = f"{le.t_ratio:.3f}" if le.t_ratio is not None else ""
+        p_str = f"{le.p_value:.4f}" if le.p_value is not None else ""
+        verdict = (
+            "active (> SME)" if le.simultaneously_active
+            else "active (> ME)" if le.active
+            else ""
+        )
+        print(f"  {le.term:<23} {le.effect:>12.4f} {t_str:>10} {p_str:>10}  {verdict}")
+
+
 def _print_report(report: AnalysisReport) -> None:
     if report.alias_structure:
         _print_alias_structure(report.alias_structure)
@@ -2055,7 +2252,8 @@ def _print_report(report: AnalysisReport) -> None:
         print(f"{'Factor':<20} {'Effect':>10} {'Std Error':>12} {'% Contribution':>16}")
         print("-" * 62)
         for e in analysis.effects:
-            print(f"{e.factor_name:<20} {e.main_effect:>10.4f} {e.std_error:>12.4f} {e.pct_contribution:>15.1f}%")
+            se_str = f"{e.std_error:.4f}" if e.std_error is not None else "—"
+            print(f"{e.factor_name:<20} {e.main_effect:>10.4f} {se_str:>12} {e.pct_contribution:>15.1f}%")
 
         if analysis.anova_table:
             anova = analysis.anova_table
@@ -2074,12 +2272,19 @@ def _print_report(report: AnalysisReport) -> None:
             if anova.pure_error_row:
                 pe = anova.pure_error_row
                 print(f"{pe.source:<25} {pe.df:>4} {pe.ss:>12.4f} {pe.ms:>12.4f}")
-            if anova.error_row:
+            # With replicates the Error row is the Pure Error row: print it
+            # once, so the printed SS add up to the Total.
+            if anova.error_row and anova.error_method != "replicates":
                 err = anova.error_row
                 print(f"{err.source:<25} {err.df:>4} {err.ss:>12.4f} {err.ms:>12.4f}")
             if anova.total_row:
                 tot = anova.total_row
                 print(f"{tot.source:<25} {tot.df:>4} {tot.ss:>12.4f} {tot.ms:>12.4f}")
+            if anova.aliased_terms:
+                print(
+                    "  Not separately estimable (aliased with terms above): "
+                    + ", ".join(anova.aliased_terms)
+                )
             if anova.error_method == "split_plot":
                 print(
                     "  Note: split-plot ANOVA — whole-plot factor is tested "
@@ -2087,9 +2292,13 @@ def _print_report(report: AnalysisReport) -> None:
                     "interactions are tested against subplot error."
                 )
             elif anova.error_method == "lenth":
-                print("  Note: Error estimated using Lenth's pseudo-standard-error (unreplicated design)")
+                print("  Note: saturated design — no residual degrees of freedom, so no F tests.")
+                if anova.lenth:
+                    _print_lenth(anova.lenth)
             elif anova.error_method == "replicates":
                 print("  Note: Error term is pure error (replicated runs).")
+                if not anova.lack_of_fit_row:
+                    print("        No lack-of-fit test: the model has a term for every distinct setting.")
                 if anova.lack_of_fit_row and anova.lack_of_fit_row.p_value is not None:
                     p = anova.lack_of_fit_row.p_value
                     if p < 0.05:
@@ -2200,6 +2409,9 @@ def _print_report(report: AnalysisReport) -> None:
                       f"(95% CI: [{k.ci_low:.4g}, {k.ci_high:.4g}]), "
                       f"R²={k.r_squared:.3f}, "
                       f"slopes: {k.segment1_slope:.4g} -> {k.segment2_slope:.4g}")
+
+    for key, path in report.knee_point_plot_paths.items():
+        print(f"Knee-point plot ({key}): {path}")
 
     for resp_name, path in report.pareto_chart_paths.items():
         print(f"\nPareto chart ({resp_name}): {path}")

@@ -18,20 +18,22 @@ while [[ $# -gt 0 ]]; do
     --nodes) nodes="$2"; shift 2 ;;
     --tasks_per_node) tasks_per_node="$2"; shift 2 ;;
     --mem_per_task) mem_per_task="$2"; shift 2 ;;
+    --partition) partition="$2"; shift 2 ;;
+    --walltime) walltime="$2"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
     *) echo "Unknown arg: $1"; exit 1 ;;
   esac
 done
 
 # Compute throughput and efficiency using awk for floating-point math
-read throughput efficiency <<< $(awk -v n="$nodes" -v tpn="$tasks_per_node" -v mpt="$mem_per_task" '
+read throughput efficiency <<< $(awk -v now="$(date +%s)" -v n="$nodes" -v tpn="$tasks_per_node" -v mpt="$mem_per_task" '
 BEGIN {
   # Clamp inputs (CCD star points can go negative)
   if (n < 1) n = 1;
   if (tpn < 1) tpn = 1;
   if (mpt < 0.5) mpt = 0.5;
 
-  srand(systime() + n * 1000 + tpn * 100 + mpt * 10);
+  srand(now + n * 1000 + tpn * 100 + mpt * 10);
   noise_t = (rand() - 0.5) * 4;
   noise_e = (rand() - 0.5) * 3;
 

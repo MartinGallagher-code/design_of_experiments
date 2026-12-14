@@ -200,8 +200,9 @@ doe generate --config config.json \
 sbatch run_experiments.sh   # arrays as 1-N%8
 ```
 
-The runner is an `sbatch --array` script. To share a session across
-multiple submissions, pre-stamp it:
+The runner is an `sbatch --array` script. With `--session PREFIX`, every
+array task of one submission writes to the same `results/PREFIX-job<ARRAY_JOB_ID>/`.
+To share a session across multiple submissions, name it yourself:
 
 ```bash
 TS=$(date +%Y%m%d-%H%M%S)

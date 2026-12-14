@@ -337,3 +337,50 @@ def test_predict_runs_matches_the_fit():
     assert model.diagnostics is not None
     np.testing.assert_allclose(predict_runs(model.coefficients, runs, names, factors, "linear"),
                                model.diagnostics.fitted_values)
+
+
+# ---------------------------------------------------------------------------
+# Where this meets DOE-023's column count and DOE-011's ANOVA
+# ---------------------------------------------------------------------------
+
+def test_quadratic_column_count_counts_the_indicator_columns():
+    from doe.optimize import quadratic_column_count, quadratic_term_count
+    factors = [_factor("x", ["0", "10"], type="continuous", dtype="float"),
+               _factor("z", ["0", "10"], type="continuous", dtype="float"),
+               _factor("sched", SCHEDULER)]
+    names = [f.name for f in factors]
+    runs = _runs(names, [("0", "0", "bfq")])
+    # 1 + mains (1 + 1 + 2) + interactions (x*z, 2 x*sched, 2 z*sched)
+    # + squares (x^2, z^2): two more than three numeric factors would have.
+    assert quadratic_column_count(runs, names, factors) == 12
+    assert quadratic_term_count(3) == 10
+    # A two-level categorical has one column and no square.
+    factors[2] = _factor("mode", ["a", "b"])
+    names = [f.name for f in factors]
+    runs = _runs(names, [("0", "0", "a")])
+    assert quadratic_column_count(runs, names, factors) == 9
+
+
+def test_anova_and_rsm_code_a_multi_level_categorical_alike():
+    # The additive ANOVA (DOE-011) gives a three-level categorical k - 1 = 2
+    # df, as the fit gives it 2 effect-coded columns: the same model space,
+    # so the ANOVA's model SS is the linear fit's regression SS.
+    from doe.analysis import _compute_anova
+    factors = [_factor("x", ["0", "10"], type="continuous", dtype="float"),
+               _factor("sched", SCHEDULER)]
+    names = ["x", "sched"]
+    runs = _runs(names, [(x, s) for x in ("0", "10") for s in SCHEDULER] * 2)
+    rng = np.random.default_rng(14)
+    effect = {"mq-deadline": 3.0, "none": -1.0, "bfq": 5.0}
+    responses = {r.run_id: 0.2 * float(r.factor_values["x"])
+                 + effect[r.factor_values["sched"]] + float(rng.normal(0, 0.3))
+                 for r in runs}
+    table = _compute_anova(runs, responses, names, factors)
+    by_source = {row.source: row for row in table.rows}
+    assert set(by_source) == {"x", "sched"}
+    assert by_source["sched"].df == len(_factor_columns(factors[1])) == 2
+    model = fit_rsm(runs, responses, names, factors, model_type="linear")
+    y = np.array([responses[r.run_id] for r in runs])
+    ss_total = float(np.sum((y - y.mean()) ** 2))
+    assert sum(row.ss for row in table.rows) == pytest.approx(model.r_squared * ss_total,
+                                                              rel=1e-9)
