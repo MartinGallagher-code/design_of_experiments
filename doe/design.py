@@ -78,7 +78,7 @@ def generate_design(cfg: DOEConfig, seed: int | None = None) -> DesignMatrix:
     constraints = list(getattr(cfg, "constraints", []) or [])
     if constraints:
         from .constraints import filter_runs
-        runs, dropped = filter_runs(runs, constraints)
+        runs, dropped = filter_runs(runs, constraints, cfg.fixed_factors)
         if not runs:
             raise ValueError(
                 "All generated runs were filtered out by the constraints: "
@@ -845,6 +845,12 @@ def _d_optimal_augment(
                 pass
         enriched_levels.append(list(f.levels))
     candidates = list(itertools.product(*enriched_levels))
+    # Only feasible candidates may be chosen, so the exchange draws its
+    # replacements from inside the constraints.
+    from .constraints import feasibility_check
+    feasible = feasibility_check(list(cfg.constraints or []), cfg.fixed_factors)
+    if feasible is not None:
+        candidates = [c for c in candidates if feasible(dict(zip(factor_names, c)))]
 
     rng = np.random.default_rng(42)
 
@@ -1016,6 +1022,25 @@ def augment_design(
             "fold_over, star_points, center_points, d_optimal"
         )
 
+    # The fold-over, star and centre runs are fixed points with no
+    # replacement to draw: a new run that breaks a constraint is dropped
+    # and reported. (d_optimal chose only feasible candidates above.)
+    n_infeasible = 0
+    if cfg.constraints:
+        from .constraints import filter_runs
+        added = new_runs[len(existing_runs):]
+        kept, dropped = filter_runs(added, list(cfg.constraints), cfg.fixed_factors)
+        n_infeasible = len(dropped)
+        if dropped:
+            print(
+                f"Constraints removed {len(dropped)}/{len(added)} new {augment_type} "
+                f"run(s) — {len(kept)} added."
+            )
+            first_id = max(r.run_id for r in existing_runs)
+            for offset, run in enumerate(kept, start=1):
+                run.run_id = first_id + offset
+            new_runs = list(existing_runs) + kept
+
     return DesignMatrix(
         runs=new_runs,
         factor_names=factor_names,
@@ -1024,6 +1049,7 @@ def augment_design(
             "n_factors": len(factor_names),
             "n_base_runs": len(existing_runs),
             "n_augmented_runs": len(new_runs) - len(existing_runs),
+            "n_infeasible_dropped": n_infeasible,
             "n_blocks": max_block_id + 1,
             "n_total_runs": len(new_runs),
             "augment_type": augment_type,

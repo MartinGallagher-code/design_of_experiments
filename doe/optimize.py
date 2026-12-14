@@ -187,9 +187,14 @@ def recommend(
             opt_result = optimize_surface(
                 best_model, matrix.factor_names, cfg.factors,
                 direction=direction,
+                constraints=list(cfg.constraints or []),
+                fixed_factors=cfg.fixed_factors,
             )
             if opt_result["accepted"] and opt_result["optimal_settings"]:
-                print(f"  Surface optimum (via L-BFGS-B, {model_label} model):")
+                if "broken_constraint" in opt_result:
+                    print(f"  Surface optimum within the constraints ({model_label} model):")
+                else:
+                    print(f"  Surface optimum (via L-BFGS-B, {model_label} model):")
                 optimal_settings = opt_result["optimal_settings"]
                 assert isinstance(optimal_settings, dict)
                 for fname, val in optimal_settings.items():
@@ -401,6 +406,22 @@ def multi_objective(
     run_desirabilities.sort(key=lambda x: x[1], reverse=True)
     best_run, best_D, best_individual = run_desirabilities[0]
 
+    # Only settings that satisfy the constraints can be recommended: the
+    # best observed run that does, and below, the best grid point that does.
+    # The best desirability among settings that break one is kept, to say
+    # so when it is higher than the one recommended.
+    from .constraints import feasibility_check
+    feasible = feasibility_check(list(cfg.constraints or []), cfg.fixed_factors)
+    best_infeasible_D = 0.0
+    no_feasible_run = False
+    if feasible is not None and not feasible(best_run.factor_values):
+        best_infeasible_D = best_D
+        feasible_runs = [t for t in run_desirabilities if feasible(t[0].factor_values)]
+        if feasible_runs:
+            best_run, best_D, best_individual = feasible_runs[0]
+        else:
+            best_D, no_feasible_run = 0.0, True
+
     # Also try to find a better point using RSM models on a grid
     # Generate a grid of candidate points in coded space
     factor_map = {f.name: f for f in cfg.factors}
@@ -502,6 +523,13 @@ def multi_objective(
         else:
             overall_d = 0.0
 
+        if overall_d > best_grid_D and feasible is not None and not feasible({
+            fname: format_level(factor_map[fname], float(point[j]))
+            if factor_map[fname].type == "continuous" else str(point[j])
+            for j, fname in enumerate(matrix.factor_names)
+        }):
+            best_infeasible_D = max(best_infeasible_D, overall_d)
+            continue
         if overall_d > best_grid_D:
             best_grid_D = overall_d
             best_grid_point = point
@@ -521,6 +549,10 @@ def multi_objective(
         final_D = best_grid_D
         final_individual = best_grid_individual
         final_predictions = best_grid_predictions
+    elif no_feasible_run:
+        print("No observed run and no grid point satisfies the constraints: "
+              "there are no settings to recommend.")
+        return
     else:
         use_grid = False
         final_D = best_D
@@ -532,6 +564,9 @@ def multi_objective(
         }
 
     print(f"Overall desirability: D = {final_D:.4f}")
+    if best_infeasible_D > final_D:
+        print(f"Note: the unconstrained optimum (D = {best_infeasible_D:.4f}) breaks "
+              "a constraint; these settings are the best that satisfy every one.")
     print()
 
     # Response table

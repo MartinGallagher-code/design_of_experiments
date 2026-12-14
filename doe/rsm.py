@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from itertools import combinations
+from typing import Callable
+from collections.abc import Mapping
 
 import numpy as np
 
@@ -338,6 +340,8 @@ def optimize_surface(
     factors: list[Factor],
     direction: str = "maximize",
     n_restarts: int = 10,
+    constraints: list[str] | None = None,
+    fixed_factors: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Find the true optimum of a fitted RSM surface using scipy.optimize.
 
@@ -358,6 +362,15 @@ def optimize_surface(
       converged, or it stopped early at a point that passes the same test
       computed exactly (``_check_surface_optimum``);
     - ``reason``: one sentence saying which, and why.
+
+    With ``constraints`` (the config's expressions, which may name
+    ``fixed_factors``), only settings that satisfy them are searched. When
+    the unconstrained optimum breaks one, the best feasible point is found
+    by sampling the coded box and polishing the best sample with a pattern
+    search that never leaves the feasible region (``_feasible_optimum``);
+    ``converged`` is then False, ``reason`` names the constraint broken and
+    the unconstrained settings, and the result carries
+    ``unconstrained_settings`` and ``broken_constraint``.
     """
     from scipy.optimize import minimize as scipy_minimize
 
@@ -442,32 +455,123 @@ def optimize_surface(
     # so the value predicted is the surface's at the rounded point: the
     # settings returned are the ones it predicts for.
     factor_map = {f.name: f for f in factors}
-    optimal_settings = {}
-    x_reported = np.array(best_result.x, dtype=float)
-    for i, fname in enumerate(factor_names):
-        factor = factor_map[fname]
-        coded_val = best_result.x[i]
-        if factor.type in ("continuous", "ordinal"):
-            try:
-                setting = _format_factor_value(
-                    factor, _decode_factor_value(coded_val, factor))
-                optimal_settings[fname] = setting
-                if is_whole_number(factor):
-                    x_reported[i] = _encode_factor_value(setting, factor)
-            except ValueError:
-                optimal_settings[fname] = f"{coded_val:.4f}"
-        else:
-            optimal_settings[fname] = _decode_categorical(coded_val, factor)
+
+    def decode(x_coded: np.ndarray) -> tuple[dict[str, str], np.ndarray]:
+        settings: dict[str, str] = {}
+        x_rep = np.array(x_coded, dtype=float)
+        for i, fname in enumerate(factor_names):
+            factor = factor_map[fname]
+            coded_val = x_coded[i]
+            if factor.type in ("continuous", "ordinal"):
+                try:
+                    setting = _format_factor_value(
+                        factor, _decode_factor_value(coded_val, factor))
+                    settings[fname] = setting
+                    if is_whole_number(factor):
+                        x_rep[i] = _encode_factor_value(setting, factor)
+                except ValueError:
+                    settings[fname] = f"{coded_val:.4f}"
+            else:
+                settings[fname] = _decode_categorical(coded_val, factor)
+        return settings, x_rep
+
+    optimal_settings, x_reported = decode(np.asarray(best_result.x, dtype=float))
+    converged = bool(best_result.success)
+    extra: dict[str, object] = {}
+
+    if constraints:
+        from .constraints import broken_constraint, parse_constraints
+        parsed = parse_constraints(list(constraints))
+        fixed = dict(fixed_factors or {})
+        broken = broken_constraint(optimal_settings, parsed, fixed)
+        if broken is not None:
+            unconstrained = ", ".join(f"{k}={v}" for k, v in optimal_settings.items())
+            extra = {"unconstrained_settings": optimal_settings,
+                     "broken_constraint": broken}
+            x_feasible = _feasible_optimum(
+                objective, n_factors,
+                lambda x: broken_constraint(decode(x)[0], parsed, fixed) is None,
+                rng,
+            )
+            converged = False
+            if x_feasible is None:
+                return {"optimal_settings": {}, "predicted_value": 0.0,
+                        "converged": False, "accepted": False,
+                        "reason": (f"The unconstrained optimum ({unconstrained}) breaks "
+                                   f"the constraint {broken!r}, and no sampled point in "
+                                   "the factor ranges satisfies every constraint"),
+                        **extra}
+            optimal_settings, x_reported = decode(x_feasible)
+            accepted = True
+            reason = (f"The unconstrained optimum ({unconstrained}) breaks the "
+                      f"constraint {broken!r}; this is the best point found that "
+                      "satisfies every constraint")
 
     predicted_value = predict_coded(x_reported)
 
     return {
         "optimal_settings": optimal_settings,
         "predicted_value": float(predicted_value),
-        "converged": bool(best_result.success),
+        "converged": converged,
         "accepted": accepted,
         "reason": reason,
+        **extra,
     }
+
+
+# The constrained search in coded space: how many random points it samples,
+# and the step its pattern search starts from and stops below.
+_FEASIBLE_SAMPLES = 4096
+_FEASIBLE_STEP = 0.25
+_FEASIBLE_MIN_STEP = 1e-4
+
+
+def _feasible_optimum(
+    objective: Callable[[np.ndarray], float],
+    n_factors: int,
+    feasible: Callable[[np.ndarray], bool],
+    rng: np.random.Generator,
+) -> np.ndarray | None:
+    """The lowest ``objective`` found in the coded box ``[-1, 1]^k`` among
+    points ``feasible`` accepts, or ``None`` if no sampled point is feasible.
+
+    Samples the box (its corners and centre too), then polishes the best
+    feasible sample with a pattern search along every axis and every
+    diagonal pair of axes, which can follow a slanted constraint boundary.
+    Each step it takes stays inside the box and the feasible region; the
+    step halves whenever none improves, down to ``_FEASIBLE_MIN_STEP``.
+    """
+    import itertools
+
+    corners = [np.array(c, dtype=float) for c in itertools.islice(
+        itertools.product((-1.0, 1.0), repeat=n_factors), 256)]
+    samples = [np.zeros(n_factors), *corners,
+               *rng.uniform(-1.0, 1.0, size=(_FEASIBLE_SAMPLES, n_factors))]
+    best: np.ndarray | None = None
+    best_value = np.inf
+    for x in samples:
+        value = objective(x)
+        if value < best_value and feasible(x):
+            best, best_value = x, value
+    if best is None:
+        return None
+
+    eye = np.eye(n_factors)
+    directions = [sign * eye[i] for i in range(n_factors) for sign in (1.0, -1.0)]
+    for i, j in itertools.combinations(range(n_factors), 2):
+        for si, sj in itertools.product((1.0, -1.0), repeat=2):
+            directions.append((si * eye[i] + sj * eye[j]) / np.sqrt(2.0))
+    step = _FEASIBLE_STEP
+    while step >= _FEASIBLE_MIN_STEP:
+        improved = False
+        for d in directions:
+            trial = np.clip(best + step * d, -1.0, 1.0)
+            value = objective(trial)
+            if value < best_value - 1e-15 and feasible(trial):
+                best, best_value, improved = trial, value, True
+        if not improved:
+            step /= 2.0
+    return best
 
 
 def compute_model_adequacy(

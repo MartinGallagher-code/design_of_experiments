@@ -957,8 +957,14 @@ def _run_optimize(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
             print(f"{'Predicted':>14}")
             print("-" * (6 + 14 * (len(matrix.factor_names) + 1)))
             for pt in pathway:
-                print(f"{pt['step']:<6}", end="")
                 settings = cast("dict[str, object]", pt['settings'])
+                broken = _broken_constraint(cfg, settings)
+                if broken:
+                    # The path leaves the feasible region here: no step
+                    # past it is proposed.
+                    print(f"Path stops: step {pt['step']} would break the constraint {broken!r}.")
+                    break
+                print(f"{pt['step']:<6}", end="")
                 for fname in matrix.factor_names:
                     print(f"{settings[fname]:>14}", end="")
                 print(f"{pt['predicted_value']:>14.4f}")
@@ -970,6 +976,16 @@ def _run_optimize(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
         from doe.optimize import recommend
         results_dir = _resolve_results_dir(cfg, args.results_dir)
         recommend(matrix, cfg, results_dir=results_dir, response_name=args.response, partial=args.partial)
+
+
+def _broken_constraint(cfg: DOEConfig, settings: dict[str, object]) -> str | None:
+    """The first of the config's constraints *settings* break, if any."""
+    if not cfg.constraints:
+        return None
+    from doe.constraints import broken_constraint, parse_constraints
+    values = {k: str(v) for k, v in settings.items()}
+    return broken_constraint(values, parse_constraints(list(cfg.constraints)),
+                             cfg.fixed_factors)
 
 
 def _run_predict(args: argparse.Namespace) -> int:
