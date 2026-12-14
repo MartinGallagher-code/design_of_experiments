@@ -182,3 +182,29 @@ the runs cannot determine.
 |--------------|--------------|
 | `doe archive --session DIR --output FILE.tar.gz` | Bundle session + config + extras with a SHA-256 manifest. |
 | `doe serve --root results/` | Localhost stdlib HTTP server listing sessions and linking to their HTML reports. |
+
+## Exit status
+
+Every `doe` command exits with one of three statuses, so a script or a CI job
+can tell whether it worked:
+
+| Status | Meaning |
+|--------|---------|
+| `0` | The command did what it was asked. |
+| `1` | It failed or refused. The reason is on stderr, starting `Error:`; stdout has only what the command printed before it failed. |
+| `2` | The command line was wrong (an unknown flag, a missing required one): argparse prints the usage and the problem on stderr. |
+
+Status 1 covers a config file that is missing, unreadable or not valid JSON;
+a config the design cannot be built from (Box-Behnken with fewer than three
+factors, an unknown operation); a file that would be overwritten without
+`--force` (`scaffold-config`, `scaffold-test`, `init`); an unknown template,
+factor, response or run ID; `trend` with fewer than two sessions; and
+`analyze`, `optimize`, `report` or `next-batch` with no results yet, whose
+guidance on how to produce them goes to stderr too. `doe` with no command
+prints the help and exits 1.
+
+```bash
+doe info --config missing.json
+# stderr: Error: Config file not found: 'missing.json'
+echo $?    # 1
+```

@@ -1610,14 +1610,13 @@ class TestOptimize:
         matrix, cfg, results_dir = self._setup_results(tmp_path)
         recommend(matrix, cfg, results_dir=results_dir, response_name="throughput")
 
-    def test_recommend_missing_response(self, tmp_path, capsys):
-        """recommend() with a nonexistent response should print an error."""
+    def test_recommend_missing_response(self, tmp_path):
+        """recommend() with a nonexistent response raises ValueError."""
         from doe.optimize import recommend
 
         matrix, cfg, results_dir = self._setup_results(tmp_path)
-        recommend(matrix, cfg, results_dir=results_dir, response_name="nonexistent")
-        captured = capsys.readouterr()
-        assert "not found" in captured.out
+        with pytest.raises(ValueError, match="not found"):
+            recommend(matrix, cfg, results_dir=results_dir, response_name="nonexistent")
 
     def test_best_observed_run(self, tmp_path, capsys):
         """recommend() should identify the best observed run correctly."""
@@ -5195,18 +5194,13 @@ class TestInitBootstrap:
 
         # First call writes the config
         _handle_init_bootstrap(_Args)
-        # Second call should refuse — capture output to verify
-        import io
-        from contextlib import redirect_stdout
-        buf = io.StringIO()
-        with redirect_stdout(buf):
+        # Second call should refuse
+        from doe.cli import CommandError
+        with pytest.raises(CommandError, match="refusing to overwrite"):
             _handle_init_bootstrap(_Args)
-        assert "refusing to overwrite" in buf.getvalue()
 
     def test_bootstrap_validates_inputs(self, tmp_path):
-        from doe.cli import _handle_init_bootstrap
-        import io
-        from contextlib import redirect_stdout
+        from doe.cli import CommandError, _handle_init_bootstrap
 
         class _Args:
             factors = 2
@@ -5217,10 +5211,8 @@ class TestInitBootstrap:
             output_dir = str(tmp_path)
             with_test = False
 
-        buf = io.StringIO()
-        with redirect_stdout(buf):
+        with pytest.raises(CommandError, match="--budget is required"):
             _handle_init_bootstrap(_Args)
-        assert "--budget is required" in buf.getvalue()
 
 
 class TestScheffeMixture:
