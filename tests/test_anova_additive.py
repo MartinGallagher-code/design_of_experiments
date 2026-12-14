@@ -552,3 +552,40 @@ def test_split_plot_keeps_within_level_se():
                        error_method="split_plot")
     _effect_errors_from_anova([e], {"A": {"0": {"n": 2}, "1": {"n": 2}}}, table)
     assert e.std_error == 0.7
+
+
+# ---------------------------------------------------------------------------
+# Achieved Power (DOE-010) takes its df and sigma from this ANOVA's Error row
+# ---------------------------------------------------------------------------
+
+def _analyze_design(tmp_path, operation, k, fn, noise=0.3):
+    factors, matrix, responses = _design(operation, k, fn, noise=noise)
+    rd = tmp_path / operation
+    os.makedirs(rd)
+    for rid, v in responses.items():
+        (rd / f"run_{rid}.json").write_text(json.dumps({"y": v}))
+    rep = analyze(matrix, _cfg(factors, operation), results_dir=str(rd),
+                  no_plots=True, fit_rsm=False)
+    return rep.results_by_response["y"]
+
+
+@pytest.mark.parametrize("operation,k,method", [
+    ("central_composite", 3, "replicates"),  # sigma from pure error
+    ("full_factorial", 4, "pooled"),         # sigma from the model residual
+])
+def test_achieved_power_uses_the_anova_error_row(tmp_path, operation, k, method):
+    ra = _analyze_design(tmp_path, operation, k, _quadratic)
+    err = ra.anova_table.error_row
+    assert ra.anova_table.error_method == method and err.df > 0
+    ap = ra.achieved_power
+    assert ap is not None
+    assert ap.df_error == err.df
+    assert ap.residual_ms == pytest.approx(err.ms)
+    assert ap.sigma == pytest.approx(math.sqrt(err.ms))
+
+
+def test_saturated_design_has_no_achieved_power(tmp_path):
+    runs, ys, factors = _saturated_8()
+    ra = _analyze(tmp_path, runs, ys, factors, list(_EFFECTS_8), "plackett_burman")
+    assert ra.anova_table.error_row.df == 0
+    assert ra.achieved_power is None

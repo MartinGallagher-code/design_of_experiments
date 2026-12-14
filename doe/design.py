@@ -817,6 +817,7 @@ def _d_optimal_augment(
     n_new: int,
     max_run_id: int,
     max_block_id: int,
+    seed: int | None = None,
 ) -> list[ExperimentRun]:
     """Pick *n_new* candidate rows that maximise det(X'X) for the pooled
     design. Existing rows are kept fixed; new rows come from a candidate
@@ -824,7 +825,9 @@ def _d_optimal_augment(
 
     Uses coordinate exchange: start from a random subset, then for each
     new row try every candidate and pick the one that gives the largest
-    determinant. Iterate until no swap improves the score.
+    determinant. Iterate until no swap improves the score. *seed* picks
+    the random starting subset; without one the start is fixed (seed 42)
+    so the same design always gets the same augmentation runs.
     """
     import numpy as np
     from .rsm import _build_design_matrix
@@ -846,7 +849,7 @@ def _d_optimal_augment(
         enriched_levels.append(list(f.levels))
     candidates = list(itertools.product(*enriched_levels))
 
-    rng = np.random.default_rng(42)
+    rng = np.random.default_rng(42 if seed is None else seed)
 
     def runs_for(combos: list[tuple[str, ...]]) -> list[ExperimentRun]:
         out: list[ExperimentRun] = []
@@ -904,6 +907,7 @@ def augment_design(
     existing_matrix: DesignMatrix,
     cfg: DOEConfig,
     augment_type: str = "fold_over",
+    seed: int | None = None,
 ) -> DesignMatrix:
     """Augment an existing design with additional runs.
 
@@ -914,7 +918,13 @@ def augment_design(
     cfg : DOEConfig
         The experiment configuration.
     augment_type : str
-        One of "fold_over", "star_points", "center_points".
+        One of "fold_over", "star_points", "center_points", "d_optimal".
+    seed : int | None
+        Random seed. The new runs form one new block whose run order is
+        randomised, as ``generate_design`` randomises each block: the same
+        seed gives the same order, and no seed a fresh order each call.
+        For "d_optimal" the seed also picks the coordinate exchange's
+        starting subset (a fixed start when no seed is given).
 
     Returns
     -------
@@ -1006,15 +1016,23 @@ def augment_design(
         # combinations). Defaults to 4 new runs; override via
         # cfg.lhs_samples (reused as a "how many augmentation runs?" knob).
         n_new = cfg.lhs_samples if cfg.lhs_samples > 0 else max(4, len(cfg.factors) + 1)
-        new_runs = _d_optimal_augment(existing_runs, cfg, n_new, max_run_id, max_block_id)
-        max_block_id = max(r.block_id for r in new_runs)
-        max_run_id = max(r.run_id for r in new_runs)
+        new_runs = _d_optimal_augment(existing_runs, cfg, n_new, max_run_id, max_block_id,
+                                      seed=seed)
 
     else:
         raise ValueError(
             f"Unknown augment_type: {augment_type}. Choose from: "
             "fold_over, star_points, center_points, d_optimal"
         )
+
+    # Randomise the run order of the new block, as generate_design does for
+    # each block of a design, and renumber its runs after the existing ones.
+    added = new_runs[len(existing_runs):]
+    random.Random(seed).shuffle(added)
+    first_id = max(r.run_id for r in existing_runs) + 1
+    for offset, run in enumerate(added):
+        run.run_id = first_id + offset
+    new_runs = list(existing_runs) + added
 
     return DesignMatrix(
         runs=new_runs,
@@ -1024,9 +1042,11 @@ def augment_design(
             "n_factors": len(factor_names),
             "n_base_runs": len(existing_runs),
             "n_augmented_runs": len(new_runs) - len(existing_runs),
-            "n_blocks": max_block_id + 1,
+            # Blocks are numbered from 1 and the new runs form one more.
+            "n_blocks": max(r.block_id for r in new_runs),
             "n_total_runs": len(new_runs),
             "augment_type": augment_type,
+            "seed": seed,
         },
     )
 

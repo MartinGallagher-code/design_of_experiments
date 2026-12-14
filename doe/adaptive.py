@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from .bo import GPModel
 
 from .models import (
-    DOEConfig, DesignMatrix, EffectResult, ExperimentRun, Factor, ResponseVar,
+    DOEConfig, DesignMatrix, ExperimentRun, Factor, ResponseVar,
 )
 
 
@@ -28,10 +28,30 @@ from .models import (
 class AdaptiveConfig:
     strategy: str = "refine"        # refine | explore | balanced
     batch_size: int = 4
-    stopping_effect_threshold: float = 0.0   # stop if max |effect| < threshold
-    stopping_power_threshold: float = 0.0    # stop if power > threshold
+    stopping_effect_threshold: float = 0.0   # stop if every fitted |effect| < threshold
+    stopping_power_threshold: float = 0.0    # stop if power for the largest effect >= threshold
     stopping_max_phases: int = 10
     response_name: str | None = None         # focus on specific response
+
+
+@dataclass
+class FittedEffect:
+    """One factor's effect in the first-order model the stopping rules use.
+
+    ``effect`` is the fitted change in the response across the factor: from
+    its lowest level to its highest for a numeric factor, and from its
+    lowest-scoring level to its highest-scoring one for a categorical factor.
+    ``power`` is the power of the model's partial F test for the factor
+    (alpha 0.05) when the true effect equals the fitted one; ``None`` when
+    the model leaves no degrees of freedom for error.
+    """
+    factor_name: str
+    effect: float
+    power: float | None
+
+
+# Significance level of the test behind ``stopping_power_threshold``.
+STOPPING_ALPHA = 0.05
 
 
 @dataclass
@@ -70,7 +90,17 @@ def plan_next_batch(
     -------
     tuple of (DesignMatrix, AdaptiveState)
         The new batch of runs and the current adaptive state.
+
+    Raises
+    ------
+    ValueError
+        If the strategy is not one of ``ADAPTIVE_STRATEGIES`` or
+        ``response_name`` names no response (each used to fall back silently,
+        to ``balanced`` and to the first response).
     """
+    from .config import check_adaptive
+    check_adaptive(adaptive_cfg, [r.name for r in cfg.responses])
+
     results_dir = results_dir or cfg.out_directory or "results"
 
     # Adaptive state lives at the BASE level (not in any rotating session
@@ -113,19 +143,21 @@ def plan_next_batch(
         )
 
     # Check stopping criteria
-    from .analysis import _compute_main_effects
-    effects = _compute_main_effects(valid_runs, responses, matrix.factor_names)
+    effects = _fitted_effects(valid_runs, responses, matrix.factor_names, cfg.factors)
     should_stop, stop_reason = _check_stopping(adaptive_cfg, state, effects)
 
-    state.phase += 1
     state.total_runs = len(all_data)
+    state.should_stop = should_stop
+    state.stop_reason = stop_reason
 
     if should_stop:
-        state.should_stop = True
-        state.stop_reason = stop_reason
+        # A call that recommends stopping generates no batch, so it is not
+        # a phase: state.phase stays the number of batches generated.
         _save_state(state, state_dir, state_name=state_name)
         return DesignMatrix(runs=[], factor_names=matrix.factor_names,
                            operation="adaptive", metadata={}), state
+
+    state.phase += 1
 
     # Generate next batch
     rng = np.random.default_rng(seed)
@@ -192,21 +224,119 @@ def plan_next_batch(
     return new_matrix, state
 
 
+def _fitted_effects(
+    valid_runs: list[ExperimentRun],
+    responses: dict[int, float],
+    factor_names: list[str],
+    factors: list[Factor],
+) -> list[FittedEffect]:
+    """Fit a first-order model to every run and return each factor's effect.
+
+    A numeric factor is one column, coded -1 at its lowest level and +1 at
+    its highest (as ``doe.rsm`` codes it), so its effect is twice its
+    coefficient, whatever settings the adaptive batches added in between. A
+    categorical factor gets an indicator column for each level seen in the
+    runs but the first, and its effect is the spread of its fitted level
+    effects. Comparing level means instead, as ``doe analyze``'s main
+    effects do, makes every new adaptive setting a level of its own, and the
+    spread of those single-run "levels" only grows with the runs.
+
+    Returns ``[]`` when the model cannot be estimated (fewer independent
+    runs than terms).
+    """
+    from scipy.stats import f as f_dist, ncf
+    from .rsm import _encode_factor_value, _factor_range
+
+    factor_map = {f.name: f for f in factors}
+    n = len(valid_runs)
+    columns: list[np.ndarray] = [np.ones(n)]
+    # Per factor: (name, indices of its columns in X, numeric?)
+    terms: list[tuple[str, list[int], bool]] = []
+    for fname in factor_names:
+        factor = factor_map[fname]
+        values = [run.factor_values[fname] for run in valid_runs]
+        numeric = factor.type in ("continuous", "ordinal")
+        if numeric:
+            try:
+                _factor_range(factor)
+                for v in values:
+                    float(v)
+            except ValueError:
+                numeric = False
+        if numeric:
+            columns.append(np.array([_encode_factor_value(v, factor) for v in values]))
+            terms.append((fname, [len(columns) - 1], True))
+        else:
+            seen = sorted(set(values))
+            idx = []
+            for level in seen[1:]:
+                columns.append(np.array([1.0 if v == level else 0.0 for v in values]))
+                idx.append(len(columns) - 1)
+            terms.append((fname, idx, False))
+
+    X = np.column_stack(columns)
+    y = np.array([responses[run.run_id] for run in valid_runs])
+    p = X.shape[1]
+    if np.linalg.matrix_rank(X) < p:
+        return []
+    beta = np.linalg.lstsq(X, y, rcond=None)[0]
+    df_error = n - p
+    xtx_inv = np.linalg.inv(X.T @ X)
+    mse = float(np.sum((y - X @ beta) ** 2)) / df_error if df_error > 0 else 0.0
+
+    effects: list[FittedEffect] = []
+    for fname, idx, numeric in terms:
+        coefs = beta[idx]
+        if numeric:
+            effect = 2.0 * float(coefs[0])
+        else:
+            levels = [0.0] + [float(c) for c in coefs]
+            effect = max(levels) - min(levels)
+        power: float | None = None
+        if df_error > 0 and idx:
+            if mse <= 1e-12 * max(1.0, float(np.mean(y ** 2))):
+                power = 1.0  # no noise: any effect is detected
+            else:
+                v = xtx_inv[np.ix_(idx, idx)]
+                ncp = float(coefs @ np.linalg.solve(v, coefs)) / mse
+                crit = f_dist.ppf(1.0 - STOPPING_ALPHA, len(idx), df_error)
+                power = float(ncf.sf(crit, len(idx), df_error, ncp))
+        effects.append(FittedEffect(factor_name=fname, effect=effect, power=power))
+    return effects
+
+
 def _check_stopping(
     adaptive_cfg: AdaptiveConfig,
     state: AdaptiveState,
-    effects: list[EffectResult],
+    effects: list[FittedEffect],
 ) -> tuple[bool, str]:
-    """Check if the adaptive experiment should stop."""
+    """Check if the adaptive experiment should stop.
+
+    ``state.phase`` is the number of batches generated so far, so
+    ``stopping_max_phases = N`` lets N batches be generated. The effect and
+    power rules look at the factor with the largest fitted effect.
+    """
     if adaptive_cfg.stopping_max_phases > 0 and state.phase >= adaptive_cfg.stopping_max_phases:
         return True, f"Maximum phases reached ({adaptive_cfg.stopping_max_phases})"
 
-    if adaptive_cfg.stopping_effect_threshold > 0 and effects:
-        max_effect = max(abs(e.main_effect) for e in effects)
+    if not effects:
+        return False, ""
+    largest = max(effects, key=lambda e: abs(e.effect))
+    max_effect = abs(largest.effect)
+
+    if adaptive_cfg.stopping_effect_threshold > 0:
         if max_effect < adaptive_cfg.stopping_effect_threshold:
             return True, (
                 f"Max effect ({max_effect:.4f}) below threshold "
                 f"({adaptive_cfg.stopping_effect_threshold})"
+            )
+
+    if adaptive_cfg.stopping_power_threshold > 0 and largest.power is not None:
+        if largest.power >= adaptive_cfg.stopping_power_threshold:
+            return True, (
+                f"Power ({largest.power:.4f}) for the largest effect "
+                f"({largest.factor_name}: {max_effect:.4f}) reached threshold "
+                f"({adaptive_cfg.stopping_power_threshold})"
             )
 
     return False, ""

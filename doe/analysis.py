@@ -178,6 +178,9 @@ def analyze(
         if detect_knee:
             knee_results = _detect_knee_points(
                 valid_runs, responses, cfg.factors, factor_names, resp.name,
+                plot_dir=None if no_plots else processed_dir,
+                plot_paths=knee_point_plot_paths,
+                response_unit=resp.unit,
             )
             if knee_results:
                 knee_point_results[resp.name] = knee_results
@@ -217,7 +220,10 @@ def analyze(
 
         # Achieved-power retrospective from the actual residual MS.
         achieved_power_result = None
-        if anova_table and anova_table.error_row and anova_table.error_row.df > 0:
+        # Lenth's pseudo standard error is not a residual MS with real error
+        # df, so no power is reported from it.
+        if (anova_table and anova_table.error_row and anova_table.error_row.df > 0
+                and anova_table.error_method != "lenth"):
             try:
                 from .power import achieved_power as _achieved_power
                 achieved_power_result = _achieved_power(
@@ -1252,9 +1258,17 @@ def _detect_knee_points(
     factors: list[Factor],
     factor_names: list[str],
     response_name: str,
+    plot_dir: str | None = None,
+    plot_paths: dict[str, str] | None = None,
+    response_unit: str = "",
 ) -> list[KneePointResult]:
-    """Detect saturation/knee points for ordinal/continuous factors with 3+ levels."""
-    from .knee import detect_knee_point
+    """Detect saturation/knee points for ordinal/continuous factors with 3+ levels.
+
+    With *plot_dir*, each knee found is also drawn to
+    ``knee_<response>_<factor>.png`` there and its path recorded in
+    *plot_paths* under ``"<factor> -> <response>"``.
+    """
+    from .knee import detect_knee_point, plot_knee_point
 
     factor_map = {f.name: f for f in factors}
     results = []
@@ -1298,6 +1312,18 @@ def _detect_knee_points(
                 segment1_slope=knee.segment1_slope,
                 segment2_slope=knee.segment2_slope,
             ))
+            if plot_dir is not None and plot_paths is not None:
+                os.makedirs(plot_dir, exist_ok=True)
+                safe = "_".join(
+                    n.replace("/", "_").replace(" ", "_") for n in (response_name, fname)
+                )
+                path = os.path.join(plot_dir, f"knee_{safe}.png")
+                plot_knee_point(
+                    factor_values, response_values, knee, path,
+                    factor_name=fname, response_name=response_name,
+                    factor_unit=factor.unit, response_unit=response_unit,
+                )
+                plot_paths[f"{fname} -> {response_name}"] = path
 
     return results
 

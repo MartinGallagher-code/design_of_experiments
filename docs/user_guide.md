@@ -123,7 +123,7 @@ Useful flags:
 
 | Flag                  | What it does                                   |
 |-----------------------|------------------------------------------------|
-| `--session [PREFIX]`  | Each invocation writes results to a fresh `<out>/<PREFIX>-<TIMESTAMP>/` and updates `<out>/latest`. |
+| `--session [PREFIX]`  | Each invocation writes results to a fresh `<out>/<PREFIX>-<TIMESTAMP>/` (`-2`, `-3`, ... when that name is taken) and updates `<out>/latest`. |
 | `--parallel N`        | Emit a `ThreadPoolExecutor` runner with N concurrent workers. |
 | `--executor slurm`    | Emit an `sbatch --array` submission. Plus `--slurm-{partition,time,cpus-per-task,mem,max-concurrent}`. |
 | `--resolution N`      | For `fractional_factorial`: bump run count until at least Resolution N is achievable. |
@@ -173,7 +173,12 @@ For each response, `analyze` reports:
   maximum / minimum / saddle / ridge / rising_ridge from the Hessian
   eigenvalues, decoded into natural factor units.
 - **Achieved power** — per-factor power at δ = 2σ (from the actual
-  residual MS) and minimum detectable effect at 80% power.
+  residual MS) and minimum detectable effect at 80% power. δ is the
+  difference between two level means and the non-centrality is
+  r·δ²/(2σ²) with r runs per level. Not shown when the error term is
+  Lenth's pseudo standard error (an unreplicated design with no residual
+  df), since that has no real error degrees of freedom; the error df used
+  is never more than the runs minus the main-effects parameters.
 - **Cross-validation** — k-fold predicted-vs-actual + RMSE / MAE / R²<sub>cv</sub>.
 - **Alias structure** when the design is fractional factorial or
   Plackett-Burman.
@@ -244,7 +249,12 @@ doe calibrate --config config.json \
 ```
 
 Fits the simulator's free parameters (with bounds) to observed data via
-`scipy.optimize.minimize` and reports RMSE before/after.
+`scipy.optimize.minimize` and reports RMSE before/after. The run IDs in the
+observed results are matched against the design saved in the observed
+directory itself (every session holds a copy of `design_matrix.json`); if
+that directory has none, the design comes from `--results-dir`, the `latest`
+session or `out_directory`, as for `doe analyze`. Leave out `--observed` to
+calibrate against that results directory.
 
 ### Sharing & reproducing
 

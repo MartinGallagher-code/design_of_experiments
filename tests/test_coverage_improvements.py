@@ -193,9 +193,10 @@ class TestOptimizeRecommend:
             with open(result_file, "w") as f:
                 json.dump({"yield": float(80 + i)}, f)
 
-        # Call with non-existent response
-        recommend(design_matrix, simple_config, results_dir=str(results_dir), response_name="nonexistent")
-        # Should print error message
+        # A response the config does not have is an error, not a printed note
+        with pytest.raises(ValueError, match="'nonexistent' not found in config"):
+            recommend(design_matrix, simple_config, results_dir=str(results_dir),
+                      response_name="nonexistent")
 
     def test_recommend_missing_data(self, simple_config, design_matrix, temp_dir):
         """Test recommend when no data exists for a response."""
