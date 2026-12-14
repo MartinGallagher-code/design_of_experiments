@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.3] — 2026-12-14
+## [0.7.4] — 2026-12-14
 
 Small command-line faults found while writing the doehelper book
 (shared_tools ticket DOE-023).
@@ -53,6 +53,176 @@ Small command-line faults found while writing the doehelper book
 - `optimize`'s check that there are enough runs for a quadratic fit now
   counts the columns of the model matrix the fit really builds, so it stays
   right if block or indicator columns are added to it.
+
+## [0.7.3] — 2026-12-14
+
+`record`, `status`, the exports and `calibrate` find the results directory
+the way `analyze` does (shared_tools ticket DOE-018).
+
+### Fixed
+
+- `doe record`, `status`, `export-worksheet` and `export-data` used the
+  config's `out_directory` as it stood. With no `out_directory`, `record`
+  failed with `Error: [Errno 2] No such file or directory: ''`, `status`
+  counted in the current directory and reported 0 runs done, and the
+  exports printed empty response cells with no error. None of them followed
+  the `latest` session link, so after a `--session` run `status` showed
+  Progress 0/8 while `analyze` read `<out>/latest`. All four now use
+  `--results-dir`, else `<out_directory>/latest` when it exists, else
+  `out_directory`, else `results`, as `analyze` does. `status` prints the
+  directory it counted in.
+- `doe export-data` reports missing results as `analyze` does: without
+  `--partial` it stops (exit 1) naming the missing runs and the directory it
+  looked in; with `--partial` it notes the missing runs on stderr, and stops
+  when no run has results. A corrupt `run_N.json` now says so, instead of
+  "invalid JSON in config file". `export-worksheet` still leaves missing
+  cells blank, as a worksheet should, and notes on stderr which runs have no
+  results yet. The exports print the "Using latest session" line on stderr,
+  clear of their CSV.
+- `doe calibrate` read the design from `out_directory`, not from the
+  `--observed` directory whose results it matched by run ID. It now reads
+  the design saved in the observed directory (every session holds a copy),
+  falling back to the results directory found as above.
+
+### Added
+
+- `--results-dir DIR` on `record`, `status`, `export-worksheet`,
+  `export-data` and `calibrate`. `calibrate --observed` is now optional and
+  defaults to that results directory.
+
+## [0.7.2] — 2026-12-14
+
+`--seed` reaches the design on every command that offers it (shared_tools
+ticket DOE-017).
+
+### Fixed
+
+- `doe record`, `status`, `export-worksheet`, `export-data`, `simulate` and
+  `calibrate` accepted `--seed` (help: "default: 42") and never used it: when
+  `design_matrix.json` was missing they rebuilt the design without a seed, so
+  its run IDs could differ on every call. They now rebuild it with the seed
+  given, which matches `doe generate --seed N` for the same N. The seed has
+  no default; when a saved matrix exists a seed given anyway is reported as
+  ignored on stderr (so a worksheet written to stdout stays clean).
+- `doe augment --seed` was ignored. The new runs now form one block whose run
+  order is randomised, as `generate` randomises each block: the same seed
+  gives the same order, no seed a fresh one. For `d_optimal` the seed also
+  picks the coordinate exchange's starting subset (still a fixed start
+  without one). `augment_design()` gains a `seed` argument and records it in
+  the matrix's metadata.
+
+### Added
+
+- `doe info --seed N`: without a seed its run order (and a Latin hypercube's
+  points) changed on every call; with one it shows the design
+  `doe generate --seed N` builds.
+
+## [0.7.1] — 2026-12-14
+
+Every config key does what the manual says (shared_tools ticket DOE-024).
+
+### Fixed
+
+- `adaptive.stopping_power_threshold` was read and never used. `next-batch`
+  now stops when the power to detect the largest fitted effect (the F test
+  for that factor in a first-order model, alpha 0.05) reaches it.
+- `adaptive.stopping_effect_threshold` compared the spread of level means,
+  so every setting an adaptive batch added was a single-run "level" of its
+  own and the spread only grew: on eleven settings of a flat response
+  `y = 5 ± 1` it saw an effect of 2 and never stopped at a threshold of 1.
+  It now uses the fitted effect: the change from a numeric factor's lowest
+  level to its highest in a first-order model of every run (0
+  there), or the spread of a categorical factor's fitted level effects.
+- `next-batch` counted a call that recommended stopping as a phase, so
+  after `stopping_max_phases = 2` it reported 3 phases, then 4. A stopping
+  call no longer moves the count, and a later call that does not stop
+  clears the saved stop flag.
+- Factor and response `description` were stored and shown nowhere. `doe info`
+  (and `doe generate --dry-run`) prints them, and the report's Design
+  Summary has a Description column and a Responses table.
+
+### Removed
+
+- `runner.result_file`: nothing read it (results are always
+  `run_<id>.json`). `scaffold-config` no longer writes it and
+  `RunnerConfig` no longer has it, and it is no longer among the known
+  keys: a config that still carries it loads with `Warning: unknown key
+  'result_file' in runner; it is ignored.` (an error with `--strict`).
+  Delete the key to silence it.
+
+## [0.7.0] — 2026-12-14
+
+`config.json` is checked: unknown keys, factor types, adaptive settings and
+the shipped templates (shared_tools ticket DOE-020).
+
+### Added
+
+- An unknown key anywhere in the config is reported with the nearest known
+  key and ignored: `Warning: unknown key 'operaton' in settings (did you mean
+  'operation'?); it is ignored.` Keys beginning with `_` are comments;
+  `metadata` and `fixed_factors` are free-form. `--strict` on any command
+  that takes `--config` makes unknown keys an error.
+
+### Fixed
+
+- A misspelt key was dropped without a word and its default used:
+  `operaton` ran a full factorial, `optimise` maximised a response meant to
+  be minimised.
+- A factor's `type` was not checked, and anything but `continuous` or
+  `ordinal` acted as categorical. It must now be `continuous`, `ordinal` or
+  `categorical`. A factor with numeric levels and no `type` is an error
+  (it was categorical, so a central composite centre point of 15 between
+  levels 10 and 20 was coded as the level 20); `central_composite` and
+  `box_behnken` refuse a categorical factor. The short list form stays
+  categorical and warns when its levels are numeric.
+- `doe scaffold-config` wrote `"type": "numeric"`, which acted as
+  categorical, and listed every factor in `fixed_factors` too (a warning on
+  first use, and each value passed twice). It now writes `continuous`, an
+  empty `fixed_factors` with an example beside it, every settings key, and
+  `_options` hints that list every accepted value (types, dtype, role,
+  `split_plot`, all six adaptive strategies). It loads with no warnings.
+- Use cases 12 (job scheduler packing), 13 (compiler flags), 14 (cache
+  blocking) and 15 (distributed training) used `objective` instead of
+  `optimize`, so every response was maximised, and `fixed` instead of
+  `fixed_factors`, with `design`, `runner.command`, `runner.timeout` and
+  `settings.replicates`/`randomize`/`seed`, none of which is read. They use
+  the real keys now; their `sim.sh` accepts the fixed factors and no longer
+  calls gawk's `systime()`, which macOS awk lacks (every result came out
+  empty there), and their READMEs no longer name a `doe run` command.
+- An unknown `adaptive.strategy` ran `balanced`, and an unknown
+  `adaptive.response_name` used the first response; both are now errors,
+  at load time and in `plan_next_batch`.
+
+## [0.6.3] — 2026-12-14
+
+A command that fails or refuses now exits with status 1 and says why on
+stderr (shared_tools ticket DOE-016).
+
+### Fixed
+
+- `doe` caught a missing or unreadable config, invalid JSON and every
+  `ValueError`, printed `Error: ...` on stdout and exited 0, so a script or
+  CI job could not see the failure: `doe info --config missing.json; echo $?`
+  printed 0. These now print `Error: ...` on stderr and exit 1. That covers
+  the design refusals raised as `ValueError` too (Box-Behnken with fewer than
+  three factors, an unknown `--factor`, `trend` with one session).
+- The refusals that printed a message and returned also exit 1 with the
+  message on stderr: `scaffold-config` and `scaffold-test` over an existing
+  file, `init` refusing to overwrite `config.json` or `test.py` or an
+  existing template directory, `init` with a bad `--factors` / `--budget` /
+  `--categorical`, an unknown or ambiguous template, `record` with a bad or
+  unknown `--run`, `power` with no `--sigma` to use or a saturated design,
+  `sensitivity` with no numeric factor or an unknown `--response`, and
+  `optimize --response` naming a response the config does not have.
+- `analyze`, `optimize`, `report` and `next-batch` with no results yet print
+  their "No results found" guidance on stderr and exit 1.
+- Usage errors still exit 2 (argparse) and success 0. `docs/commands.md`
+  lists the exit statuses.
+
+### Changed
+
+- `doe.optimize.recommend()` raises `ValueError` for a `response_name` the
+  config does not have, instead of printing an error and returning.
 
 ## [0.6.2] — 2026-12-09
 

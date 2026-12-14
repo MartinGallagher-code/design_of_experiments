@@ -27,7 +27,10 @@ You are optimizing job scheduler packing parameters on an HPC cluster to maximiz
 ## Running
 
 ```bash
-doe run config.json
-# or manually:
+doe generate --config config.json --output run.sh
+bash run.sh
+doe analyze --config config.json
+doe optimize --config config.json
+# or one run by hand:
 bash sim.sh --nodes 16 --tasks_per_node 24 --mem_per_task 4 --out result.json
 ```

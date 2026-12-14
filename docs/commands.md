@@ -34,6 +34,17 @@ for the canonical, always-up-to-date list.
 | `--replicate-center N` | Append N centre-point runs per block. |
 | `--format py` | Emit a Python runner instead of bash. |
 
+`doe info --seed N` shows the design `doe generate --seed N` builds; without
+a seed its run order (and a Latin hypercube's points) changes on every call.
+`doe augment --seed N` randomises the new runs' order (they form one new
+block) repeatably.
+
+`record`, `status`, `export-worksheet`, `export-data`, `simulate` and
+`calibrate` read the design `doe generate` saved in `design_matrix.json`.
+Their `--seed` is used only when that file is missing, to rebuild the design:
+pass the seed you gave `doe generate` and the run IDs match. With a saved
+design, a seed given anyway is reported as ignored.
+
 ## Running
 
 | Command       | What it does |
@@ -42,6 +53,27 @@ for the canonical, always-up-to-date list.
 | `doe simulate --func module:fn` | Run a Python simulator over the design without going through the runner. |
 | `doe record --run N` | Enter results for run N interactively. |
 | `doe status`  | Show which runs are complete, which are pending. |
+
+Every command that reads or writes results (`record`, `status`, `analyze`,
+`report`, `optimize`, `predict`, `power`, `sensitivity`, `export-worksheet`,
+`export-data`, `calibrate`) finds the results directory the same way:
+
+1. `--results-dir DIR` when given;
+2. otherwise `<out_directory>/latest` when that session link exists (a
+   `--session` run made it), with a `Using latest session: ...` line;
+3. otherwise `out_directory`, or `results` when the config sets none.
+
+`doe status` prints the directory it counted in (`Results: ...`), and
+`doe record` writes into it, so a session run is recorded and analysed in
+the same place. The exports print the session line on stderr, so it never
+lands in their CSV.
+
+`doe export-data` reports missing results as `doe analyze` does: without
+`--partial` it stops with the missing run IDs and the directory it looked
+in; with `--partial` it notes the missing runs on stderr and exports the
+rest, and stops when no run has results. `doe export-worksheet` is for
+filling in, so it leaves missing cells blank and notes on stderr which runs
+have no results yet.
 
 ## Analysis
 
@@ -174,7 +206,7 @@ the runs cannot determine.
 | `doe next-batch` | Fit the surface / GP and propose the next batch. |
 | `doe compare --baseline DIR --candidate DIR` | Pairwise comparison: per-run delta + paired t / d, per-factor effect delta with sign-flip flag, intercept-shift vs slope-shift decomposition. |
 | `doe trend --sessions DIR1 DIR2 …` | Multi-session regression: per-session means + intercept / slope drift per session step. |
-| `doe calibrate --func sim:f --params name:lo:hi --observed DIR` | Fit free parameters in a parametric simulator to observed data. |
+| `doe calibrate --func sim:f --params name:lo:hi [--observed DIR]` | Fit free parameters in a parametric simulator to observed data. The design is read from the observed directory (a session carries its own copy); `--observed` defaults to the results directory found as above. |
 
 ## Sharing / browsing
 
@@ -182,3 +214,29 @@ the runs cannot determine.
 |--------------|--------------|
 | `doe archive --session DIR --output FILE.tar.gz` | Bundle session + config + extras with a SHA-256 manifest. |
 | `doe serve --root results/` | Localhost stdlib HTTP server listing sessions and linking to their HTML reports. |
+
+## Exit status
+
+Every `doe` command exits with one of three statuses, so a script or a CI job
+can tell whether it worked:
+
+| Status | Meaning |
+|--------|---------|
+| `0` | The command did what it was asked. |
+| `1` | It failed or refused. The reason is on stderr, starting `Error:`; stdout has only what the command printed before it failed. |
+| `2` | The command line was wrong (an unknown flag, a missing required one): argparse prints the usage and the problem on stderr. |
+
+Status 1 covers a config file that is missing, unreadable or not valid JSON;
+a config the design cannot be built from (Box-Behnken with fewer than three
+factors, an unknown operation, an unknown key under `--strict`); a file that would be overwritten without
+`--force` (`scaffold-config`, `scaffold-test`, `init`); an unknown template,
+factor, response or run ID; `trend` with fewer than two sessions; and
+`analyze`, `optimize`, `report` or `next-batch` with no results yet, whose
+guidance on how to produce them goes to stderr too. `doe` with no command
+prints the help and exits 1.
+
+```bash
+doe info --config missing.json
+# stderr: Error: Config file not found: 'missing.json'
+echo $?    # 1
+```

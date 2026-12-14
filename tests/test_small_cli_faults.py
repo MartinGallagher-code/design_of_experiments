@@ -358,9 +358,14 @@ def test_next_batch_batch_size_zero(tmp_path, monkeypatch, capsys):
     out_dir = str(tmp_path / "results")
     cfg = _nb_config(tmp_path, out_dir)
     _populate(cfg, out_dir)
-    _run(monkeypatch, ["next-batch", "--config", cfg, "--results-dir", out_dir,
-                       "--batch-size", "0", "--output", str(tmp_path / "nb.sh")])
-    assert "Error: --batch-size must be at least 1, got 0." in capsys.readouterr().out
+    # DOE-016: an error exits with status 1, the message on stderr.
+    with pytest.raises(SystemExit) as exc:
+        _run(monkeypatch, ["next-batch", "--config", cfg, "--results-dir", out_dir,
+                           "--batch-size", "0", "--output", str(tmp_path / "nb.sh")])
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert "Error: --batch-size must be at least 1, got 0." in captured.err
+    assert "Error" not in captured.out
     assert not os.path.exists(tmp_path / "nb.sh")
 
 
@@ -385,8 +390,13 @@ def test_serve_port_in_use(tmp_path, monkeypatch, capsys):
     try:
         with pytest.raises(ValueError, match=f"port {port} on 127.0.0.1 is already in use"):
             serve(str(tmp_path), host="127.0.0.1", port=port)
-        _run(monkeypatch, ["serve", "--root", str(tmp_path), "--port", str(port)])
-        assert "already in use" in capsys.readouterr().out
+        with pytest.raises(SystemExit) as exc:
+            _run(monkeypatch, ["serve", "--root", str(tmp_path), "--port", str(port)])
+        assert exc.value.code == 1
+        captured = capsys.readouterr()
+        assert (f"Error: port {port} on 127.0.0.1 is already in use; "
+                "pick another with --port") in captured.err
+        assert "Traceback" not in captured.err
     finally:
         sock.close()
 
@@ -497,9 +507,10 @@ def test_no_results_names_searched_dir(tmp_path, monkeypatch, capsys, command):
     os.makedirs(other)
     extra = ["--no-plots", "--no-report"] if command == "analyze" else [
         "--output", str(tmp_path / "r.html")]
-    _run(monkeypatch, [command, "--config", cfg, "--results-dir", other] + extra)
-    out = capsys.readouterr().out
-    assert f"No results found in '{other}/'." in out
+    with pytest.raises(SystemExit) as exc:
+        _run(monkeypatch, [command, "--config", cfg, "--results-dir", other] + extra)
+    assert exc.value.code == 1
+    assert f"No results found in '{other}/'." in capsys.readouterr().err
 
 
 def test_no_results_names_latest_session(tmp_path, monkeypatch, capsys):
@@ -507,5 +518,7 @@ def test_no_results_names_latest_session(tmp_path, monkeypatch, capsys):
     (out_dir / "s-1").mkdir(parents=True)
     os.symlink("s-1", out_dir / "latest")
     cfg = _config(tmp_path, str(out_dir))
-    _run(monkeypatch, ["analyze", "--config", cfg, "--no-plots", "--no-report"])
-    assert f"No results found in '{out_dir / 'latest'}/'." in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exc:
+        _run(monkeypatch, ["analyze", "--config", cfg, "--no-plots", "--no-report"])
+    assert exc.value.code == 1
+    assert f"No results found in '{out_dir / 'latest'}/'." in capsys.readouterr().err

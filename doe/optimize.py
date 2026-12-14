@@ -90,8 +90,7 @@ def recommend(
     if response_name:
         target_responses = [r for r in cfg.responses if r.name == response_name]
         if not target_responses:
-            print(f"Error: response '{response_name}' not found in config.")
-            return
+            raise ValueError(f"response '{response_name}' not found in config.")
 
     for resp in target_responses:
         # Collect response values
