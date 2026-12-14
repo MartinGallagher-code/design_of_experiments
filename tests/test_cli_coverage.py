@@ -421,10 +421,14 @@ def test_power_with_sigma(tmp_path, monkeypatch, capsys):
 def test_power_estimated_sigma(tmp_path, monkeypatch, capsys):
     out_dir = str(tmp_path / "results")
     cfg = _write_config(tmp_path, _config_dict(out_directory=out_dir))
-    _populate_results(cfg, out_dir)
+    # Not additive in any assignment of run IDs to cells (design order is random).
+    noise = {1: 0.3, 2: -0.2, 3: -0.4, 4: 0.9}
+    _populate_results(cfg, out_dir, value_fn=lambda run: {
+        "response": 10.0 + 2.0 * float(run.factor_values["A"]) + noise[run.run_id]})
     _run(monkeypatch, ["power", "--config", cfg, "--results-dir", out_dir])
     out = capsys.readouterr().out
-    assert "Power" in out or "Estimated sigma" in out
+    assert "Estimated sigma from main-effects residual (response 'response', 1 df)" in out
+    assert "Power Analysis" in out
 
 
 def test_power_no_sigma_no_results(tmp_path, monkeypatch, capsys):

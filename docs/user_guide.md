@@ -164,7 +164,12 @@ For each response, `analyze` reports:
   maximum / minimum / saddle / ridge / rising_ridge from the Hessian
   eigenvalues, decoded into natural factor units.
 - **Achieved power** — per-factor power at δ = 2σ (from the actual
-  residual MS) and minimum detectable effect at 80% power.
+  residual MS) and minimum detectable effect at 80% power. δ is the
+  difference between two level means and the non-centrality is
+  r·δ²/(2σ²) with r runs per level. Not shown when the error term is
+  Lenth's pseudo standard error (an unreplicated design with no residual
+  df), since that has no real error degrees of freedom; the error df used
+  is never more than the runs minus the main-effects parameters.
 - **Cross-validation** — k-fold predicted-vs-actual + RMSE / MAE / R²<sub>cv</sub>.
 - **Alias structure** when the design is fractional factorial or
   Plackett-Burman.

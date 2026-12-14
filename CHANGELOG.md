@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.5] — 2026-12-14
+
+`doe power` and the Achieved Power block use the textbook non-centrality,
+never invent error degrees of freedom, and estimate sigma from pure error
+(shared_tools ticket DOE-010). Power figures change: every power printed
+before this release was too high and every minimum detectable effect too
+small.
+
+### Fixed
+
+- Power used the non-centrality `r * delta^2 / sigma^2`. For a two-level
+  factor with `r` runs at each level and `delta` the difference of the level
+  means, the one-way ANOVA non-centrality is
+  `sum r (mu_i - mu)^2 / sigma^2 = r * delta^2 / (2 sigma^2)`, half that. With
+  8 runs, error df 4, sigma 97 and delta 200 `doe power` printed 0.863; the
+  power is 0.596. The minimum detectable effect is `sqrt(2)` larger than
+  before. Factors with more than two levels use the least favourable
+  arrangement of means (two `delta` apart, the rest between them), which
+  gives the same non-centrality, so the figure is the power guaranteed when
+  the extreme level means differ by `delta`.
+- `doe power` on a saturated design (no runs left after the main-effects
+  model) raised error df 0 to 1 and printed a power. It now says power
+  cannot be computed and why.
+- The Achieved Power block in `doe analyze` took its error df from Lenth's
+  pseudo standard error on unreplicated designs (9 df for an 8-run screen).
+  Power is no longer reported from Lenth's pseudo error, and the error df is
+  never more than the runs minus the main-effects parameters.
+- Without `--sigma`, `doe power` estimated sigma from a straight-line fit to
+  the first response: 0.0000 on a saturated screen, 731 on a curved surface
+  whose pure error is 97. It now uses pure error when the design has
+  replicates, otherwise the residual of the main-effects model with every
+  level its own term, and says which, with its df. A zero estimate is
+  reported as unusable instead of being used, and `--sigma 0` is refused.
+
 ## [0.7.4] — 2026-12-14
 
 Small command-line faults found while writing the doehelper book
