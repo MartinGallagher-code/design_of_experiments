@@ -168,6 +168,11 @@ For each response, `analyze` reports:
 - **Cross-validation** — k-fold predicted-vs-actual + RMSE / MAE / R²<sub>cv</sub>.
 - **Alias structure** when the design is fractional factorial or
   Plackett-Burman.
+- **Scheffé canonical model** for a mixture design, in place of the
+  ANOVA, stationary point and achieved power, which do not apply to
+  components that add to 1. `doe optimize` and `doe predict` use it too,
+  and the optimum is searched for on the simplex only (see
+  [Mixture designs](commands.md#mixture-designs)).
 
 Skip the per-response RSM refit on big designs: `--no-rsm`.
 

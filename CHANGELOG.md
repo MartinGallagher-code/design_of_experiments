@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] — 2026-12-14
+
+Mixture designs are optimised and analysed inside the simplex, with the
+Scheffé model (shared_tools ticket DOE-013).
+
+### Fixed
+
+- `doe optimize` on a `mixture_simplex_lattice` or `mixture_simplex_centroid`
+  design fitted an ordinary response surface, whose intercept the
+  components' sum makes redundant, and searched the box of the components'
+  ranges: it could report an "optimum" with shares adding to 2 (or 0) and a
+  predicted value in the millions, as an "Excellent fit". It now reports the
+  Scheffé model and its best point on the simplex (every component >= 0,
+  the proportions adding to 1), solved exactly face by face, with each
+  component's setting and proportion. `--multi` searches a fine simplex
+  lattice with the Scheffé models; `--steepest` says it is not defined for
+  a mixture.
+- `doe analyze` on a mixture design no longer prints the unconstrained
+  surface's stationary point (off the simplex), the ordinary ANOVA (no F
+  tests, a zero error term) or the achieved power (sigma 0); the Scheffé
+  section, which tests the model's terms, stands in for them.
+- `doe predict` on a mixture design predicts from the Scheffé model with its
+  residual degrees of freedom (runs minus Scheffé terms) instead of the
+  response surface's, and flags a point whose proportions do not add to 1 as
+  an extrapolation.
+- A saturated Scheffé fit now lists its coefficients, as its note says.
+
 ## [0.6.2] — 2026-12-09
 
 Settings are decoded over a factor's whole range, as the fit coded them

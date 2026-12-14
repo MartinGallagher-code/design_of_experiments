@@ -23,7 +23,7 @@ from itertools import combinations
 
 import numpy as np
 
-from .models import ExperimentRun
+from .models import ExperimentRun, Factor
 
 
 @dataclass
@@ -84,20 +84,14 @@ def fit_scheffe(
     if q < 2:
         return None
 
-    # Each row: x_i values (treated as floats) and binary x_i*x_j products
-    rows = np.zeros((len(valid), q + (q * (q - 1) // 2 if model_form == "quadratic" else 0)))
+    rows = np.zeros((len(valid), len(scheffe_labels(component_names, model_form))))
     y = np.zeros(len(valid))
     for i, run in enumerate(valid):
         try:
-            x = np.array([float(run.factor_values[c]) for c in component_names])
+            x = [float(run.factor_values[c]) for c in component_names]
         except (TypeError, ValueError, KeyError):
             return None
-        rows[i, :q] = x
-        if model_form == "quadratic":
-            offset = q
-            for a, b in combinations(range(q), 2):
-                rows[i, offset] = x[a] * x[b]
-                offset += 1
+        rows[i] = scheffe_row(x, model_form)
         y[i] = float(responses[run.run_id])
 
     # Least-squares fit (no intercept — the constraint absorbs it)
@@ -116,6 +110,8 @@ def fit_scheffe(
             r_squared=float("nan"),
             adj_r_squared=float("nan"),
             residual_ms=float("nan"),
+            terms=[ScheffeTerm(label=label, coefficient=float(b))
+                   for label, b in zip(scheffe_labels(component_names, model_form), beta)],
             notes=[
                 f"Saturated fit (n={n} <= p={p}); coefficients reported "
                 "without t-tests."
@@ -143,10 +139,7 @@ def fit_scheffe(
     except Exception:
         _t = None
 
-    labels: list[str] = list(component_names)
-    if model_form == "quadratic":
-        for a, b in combinations(range(q), 2):
-            labels.append(f"{component_names[a]}*{component_names[b]}")
+    labels = scheffe_labels(component_names, model_form)
 
     terms: list[ScheffeTerm] = []
     for i, label in enumerate(labels):
@@ -178,3 +171,131 @@ def fit_scheffe(
 
 def is_mixture_operation(operation: str) -> bool:
     return operation in ("mixture_simplex_lattice", "mixture_simplex_centroid")
+
+
+def scheffe_form(n_components: int, n_runs: int) -> str:
+    """The Scheffé form ``doe analyze``, ``doe optimize`` and ``doe predict`` fit.
+
+    Quadratic when there is at least one run more than the quadratic form
+    has terms (``q + q(q-1)/2``), so one degree of freedom is left for the
+    noise; linear otherwise.
+    """
+    n_quad = n_components + n_components * (n_components - 1) // 2
+    return "quadratic" if n_runs >= n_quad + 1 else "linear"
+
+
+def scheffe_labels(component_names: list[str], model_form: str) -> list[str]:
+    """The form's terms, in coefficient order: each component, then each
+    pair ``a*b`` for the quadratic form."""
+    labels = list(component_names)
+    if model_form == "quadratic":
+        labels += [f"{a}*{b}" for a, b in combinations(component_names, 2)]
+    return labels
+
+
+def scheffe_row(x: list[float], model_form: str) -> np.ndarray:
+    """One row of the Scheffé design matrix: the components' values, then
+    (quadratic form) the product of each pair."""
+    row = list(x)
+    if model_form == "quadratic":
+        row += [x[a] * x[b] for a, b in combinations(range(len(x)), 2)]
+    return np.array(row, dtype=float)
+
+
+def component_span(factors: list[Factor]) -> tuple[np.ndarray, np.ndarray]:
+    """Each component's value at proportion 0 and its change from 0 to 1.
+
+    The mapping the mixture designs use (``design._mixture_simplex_*``): a
+    component at proportion ``p`` is set to ``levels[0] + p * (levels[1] -
+    levels[0])``, so levels 0 and 100 make the components percentages that
+    add to 100.
+    """
+    lows = np.array([float(f.levels[0]) for f in factors])
+    highs = np.array([float(f.levels[1]) for f in factors])
+    return lows, highs - lows
+
+
+def proportions(values: list[float], factors: list[Factor]) -> np.ndarray:
+    """Settings in the factors' units as proportions (``component_span``)."""
+    lows, spans = component_span(factors)
+    return (np.array(values, dtype=float) - lows) / spans
+
+
+@dataclass
+class SimplexOptimum:
+    """Where a Scheffé model is best on the simplex."""
+    proportions: list[float]           # each component's share, adding to 1
+    settings: dict[str, float]         # the same point in the factors' units
+    predicted_value: float
+
+
+def optimize_on_simplex(
+    model: ScheffeModel,
+    factors: list[Factor],
+    direction: str = "maximize",
+) -> SimplexOptimum:
+    """The best point of *model* where every component is >= 0 and they add to 1.
+
+    The Scheffé model is a quadratic in the proportions, and the simplex is
+    a polytope, so its best point is a stationary point of the model on one
+    of the simplex's faces (a vertex, an edge, ...; the whole simplex is a
+    face too): every point lies inside exactly one face, and a best point
+    inside a face is stationary along it. Each face (a set ``S`` of
+    components, the others 0) is solved exactly, from the Lagrange
+    conditions ``g_S + H_SS p_S = λ·1`` and ``Σ p_S = 1``; the candidates
+    with every share >= 0 are compared and the best kept. A face on which
+    the model is flat in some direction has no single stationary point, but
+    then its best value is also reached on a smaller face, so it is skipped.
+    Ties go to the face with fewer components.
+
+    *factors* are the components, in the model's order; their first two
+    levels give the units (``component_span``).
+    """
+    q = len(model.component_names)
+    beta = np.array([t.coefficient for t in model.terms], dtype=float)
+    lows, spans = component_span(factors)
+
+    # The model in the factors' units: y = b·x + ½ xᵀ H x, H's diagonal 0.
+    b = beta[:q]
+    hess_x = np.zeros((q, q))
+    if model.model_form == "quadratic":
+        for k, (i, j) in enumerate(combinations(range(q), 2)):
+            hess_x[i, j] = hess_x[j, i] = beta[q + k]
+    # x = lows + spans·p, so in the proportions y = c + g·p + ½ pᵀ H p.
+    c = float(b @ lows + 0.5 * lows @ hess_x @ lows)
+    g = spans * (b + hess_x @ lows)
+    hess = hess_x * np.outer(spans, spans)
+
+    sign = -1.0 if direction == "minimize" else 1.0
+    best_p: np.ndarray | None = None
+    best_value = 0.0
+    for size in range(1, q + 1):
+        for face in combinations(range(q), size):
+            idx = list(face)
+            kkt = np.zeros((size + 1, size + 1))
+            kkt[:size, :size] = hess[np.ix_(idx, idx)]
+            kkt[:size, size] = -1.0
+            kkt[size, :size] = 1.0
+            rhs = np.append(-g[idx], 1.0)
+            try:
+                solution = np.linalg.solve(kkt, rhs)
+            except np.linalg.LinAlgError:
+                continue  # flat along the face: a smaller face does as well
+            shares = solution[:size]
+            if shares.min() < -1e-9:
+                continue  # the face's stationary point is outside it
+            p = np.zeros(q)
+            p[idx] = np.clip(shares, 0.0, None)
+            p /= p.sum()
+            value = sign * float(c + g @ p + 0.5 * p @ hess @ p)
+            if best_p is None or value > best_value + 1e-12 * max(1.0, abs(best_value)):
+                best_p, best_value = p, value
+
+    # Every vertex is a candidate (its system always solves), so one is kept.
+    assert best_p is not None
+    settings = lows + spans * best_p
+    return SimplexOptimum(
+        proportions=[float(v) for v in best_p],
+        settings={name: float(v) for name, v in zip(model.component_names, settings)},
+        predicted_value=sign * best_value,
+    )
