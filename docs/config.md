@@ -14,7 +14,8 @@ Warning: unknown key 'objective' in response 'y' (did you mean 'optimize'?); it 
 ```
 
 Pass `--strict` to any command that takes `--config` to make unknown keys
-an error instead (every one is listed). `metadata` and `fixed_factors` are
+an error instead (every one is listed, on stderr, and the command exits
+with status 1). `metadata` and `fixed_factors` are
 free-form, so their keys are not checked.
 
 ## Top level

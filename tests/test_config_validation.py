@@ -197,10 +197,12 @@ def test_cli_strict_errors(tmp_path, monkeypatch, capsys):
     raw = _base()
     raw["settings"]["operaton"] = "box_behnken"
     path = _write(tmp_path, raw)
-    _run_cli(monkeypatch, ["info", "--config", path, "--strict"])
-    out = capsys.readouterr().out
-    assert out.startswith("Error: config has unknown keys (--strict)")
-    assert "Operation" not in out
+    with pytest.raises(SystemExit) as exc:
+        _run_cli(monkeypatch, ["info", "--config", path, "--strict"])
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.err.startswith("Error: config has unknown keys (--strict)")
+    assert "Operation" not in captured.out
 
 
 def test_strict_flag_on_every_config_command(monkeypatch, capsys):

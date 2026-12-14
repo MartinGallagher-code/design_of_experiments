@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.3] — 2026-12-14
+## [0.7.0] — 2026-12-14
 
 `config.json` is checked: unknown keys, factor types, adaptive settings and
 the shipped templates (shared_tools ticket DOE-020).
@@ -47,6 +47,37 @@ the shipped templates (shared_tools ticket DOE-020).
 - An unknown `adaptive.strategy` ran `balanced`, and an unknown
   `adaptive.response_name` used the first response; both are now errors,
   at load time and in `plan_next_batch`.
+
+## [0.6.3] — 2026-12-14
+
+A command that fails or refuses now exits with status 1 and says why on
+stderr (shared_tools ticket DOE-016).
+
+### Fixed
+
+- `doe` caught a missing or unreadable config, invalid JSON and every
+  `ValueError`, printed `Error: ...` on stdout and exited 0, so a script or
+  CI job could not see the failure: `doe info --config missing.json; echo $?`
+  printed 0. These now print `Error: ...` on stderr and exit 1. That covers
+  the design refusals raised as `ValueError` too (Box-Behnken with fewer than
+  three factors, an unknown `--factor`, `trend` with one session).
+- The refusals that printed a message and returned also exit 1 with the
+  message on stderr: `scaffold-config` and `scaffold-test` over an existing
+  file, `init` refusing to overwrite `config.json` or `test.py` or an
+  existing template directory, `init` with a bad `--factors` / `--budget` /
+  `--categorical`, an unknown or ambiguous template, `record` with a bad or
+  unknown `--run`, `power` with no `--sigma` to use or a saturated design,
+  `sensitivity` with no numeric factor or an unknown `--response`, and
+  `optimize --response` naming a response the config does not have.
+- `analyze`, `optimize`, `report` and `next-batch` with no results yet print
+  their "No results found" guidance on stderr and exit 1.
+- Usage errors still exit 2 (argparse) and success 0. `docs/commands.md`
+  lists the exit statuses.
+
+### Changed
+
+- `doe.optimize.recommend()` raises `ValueError` for a `response_name` the
+  config does not have, instead of printing an error and returning.
 
 ## [0.6.2] — 2026-12-09
 
