@@ -1136,11 +1136,19 @@ class TestCLI:
         path.write_text(json.dumps(cfg_dict))
         return str(path)
 
+    @pytest.fixture(autouse=True)
+    def _work_dir(self, tmp_path):
+        """Each test's own directory, the CLI's working directory: what it
+        writes to the default out_directory ('results') lands there, not
+        in the repository (shared_tools DOE-028)."""
+        self._cwd = str(tmp_path)
+
     def _run_cli(self, args, cwd=None):
-        """Run doe.py with the given args via subprocess."""
+        """Run doe.py with the given args via subprocess, in the test's own
+        directory unless *cwd* is given."""
         cmd = [sys.executable, str(PROJECT_ROOT / "doe.py")] + args
         result = subprocess.run(
-            cmd, capture_output=True, text=True, cwd=cwd or str(PROJECT_ROOT),
+            cmd, capture_output=True, text=True, cwd=cwd or self._cwd,
         )
         return result
 
@@ -1189,6 +1197,9 @@ class TestCLI:
         result = self._run_cli(["generate", "--config", cli_config, "--output", output])
         assert result.returncode == 0
         assert os.path.isfile(output)
+        # The matrix goes to the default out_directory, under the working
+        # directory: the test's own, not the repository's.
+        assert (tmp_path / "results" / "design_matrix.json").is_file()
 
     def test_generate_creates_output_file_py(self, tmp_path, cli_config):
         output = str(tmp_path / "experiment_runner.py")

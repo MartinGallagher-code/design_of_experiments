@@ -9,6 +9,7 @@ from typing import Any, cast
 from .levels import format_level, is_whole_number
 from .models import DesignMatrix, DOEConfig, ExperimentRun, Factor
 from .analysis import _load_all_results, _compute_main_effects
+from .constraints import feasibility_check
 from .mixture import (
     ScheffeModel, SimplexOptimum, component_span, fit_scheffe,
     is_mixture_operation, optimize_on_simplex, scheffe_form, scheffe_row,
@@ -90,7 +91,12 @@ def lack_of_fit_p(
     The residual sum of squares splits into pure error (the scatter of
     replicated runs about their own mean) and lack of fit (the rest), and
     F = (SS_lof / df_lof) / (SS_pe / df_pe), with df_pe = n - m and
-    df_lof = m - p for n runs at m distinct settings and p model terms.
+    df_lof = m - p for n runs at m distinct settings and p the rank of the
+    model matrix: its coefficients when they can all be estimated, fewer
+    when some columns are combinations of others (a rank-deficient fit,
+    whose redundant coefficients take no degree of freedom from the
+    residual). The rank is the trace of the fit's hat matrix (the sum of
+    the leverages), which is a projection onto the model's columns.
     There is no test without replicates (df_pe = 0), without a setting more
     than the model has terms (df_lof = 0), or when the replicates agree
     exactly (SS_pe = 0). When the model has a block term (``RSMModel.blocks``)
@@ -100,7 +106,8 @@ def lack_of_fit_p(
     if model.diagnostics is None:
         return None
     ss_res = sum(r ** 2 for r in model.diagnostics.residuals)
-    return _lack_of_fit_p(ss_res, len(model.coefficients), valid_runs,
+    rank = round(sum(model.diagnostics.hat_matrix_diag))
+    return _lack_of_fit_p(ss_res, rank, valid_runs,
                           responses, factor_names, by_block=bool(model.blocks))
 
 
@@ -411,16 +418,94 @@ def _recommend_mixture(
         print(f"    {term.label:30s} {sign}{term.coefficient:.4f}")
     print()
 
-    print(f"  Mixture optimum (Scheffé {form} model, searched over the simplex: "
-          f"every component >= 0, proportions adding to 1):")
-    for fname, share in zip(factor_names, opt.proportions):
-        print(f"    {fname} = {opt.settings[fname]:.6g}   (proportion {share:.4f})")
-    print(f"    Predicted value: {opt.predicted_value:.4f}")
-    print()
+    feasible = feasibility_check(list(cfg.constraints or []), cfg.fixed_factors)
+    if feasible is None or feasible(_as_levels(opt.settings)):
+        print(f"  Mixture optimum (Scheffé {form} model, searched over the simplex: "
+              f"every component >= 0, proportions adding to 1):")
+        for fname, share in zip(factor_names, opt.proportions):
+            print(f"    {fname} = {opt.settings[fname]:.6g}   (proportion {share:.4f})")
+        print(f"    Predicted value: {opt.predicted_value:.4f}")
+        print()
+    else:
+        _print_constrained_mixture_optimum(model, factor_names, cfg, direction, opt)
     if model.n_observations > model.n_parameters:
         lof_p = scheffe_lack_of_fit_p(model, valid_runs, responses, factor_names)
         print(f"  Model quality: {model_quality(model.r_squared, lof_p)}")
         print()
+
+
+def _as_levels(settings: dict[str, float]) -> dict[str, str]:
+    """Settings as the strings the constraint checker reads."""
+    return {name: repr(float(value)) for name, value in settings.items()}
+
+
+def _mixture_lattice(
+    names: list[str], cfg: DOEConfig,
+) -> tuple[int, list[tuple[Any, dict[str, float]]]]:
+    """The finest simplex lattice ``_lattice_steps`` allows for *names*: its
+    step count m and each point as (proportions, settings in the
+    components' units)."""
+    import numpy as np
+    factor_map = {f.name: f for f in cfg.factors}
+    lows, spans = component_span([factor_map[n] for n in names])
+    m = _lattice_steps(len(names))
+    points = []
+    for steps in _simplex_lattice(len(names), m):
+        shares = np.array(steps, dtype=float) / m
+        x = lows + spans * shares
+        points.append((shares, {n: float(v) for n, v in zip(names, x)}))
+    return m, points
+
+
+def _print_constrained_mixture_optimum(
+    model: ScheffeModel,
+    names: list[str],
+    cfg: DOEConfig,
+    direction: str,
+    opt: SimplexOptimum,
+) -> None:
+    """The mixture optimum when the simplex's best point breaks a constraint.
+
+    The exact optimiser (``optimize_on_simplex``) knows only the simplex,
+    so the best point that satisfies every constraint is the best point of
+    the finest simplex lattice ``_lattice_steps`` allows (the one ``--multi``
+    searches) that does, as ``doe optimize`` reports for an ordinary design.
+    """
+    import numpy as np
+    from .constraints import broken_constraint, parse_constraints
+    parsed = parse_constraints(list(cfg.constraints or []))
+    fixed = dict(cfg.fixed_factors or {})
+    broken = broken_constraint(_as_levels(opt.settings), parsed, fixed)
+    unconstrained = ", ".join(f"{k}={v:.6g}" for k, v in opt.settings.items())
+    coefficients = np.array([t.coefficient for t in model.terms])
+    sign = -1.0 if direction == "minimize" else 1.0
+    m, points = _mixture_lattice(names, cfg)
+    best: tuple[float, Any, dict[str, float]] | None = None
+    for shares, settings in points:
+        if broken_constraint(_as_levels(settings), parsed, fixed) is not None:
+            continue
+        value = float(scheffe_row([settings[n] for n in names], model.model_form)
+                      @ coefficients)
+        if best is None or sign * value > sign * best[0]:
+            best = (value, shares, settings)
+    form = model.model_form
+    if best is None:
+        print(f"  Mixture optimum not found within the constraints (Scheffé {form} model):")
+        print(f"    The unconstrained optimum ({unconstrained}) breaks the constraint "
+              f"{broken!r}, and no point of the simplex lattice of step 1/{m} "
+              "satisfies every constraint.")
+        print()
+        return
+    value, shares, settings = best
+    print(f"  Mixture optimum within the constraints (Scheffé {form} model, best point "
+          f"of a simplex lattice of step 1/{m} that satisfies every constraint):")
+    for j, fname in enumerate(names):
+        print(f"    {fname} = {settings[fname]:.6g}   (proportion {shares[j]:.4f})")
+    print(f"    Predicted value: {value:.4f}")
+    print(f"    Note: The unconstrained optimum ({unconstrained}) breaks the "
+          f"constraint {broken!r}; this is the best lattice point that satisfies "
+          "every constraint.")
+    print()
 
 
 def _grid_ends(factor: Factor) -> tuple[float, float]:
@@ -599,7 +684,6 @@ def multi_objective(
     # best observed run that does, and below, the best grid point that does.
     # The best desirability among settings that break one is kept, to say
     # so when it is higher than the one recommended.
-    from .constraints import feasibility_check
     feasible = feasibility_check(list(cfg.constraints or []), cfg.fixed_factors)
     best_infeasible_D = 0.0
     no_feasible_run = False
@@ -902,19 +986,29 @@ def _multi_objective_mixture(
         log_d = sum(r.weight * np.log(individual[r.name]) for r in used)
         return float(np.exp(log_d / weight)), individual
 
-    m = _lattice_steps(len(names))
     coefficients = {r.name: np.array([t.coefficient for t in models[r.name].terms])
                     for r in used}
+    # Only lattice points that satisfy the constraints can be recommended;
+    # the best desirability among those that break one is kept, to say so
+    # when it is higher than the one recommended (as multi_objective does).
+    feasible = feasibility_check(list(cfg.constraints or []), cfg.fixed_factors)
+    best_infeasible_d = 0.0
+    m, points = _mixture_lattice(names, cfg)
     best: tuple[float, dict[str, float], dict[str, float], Any] | None = None
-    for steps in _simplex_lattice(len(names), m):
-        shares = np.array(steps, dtype=float) / m
-        x = list(lows + spans * shares)
+    for shares, settings in points:
+        x = [settings[n] for n in names]
         predicted = {r.name: float(scheffe_row(x, models[r.name].model_form)
                                    @ coefficients[r.name]) for r in used}
         d_value, individual = overall(predicted)
+        if feasible is not None and not feasible(_as_levels(settings)):
+            best_infeasible_d = max(best_infeasible_d, d_value)
+            continue
         if best is None or d_value > best[0]:
             best = (d_value, individual, predicted, shares)
-    assert best is not None  # the lattice always has its vertices
+    if best is None:
+        print("No point of the simplex lattice satisfies the constraints: "
+              "there are no settings to recommend.")
+        return
     final_d, final_individual, final_predicted, final_shares = best
 
     print("=" * 60)
@@ -924,6 +1018,9 @@ def _multi_objective_mixture(
     print("=" * 60)
     print()
     print(f"Overall desirability: D = {final_d:.4f}")
+    if best_infeasible_d > final_d:
+        print(f"Note: the unconstrained optimum (D = {best_infeasible_d:.4f}) breaks "
+              "a constraint; these settings are the best that satisfy every one.")
     print()
     header = f"{'Response':<25} {'Weight':>6} {'Desirability':>12} {'Predicted':>12} {'Direction':>10}"
     print(header)
