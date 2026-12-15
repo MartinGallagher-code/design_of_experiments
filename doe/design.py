@@ -1147,7 +1147,9 @@ def augment_design(
     seed : int | None
         Random seed. The new runs form one new block whose run order is
         randomised, as ``generate_design`` randomises each block: the same
-        seed gives the same order, and no seed a fresh order each call.
+        seed gives the same order. With no seed, the seed the existing design
+        was built with (``metadata["seed"]``) is used, and only a design built
+        without one gets a fresh order each call.
         For "d_optimal" the seed also picks the coordinate exchange's
         starting subset (a fixed start when no seed is given).
 
@@ -1165,6 +1167,13 @@ def augment_design(
         n_center = _AUGMENT_CENTRE_RUNS.get(augment_type, 0)
     if n_center < 0:
         raise ValueError(f"the number of centre runs cannot be negative ({n_center})")
+
+    if seed is None:
+        # Without --seed, a design built with a seed is augmented with the
+        # same seed, so a repeatable experiment stays repeatable (DOE-029).
+        saved = existing_matrix.metadata.get("seed")
+        if isinstance(saved, int) and not isinstance(saved, bool):
+            seed = saved
 
     existing_runs = existing_matrix.runs
     max_run_id = max(r.run_id for r in existing_runs)

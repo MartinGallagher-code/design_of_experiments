@@ -110,7 +110,8 @@ def achieved_power(
     so the report always has a "power at a generic 2σ effect" column.
 
     ``df_error`` is capped at the runs left after the main-effects model
-    (``n_runs - 1 - sum(levels - 1)``) so no error df is ever invented.
+    (``n_runs - 1 - sum(levels - 1)``, counting the levels the design
+    runs) so no error df is ever invented.
     Returns ``None`` when that leaves no error degrees of freedom (a
     saturated design with no estimable error term).
 
@@ -122,7 +123,8 @@ def achieved_power(
     ``n_runs`` runs with variance ``MS_wp``.
     """
     n_runs = len(matrix.runs)
-    df_error = min(int(df_error), main_effects_error_df(n_runs, factors))
+    df_error = min(int(df_error), main_effects_error_df(n_runs, factors, matrix.runs))
+    factorial_runs = without_centre_runs(matrix.runs, factors)
     if df_error < 1:
         return None
     sigma = float(residual_ms) ** 0.5
@@ -130,9 +132,17 @@ def achieved_power(
 
     entries: list[AchievedPowerEntry] = []
     for f in factors:
-        n_levels = len(f.levels)
+        # The levels the design runs, not the config's list: a surface
+        # design runs three or five levels of a factor given two (DOE-029).
+        # Centre runs add to the error and the curvature check, not to a
+        # factor's levels, so they are left out.
+        counts = level_counts(factorial_runs, f)
+        n_levels = len(counts)
         if n_levels < 2:
             continue
+        # The smallest level's runs: more runs at any level can only raise
+        # the non-centrality, so the power stays a guaranteed figure.
+        per_level = min(counts) * n_levels
         if whole_plot is not None and f.name == whole_plot[0]:
             wp_ms, wp_df = float(whole_plot[1]), int(whole_plot[2])
             wp_sigma = wp_ms ** 0.5
@@ -142,9 +152,9 @@ def achieved_power(
                 wp_power, wp_mde = 0.0, float("inf")
             else:
                 wp_power = power_for_factor(
-                    n_runs, n_levels, wp_df, chosen_delta, wp_sigma, alpha)
+                    per_level, n_levels, wp_df, chosen_delta, wp_sigma, alpha)
                 wp_mde = mde_for_factor(
-                    n_runs, n_levels, wp_df, wp_sigma, target_power, alpha)
+                    per_level, n_levels, wp_df, wp_sigma, target_power, alpha)
             entries.append(AchievedPowerEntry(
                 factor_name=f.name,
                 n_levels=n_levels,
@@ -155,8 +165,8 @@ def achieved_power(
                 error_df=wp_df,
             ))
             continue
-        p = power_for_factor(n_runs, n_levels, df_error, chosen_delta, sigma, alpha)
-        mde = mde_for_factor(n_runs, n_levels, df_error, sigma, target_power, alpha)
+        p = power_for_factor(per_level, n_levels, df_error, chosen_delta, sigma, alpha)
+        mde = mde_for_factor(per_level, n_levels, df_error, sigma, target_power, alpha)
         entries.append(AchievedPowerEntry(
             factor_name=f.name,
             n_levels=n_levels,
@@ -176,9 +186,85 @@ def achieved_power(
     )
 
 
-def main_effects_error_df(n_runs: int, factors: list[Factor]) -> int:
-    """Error df left after the intercept and every factor's main effect."""
-    return n_runs - 1 - sum(max(0, len(f.levels) - 1) for f in factors)
+def _centre_values(factors: list[Factor]) -> dict[str, float]:
+    """The centre value of each numeric factor whose centre is not a level.
+
+    A numeric factor (continuous or ordinal, with number levels) is centred
+    where ``doe generate --replicate-center`` and ``doe augment`` put it: the
+    midpoint of its range, written as the factor writes its levels. A factor
+    whose midpoint is one of its own levels (the 2 of 1, 2, 3) is left out:
+    there the all-middle run is a point of the factorial, not a centre run.
+    """
+    from .design import _centre_setting
+    centres: dict[str, float] = {}
+    for f in factors:
+        if f.type not in ("continuous", "ordinal") or len(f.levels) < 2:
+            continue
+        try:
+            levels = [float(v) for v in f.levels]
+            centre = float(_centre_setting(f))
+        except ValueError:
+            continue
+        if not any(abs(centre - v) <= 1e-9 * max(1.0, abs(v)) for v in levels):
+            centres[f.name] = centre
+    return centres
+
+
+def without_centre_runs(runs: list[ExperimentRun], factors: list[Factor]) -> list[ExperimentRun]:
+    """*runs* less the centre runs: those with every numeric factor at its centre.
+
+    A centre run tells nothing about a factor's main effect: it adds to the
+    error estimate and the curvature check. A level that other runs also
+    set (a Box-Behnken factor's middle) still counts, from those runs.
+    """
+    centres = _centre_values(factors)
+    if not centres:
+        return list(runs)
+
+    def at_centre(run: ExperimentRun) -> bool:
+        for name, centre in centres.items():
+            try:
+                value = float(run.factor_values[name])
+            except (KeyError, ValueError):
+                return False
+            if abs(value - centre) > 1e-9 * max(1.0, abs(centre)):
+                return False
+        return True
+
+    return [r for r in runs if not at_centre(r)]
+
+
+def level_counts(runs: list[ExperimentRun], factor: Factor) -> list[int]:
+    """How many of *runs* are at each level of *factor* that they run.
+
+    The config's levels when no run sets the factor (a design not built
+    from this config's factors). Pass the runs through
+    :func:`without_centre_runs` first to leave the centre runs out.
+    """
+    counts: dict[str, int] = {}
+    for run in runs:
+        if factor.name in run.factor_values:
+            value = str(run.factor_values[factor.name])
+            counts[value] = counts.get(value, 0) + 1
+    if not counts:
+        return [max(1, len(runs) // max(1, len(factor.levels)))] * len(factor.levels)
+    return list(counts.values())
+
+
+def main_effects_error_df(n_runs: int, factors: list[Factor],
+                          runs: list[ExperimentRun] | None = None) -> int:
+    """Error df left after the intercept and every factor's main effect.
+
+    Each factor's main effect has one df per level beyond the first: the
+    levels *runs* (the design) sets outside its centre runs, else the
+    config's.
+    """
+    factorial = without_centre_runs(runs, factors) if runs is not None else None
+
+    def n_levels(f: Factor) -> int:
+        return len(level_counts(factorial, f)) if factorial is not None else len(f.levels)
+
+    return n_runs - 1 - sum(max(0, n_levels(f) - 1) for f in factors)
 
 
 @dataclass

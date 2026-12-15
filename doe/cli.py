@@ -150,12 +150,15 @@ def _resolve_results_dir(cfg: DOEConfig, results_dir_arg: str | None,
 
 def _load_or_generate(
     cfg: DOEConfig, results_dir: str | None = None, seed: int | None = None,
+    seed_option: bool = False,
 ) -> DesignMatrix:
     """Load persisted design matrix, falling back to regeneration with a warning.
 
     *seed* is the command's ``--seed``: it is used only when the matrix has to
     be regenerated. A seed given while a saved matrix exists is reported as
     ignored (on stderr, so a design exported to stdout stays clean).
+    *seed_option* says the command has a ``--seed``: only then does the
+    warning tell the user to pass one.
     """
     directory = results_dir or _results_dir_for(cfg)
     matrix = _load_matrix(directory)
@@ -167,10 +170,15 @@ def _load_or_generate(
                 file=sys.stderr,
             )
         return matrix
-    if seed is None:
+    if seed is None and seed_option:
         how = ("Regenerating design without a seed — run-ID mapping may be wrong. "
                "Pass the --seed given to 'doe generate', or re-run 'doe generate' "
                "to save the matrix.")
+    elif seed is None:
+        # This command has no --seed (DOE-029): only 'doe generate' can fix it.
+        how = ("Regenerating design without a seed — run-ID mapping may be wrong. "
+               "Re-run 'doe generate' (with the --seed it was given) to save the "
+               "matrix.")
     else:
         how = (f"Regenerating design with seed {seed} — run IDs match only if "
                f"'doe generate' was given --seed {seed}.")
@@ -389,7 +397,8 @@ def main() -> None:
     aug.add_argument("--format", choices=["sh", "py"], default="sh", help="Script format")
     aug.add_argument("--seed", type=int, default=None, metavar="N",
                      help="Random seed for the new runs' order (and the d_optimal "
-                          "starting subset); without one the order changes each call")
+                          "starting subset); default: the seed the saved design was "
+                          "generated with, and a fresh order each call if it had none")
     aug.add_argument("--session", nargs="?", const="", default=None, metavar="PREFIX",
                      help="Generate a session-aware runner (see 'doe generate --session').")
 
@@ -703,8 +712,8 @@ def _dispatch(args: argparse.Namespace) -> None:
             report = analyze(matrix, cfg, results_dir=results_dir, no_plots=args.no_plots, partial=args.partial, detect_knee=args.knee, filter_factors=args.factor, exclude_run_ids=args.filter_runs, fit_rsm=not args.no_rsm, cv_folds=args.cv_folds)
             if args.filter_runs:
                 print(f"\nNote: excluded run IDs from analysis: {sorted(args.filter_runs)}")
-        except FileNotFoundError:
-            _no_results_message(cfg, matrix, results_dir)
+        except FileNotFoundError as e:
+            _no_results_message(cfg, matrix, results_dir, args, e)
         _print_report(report)
         if args.csv:
             from doe.analysis import export_csv
@@ -741,8 +750,8 @@ def _dispatch(args: argparse.Namespace) -> None:
         matrix = _load_or_generate(cfg, results_dir=results_dir)
         try:
             _run_optimize(matrix, cfg, args, results_dir)
-        except FileNotFoundError:
-            _no_results_message(cfg, matrix, results_dir)
+        except FileNotFoundError as e:
+            _no_results_message(cfg, matrix, results_dir, args, e)
 
     elif args.command == "predict":
         status = _run_predict(args)
@@ -756,19 +765,19 @@ def _dispatch(args: argparse.Namespace) -> None:
         try:
             from doe.report import generate_report
             generate_report(matrix, cfg, results_dir=results_dir, output_path=args.output, partial=args.partial, include_paths=args.include)
-        except FileNotFoundError:
-            _no_results_message(cfg, matrix, results_dir)
+        except FileNotFoundError as e:
+            _no_results_message(cfg, matrix, results_dir, args, e)
 
     elif args.command == "record":
         cfg = load_config(args.config)
         results_dir = _resolve_results_dir(cfg, args.results_dir)
-        matrix = _load_or_generate(cfg, results_dir=results_dir, seed=args.seed)
+        matrix = _load_or_generate(cfg, results_dir=results_dir, seed=args.seed, seed_option=True)
         _handle_record(matrix, cfg, args.run, results_dir)
 
     elif args.command == "status":
         cfg = load_config(args.config)
         results_dir = _resolve_results_dir(cfg, args.results_dir)
-        matrix = _load_or_generate(cfg, results_dir=results_dir, seed=args.seed)
+        matrix = _load_or_generate(cfg, results_dir=results_dir, seed=args.seed, seed_option=True)
         _handle_status(matrix, cfg, results_dir)
 
     elif args.command == "power":
@@ -802,14 +811,14 @@ def _dispatch(args: argparse.Namespace) -> None:
     elif args.command == "export-worksheet":
         cfg = load_config(args.config)
         results_dir = _resolve_results_dir(cfg, args.results_dir, stream=sys.stderr)
-        matrix = _load_or_generate(cfg, results_dir=results_dir, seed=args.seed)
+        matrix = _load_or_generate(cfg, results_dir=results_dir, seed=args.seed, seed_option=True)
         _handle_export_worksheet(matrix, cfg, results_dir, fmt=args.format,
                                  output_path=args.output)
 
     elif args.command == "export-data":
         cfg = load_config(args.config)
         results_dir = _resolve_results_dir(cfg, args.results_dir, stream=sys.stderr)
-        matrix = _load_or_generate(cfg, results_dir=results_dir, seed=args.seed)
+        matrix = _load_or_generate(cfg, results_dir=results_dir, seed=args.seed, seed_option=True)
         _handle_export_data(matrix, cfg, results_dir, fmt=args.format,
                             output_path=args.output, partial=args.partial)
 
@@ -882,7 +891,7 @@ def _dispatch(args: argparse.Namespace) -> None:
         # and fall back to the resolved results directory, as analyze does.
         if args.observed is None:
             observed_dir = _resolve_results_dir(cfg, args.results_dir)
-            matrix = _load_or_generate(cfg, results_dir=observed_dir, seed=args.seed)
+            matrix = _load_or_generate(cfg, results_dir=observed_dir, seed=args.seed, seed_option=True)
         else:
             observed_dir = args.observed
             observed_matrix = _load_matrix(observed_dir)
@@ -891,7 +900,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             else:
                 matrix = _load_or_generate(
                     cfg, results_dir=_resolve_results_dir(cfg, args.results_dir),
-                    seed=args.seed)
+                    seed=args.seed, seed_option=True)
         from doe.calibrate import (
             calibrate, parse_param_spec, load_observed,
             write_calibration_report,
@@ -920,7 +929,7 @@ def _dispatch(args: argparse.Namespace) -> None:
 
     elif args.command == "simulate":
         cfg = load_config(args.config, strict=False)
-        matrix = _load_or_generate(cfg, results_dir=args.results_dir, seed=args.seed)
+        matrix = _load_or_generate(cfg, results_dir=args.results_dir, seed=args.seed, seed_option=True)
         from doe.simulate import simulate
         simulate(
             matrix, cfg, func=args.func,
@@ -934,6 +943,12 @@ def _dispatch(args: argparse.Namespace) -> None:
         serve(root=args.root, host=args.host, port=args.port)
 
     elif args.command == "archive":
+        if args.strict:
+            # --strict checks the config before it is embedded (DOE-029):
+            # an unknown key, or a config that does not load, is an error.
+            if not args.config:
+                raise CommandError("archive --strict checks the config, so it needs --config.")
+            load_config(args.config, strict=False)
         from doe.archive import archive_session
         manifest = archive_session(
             session_dir=args.session,
@@ -1033,8 +1048,8 @@ def _dispatch(args: argparse.Namespace) -> None:
                 results_dir=results_dir, seed=args.seed,
                 state_name=args.state_name,
             )
-        except FileNotFoundError:
-            _no_results_message(cfg, matrix, results_dir)
+        except FileNotFoundError as e:
+            _no_results_message(cfg, matrix, results_dir, args, e)
         if state.should_stop:
             print(f"Stopping recommended: {state.stop_reason}")
             print(f"Completed {state.phase} phases with {state.total_runs} total runs.")
@@ -1051,44 +1066,75 @@ def _dispatch(args: argparse.Namespace) -> None:
 
 
 def _no_results_message(cfg: DOEConfig, matrix: DesignMatrix,
-                        searched_dir: str | None = None) -> NoReturn:
+                        searched_dir: str | None = None,
+                        args: argparse.Namespace | None = None,
+                        error: FileNotFoundError | None = None) -> NoReturn:
     """Explain on stderr that results are missing, then exit with status 1.
 
     The command could not do its work, so it is a failure: the guidance goes to
     stderr with the rest of the error output, and the exit status says so.
     *searched_dir* is the directory the command looked in (its
     --results-dir, or the latest session); the config's out_directory
-    when not given.
+    when not given. *args* gives the command and the config file to name
+    in the commands suggested. When every run has its result file, the
+    file not found was another (*error*), which is reported as it is.
     """
     import contextlib
+    directory = searched_dir or cfg.out_directory or "results"
+    if error is not None and all(
+            os.path.exists(os.path.join(directory, f"run_{r.run_id}.json"))
+            for r in matrix.runs):
+        _exit_error(str(error))
     with contextlib.redirect_stdout(sys.stderr):
-        _print_no_results(cfg, matrix, searched_dir)
+        _print_no_results(cfg, matrix, searched_dir, args)
     raise SystemExit(1)
 
 
 def _print_no_results(cfg: DOEConfig, matrix: DesignMatrix,
-                      searched_dir: str | None = None) -> None:
-    """Print the missing-results guidance."""
+                      searched_dir: str | None = None,
+                      args: argparse.Namespace | None = None) -> None:
+    """Print the missing-results guidance.
+
+    Counts the result files there are, so the message tells "none yet" from
+    "some missing", and names the config file and command actually used.
+    """
+    import shlex
     results_dir = cfg.out_directory or "results"
+    directory = searched_dir or results_dir
+    config = shlex.quote(getattr(args, "config", None) or "config.json")
+    command = getattr(args, "command", None) or "analyze"
+    if command not in ("analyze", "report", "optimize"):
+        command = "analyze"  # the commands with a --partial that works
     n_runs = len(matrix.runs)
-    print(f"No results found in '{searched_dir or results_dir}/'.")
-    print()
-    print(f"This experiment has {n_runs} runs that need to be completed first.")
-    print(f"To run the experiment:")
+    missing = [r.run_id for r in matrix.runs
+               if not os.path.exists(os.path.join(directory, f"run_{r.run_id}.json"))]
+    n_done = n_runs - len(missing)
+    if n_done == 0:
+        print(f"No results found in '{directory}/'.")
+        print()
+        print(f"This experiment has {n_runs} runs, none of them completed yet.")
+    else:
+        shown = ", ".join(str(m) for m in missing[:20]) + (", ..." if len(missing) > 20 else "")
+        print(f"Results missing in '{directory}/' for {len(missing)} of {n_runs} runs "
+              f"(run IDs: {shown}).")
+        print()
+        print(f"{n_done} of {n_runs} runs have results; the other {len(missing)} "
+              "need to be completed first.")
+    print("To run the experiment:")
     if not cfg.test_script:
-        print(f"  1. doe scaffold-test --config config.json   # creates test.py")
-        print(f"  2. edit test.py and add it as test_script in your config")
-        print(f"  3. doe generate --config config.json --output {results_dir}/run.sh")
+        print(f"  1. doe scaffold-test --config {config}   # creates test.py")
+        print("  2. edit test.py and add it as test_script in your config")
+        print(f"  3. doe generate --config {config} --output {results_dir}/run.sh")
         print(f"  4. bash {results_dir}/run.sh")
     else:
-        print(f"  1. doe generate --config config.json --output {results_dir}/run.sh")
+        print(f"  1. doe generate --config {config} --output {results_dir}/run.sh")
         print(f"  2. bash {results_dir}/run.sh")
     print()
-    print(f"Or record results manually:")
-    print(f"  doe record --config config.json --run 1")
+    print("Or record results manually:")
+    print(f"  doe record --config {config} --run {missing[0] if missing else 1}")
     print()
-    print(f"To analyze partial results (completed runs only):")
-    print(f"  doe analyze --config config.json --partial")
+    print("To analyze partial results (completed runs only):")
+    print(f"  doe {command} --config {config} --partial")
 
 
 def _run_optimize(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace,
@@ -1102,9 +1148,9 @@ def _run_optimize(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
         results_dir = _resolve_results_dir(cfg, args.results_dir)
     from doe.mixture import is_mixture_operation
     if args.steepest and is_mixture_operation(cfg.operation):
-        print("Steepest ascent is not defined for a mixture design: its components "
-              "add to 1, so none can move alone along a path. 'doe optimize' "
-              "(without --steepest) searches the simplex instead.")
+        raise CommandError("steepest ascent is not defined for a mixture design: its "
+                           "components add to 1, so none can move alone along a path. "
+                           "'doe optimize' (without --steepest) searches the simplex instead.")
     elif args.steepest:
         from doe.analysis import _load_all_results, _coerce_response_value
         from doe.rsm import fit_rsm, steepest_ascent as _steepest
@@ -2071,7 +2117,7 @@ def _handle_power(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
     delta = args.delta
     alpha = args.alpha
 
-    df_error = main_effects_error_df(n, cfg.factors)
+    df_error = main_effects_error_df(n, cfg.factors, matrix.runs)
     if df_error < 1:
         n_params = n - df_error
         raise CommandError(f"Cannot compute power: {n} runs leave no error degrees of freedom "
@@ -2081,6 +2127,7 @@ def _handle_power(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
     if sigma is not None and sigma <= 0:
         raise CommandError("--sigma must be greater than zero.")
 
+    sigma_source = "given by --sigma"
     if sigma is None:
         estimate = None
         resp = cfg.responses[0]
@@ -2107,6 +2154,7 @@ def _handle_power(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
                 raise CommandError(f"Sigma estimated from {estimate.source} for '{resp.name}' is zero, "
                                    "which is unusable (the model fits the results exactly). Pass --sigma.")
             sigma = estimate.sigma
+            sigma_source = f"estimated from {estimate.source}, {estimate.df} df"
             print(f"Estimated sigma from {estimate.source} "
                   f"(response '{resp.name}', {estimate.df} df): {sigma:.4f}")
 
@@ -2124,7 +2172,7 @@ def _handle_power(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
     if ap is None:
         raise CommandError("cannot compute power: df_error is zero (saturated design).")
 
-    _print_achieved_power(ap, header_prefix="Power Analysis")
+    _print_achieved_power(ap, header_prefix="Power Analysis", sigma_source=sigma_source)
 
 
 def _print_matrix(matrix: DesignMatrix, cfg: DOEConfig | None = None) -> None:
@@ -2270,10 +2318,23 @@ def math_isfinite(x: float) -> bool:
     return math.isfinite(x) if isinstance(x, float) else True
 
 
-def _print_achieved_power(ap: AchievedPower, header_prefix: str = "Achieved Power") -> None:
+def _print_achieved_power(ap: AchievedPower, header_prefix: str = "Achieved Power",
+                          sigma_source: str | None = None) -> None:
+    """Print a power table.
+
+    *sigma_source* says where a prospective sigma came from (``doe power``):
+    the sigma is then a planning value, not the square root of the residual
+    MS of a fit, and df_error is the error df the main-effects F tests of
+    this design will have, whatever df the sigma was estimated with.
+    """
     print(f"\n=== {header_prefix} ===")
-    print(f"  Runs: {ap.n_runs}, df_error: {ap.df_error}")
-    print(f"  Sigma (sqrt residual MS): {ap.sigma:.4f}   (residual MS = {ap.residual_ms:.4f})")
+    if sigma_source is None:
+        print(f"  Runs: {ap.n_runs}, df_error: {ap.df_error}")
+        print(f"  Sigma (sqrt residual MS): {ap.sigma:.4f}   (residual MS = {ap.residual_ms:.4f})")
+    else:
+        print(f"  Runs: {ap.n_runs}, df_error: {ap.df_error} "
+              "(the main-effects model's error df: the F tests' denominator)")
+        print(f"  Sigma ({sigma_source}): {ap.sigma:.4f}   (variance = {ap.residual_ms:.4f})")
     print(f"  Alpha: {ap.alpha}   |   delta: {ap.delta:.4f}   |   target power: {ap.target_power}")
     print()
     print(f"  {'Factor':<24} {'Levels':>6} {'Power @ delta':>14} {'MDE @ target':>14}")
