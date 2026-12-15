@@ -142,7 +142,7 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 - **ANOVA**: sequential sums of squares that add up for any design; five error paths chosen automatically (pooled / replicates with lack of fit / Lenth's method for saturated designs / split-plot two-error / blocked).
 - **Main effects**, two-factor interactions, ordinal trend decomposition (linear + quadratic for >2-level factors).
 - **Model adequacy**: PRESS / predicted R², Shapiro-Wilk normality, Durbin-Watson, run-order drift, leverage and Cook's distance with the `F(0.5, p, n-p)` cutoff.
-- **Stationary point** classification from Hessian eigenvalues — maximum / minimum / saddle / ridge / rising_ridge with the indeterminate axis surfaced.
+- **Stationary point** classification from Hessian eigenvalues — maximum / minimum / saddle / stationary_ridge / rising_ridge / falling_ridge with the indeterminate axis surfaced.
 - **Achieved power** from the actual residual MS — per-factor power and minimum detectable effect.
 - **Cross-validation**: k-fold predicted-vs-actual with RMSE / MAE / R²<sub>cv</sub>.
 - **Alias structure** for fractional-factorial / Plackett-Burman.
@@ -248,8 +248,8 @@ If omitted, defaults to a single response named `"response"`.
 | `optimize` | No | `maximize` (default) or `minimize` |
 | `unit` | No | Unit of measurement |
 | `description` | No | Human-readable description |
-| `weight` | No | Weight for multi-objective optimization (default: 1.0) |
-| `bounds` | No | `[low, high]` bounds for desirability function |
+| `weight` | No | Weight for multi-objective optimization, above 0 (default: 1.0) |
+| `bounds` | No | `[low, high]` bounds for desirability function, low below high |
 
 #### `runner` (optional)
 | Field | Default | Description |

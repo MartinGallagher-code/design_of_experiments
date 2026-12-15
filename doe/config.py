@@ -210,8 +210,14 @@ def _check_types(raw: dict[str, Any]) -> None:
             if key in item:
                 _need(isinstance(item[key], str), f"{where}'s '{key}'",
                       "a string", item[key])
+        # Derringer-Suich desirabilities and their weighted geometric mean
+        # lie in [0, 1] only with weights above 0 and low below high: a
+        # negative weight made D exceed 1 and recommended the worst setting
+        # (DOE-034 F30).
         if "weight" in item:
             _need(_is_number(item["weight"]), f"{where}'s 'weight'", "a number",
+                  item["weight"])
+            _need(item["weight"] > 0, f"{where}'s 'weight'", "a number above 0",
                   item["weight"])
         bounds = item.get("bounds")
         if bounds is not None:
@@ -219,6 +225,8 @@ def _check_types(raw: dict[str, Any]) -> None:
                   and all(_is_number(b) for b in bounds),
                   f"{where}'s 'bounds'", "a list of two numbers [low, high]",
                   bounds)
+            _need(bounds[0] < bounds[1], f"{where}'s 'bounds'",
+                  "[low, high] with low below high", bounds)
 
     settings = raw.get("settings", {})
     for key in ("operation", "test_script", "out_directory", "processed_directory"):

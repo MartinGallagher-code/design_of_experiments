@@ -5,6 +5,74 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.16] — 2026-12-14
+
+The optimisation, response-surface and adaptive findings of the
+adversarial review (shared_tools ticket DOE-034).
+
+### Fixed
+
+- F17: `doe augment` on a mixture design writes blends whose components add
+  to 100%: `center_points` adds the overall centroid, `star_points` the
+  axial check blends (each component at (q + 1)/2q, the others at 1/2q)
+  and centroid runs, and `d_optimal` chooses among the simplex-centroid
+  points and the axial blends by the Scheffé model. `fold_over` is refused
+  for a mixture. Every type used to write runs that added to 0, 150, 200 or
+  300.
+- F18: `doe next-batch` on a mixture design proposes blends on the simplex
+  for every strategy (`refine`, `explore`, `balanced`, `model_guided` from
+  the Scheffé model, `bayesian` over the proportions); `multi_objective` is
+  refused for a mixture. Each strategy used to sample every component over
+  its own range, proposing (0, 0, 0) and blends adding to 294.
+- F19: `doe optimize --multi` searches no model grid when a response's
+  squared terms are known only in total (a two-level design with centre
+  points), and recommends the best observed run with a note, as the
+  single-response optimum refuses one. It used to recommend an interior
+  point placed by the arbitrary split of the curvature.
+- F20: `--steepest` holds a two-level categorical factor (and one whose
+  levels are not numbers) at its best level on every step, from step 0,
+  adds its effect once and leaves it out of the step size. It used to step
+  it as a coordinate, so the predictions grew by its coefficient times
+  coded values up to 3.8.
+- F21: the stationary point no longer inverts an eigenvalue that is zero to
+  rounding: the point is solved over the well-defined axes only, so a
+  rising ridge is located at the point of the ridge nearest the centre
+  (x1 = 5.156 in the review's case), not 10^13 coded units away with a
+  predicted value of -2·10^12.
+- F22: each step of the `--steepest` path is predicted at the settings it
+  prints (a whole-number factor's rounded value), so two steps with the
+  same settings no longer show predictions 7.5 apart.
+- F23: `doe optimize`'s `negligible curvature` and `Notable interactions`
+  judge a term against 2.5% of the response's observed range, not against
+  the fixed 0.1 and 0.3, so the verdicts no longer change with the
+  response's units.
+- F24: a ridge is a `stationary_ridge` when the stationary point along its
+  flat axis lies in the design region, and a `rising_ridge` (or
+  `falling_ridge`, for minima) when it lies outside, as Myers, Montgomery
+  and Anderson-Cook define them. A flat-topped maximum at the centre was
+  called a `rising_ridge`, and the minimum-type case `ridge`.
+- F25: a Scheffé term the runs cannot estimate (a component no run
+  contains) is reported as `not estimable` by `doe optimize`, `--multi`,
+  `doe analyze` and the HTML report, which recommend no blend from it; its
+  0 coefficient was printed as an estimate and the optimum put the
+  component at 0. The fit's parameter count is now its rank, so three runs
+  on one edge of a three-component simplex leave one residual degree of
+  freedom instead of being called saturated.
+- F30: a response's `weight` must be above 0 and its `bounds` low below
+  high. A negative weight gave a desirability D above 1 and recommended
+  the worst setting; reversed bounds gave D = 0 everywhere.
+- `doe optimize` says when the quadratic model cannot be fitted, and guards
+  only the fit: the curvature and interaction analysis after it used to
+  share one `except Exception: pass`.
+- `next-batch`'s `model_guided` strategy says when it falls back to
+  `refine` (its fit failed) or tops the batch up from `explore`.
+
+### Tests
+
+- `tests/test_optimize_review.py` has a test for each fix above, failing on
+  0.8.15. The test suite fails a test that leaves an `adaptive_state*.json`
+  in the directory it runs in, as it does one that leaves `results/`.
+
 ## [0.8.15] — 2026-12-14
 
 Mutation testing of the statistical core (shared_tools ticket DOE-032).

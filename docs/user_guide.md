@@ -191,8 +191,14 @@ For each response, `analyze` reports:
   two-level design with centre points estimates only together count as
   one curvature term.
 - **Stationary point** when a quadratic RSM fits — classified as
-  maximum / minimum / saddle / ridge / rising_ridge from the Hessian
-  eigenvalues, decoded into natural factor units. Categorical factors are
+  maximum / minimum / saddle / stationary_ridge / rising_ridge /
+  falling_ridge from the Hessian
+  eigenvalues, decoded into natural factor units. An eigenvalue under 5%
+  of the largest makes a ridge: a `stationary_ridge` when the stationary
+  point along it lies in the design region (a line of near-equal maxima or
+  minima), a `rising_ridge` (or `falling_ridge`, for minima) when it lies
+  outside, so the response keeps rising (falling) along it; the location
+  is then the point of the ridge nearest the centre. Categorical factors are
   left out (averaged over their levels, with a note). It is
   `not determined`, with the reason, when the runs cannot estimate each
   squared term (a two-level design, with or without centre points).

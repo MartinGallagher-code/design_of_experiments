@@ -113,6 +113,13 @@ have no results yet.
 | `doe sensitivity` | Sobol first-order + total-order indices on the fitted RSM. |
 | `doe knee` | (Via `doe analyze --knee`.) Detect saturation / breakpoints in response curves. |
 
+`doe optimize`'s curvature and interaction notes judge each quadratic
+term by how far it moves the response across the design region (a coded
+squared or interaction coefficient is that change) against the response's
+observed range: one under 2.5% of the range is `negligible curvature`, and
+an interaction at 2.5% or more is listed under `Notable interactions`. So
+the verdicts do not change with the response's units.
+
 `doe analyze` flags:
 
 | Flag | Effect |
@@ -160,6 +167,24 @@ the box of their ranges is not a mixture. So for these designs:
   that satisfy the constraints.
 - `doe optimize --steepest` says that a path of steepest ascent is not
   defined for a mixture, and does nothing else.
+- `doe optimize`, `--multi` and the HTML report name a Scheffé term the runs
+  cannot estimate (a component no run contains, or a pair no run blends) as
+  `not estimable`, and recommend no blend from that model: its coefficient
+  is an arbitrary choice of the fit, not an estimate. `doe analyze` says so
+  in a note.
+- `doe augment` adds blends: `center_points` adds the overall centroid
+  (1/q of each component), `star_points` the axial check blends (each
+  component in turn at (q + 1)/2q, the others at 1/2q: halfway from the
+  centroid to a vertex) and centroid runs, and `d_optimal` chooses among the
+  simplex-centroid points and the axial blends by the Scheffé model
+  (`--alpha` and `--out-of-range` do not apply). `fold_over` is refused:
+  mirroring a blend does not give a blend.
+- `doe next-batch` proposes blends on the simplex: `refine` moves up to a
+  quarter of the way from the best blend towards a random one, `explore`
+  takes the random blend farthest from those run, `balanced` does half of
+  each, `model_guided` starts at the Scheffé model's optimum and adds the
+  blends its prediction is least sure of, and `bayesian` fits its Gaussian
+  process to the proportions. `multi_objective` is refused for a mixture.
 - `doe predict` predicts from the Scheffé model, with its residual degrees of
   freedom (runs minus Scheffé terms), and flags a point whose proportions do
   not add to 1 as an extrapolation.
@@ -270,7 +295,10 @@ each of its levels (each combination, with several such factors) and reports
 the best; the stationary point leaves out every categorical factor, two-level
 ones included, so it is the stationary point of the surface averaged over
 their levels, and a note under it names them; `--steepest` holds it at its
-best level.
+best level on every step, from step 0, adds its effect once and leaves it
+out of the step size, which only numeric factors set. Each step's
+`Predicted` is the linear model's value at the settings printed: a
+whole-number factor's rounded setting, not the unrounded point.
 
 A squared term is fitted only where the runs can estimate it. A two-level
 design with centre points has one degree of freedom for curvature, the
@@ -279,7 +307,8 @@ columns are the same (or, for a whole-number factor whose centre is rounded
 off its middle, almost the same). Then the coefficients show one term,
 `A^2+B^2+C^2`, the sum of the squared coefficients (with centre points, the
 corners' mean less the centre's), `optimize` reads its sign as the centre
-being above or below the corners and finds no surface optimum, and the
+being above or below the corners and finds no surface optimum, `--multi`
+searches no model grid and recommends the best observed run, and the
 stationary point is `not determined`; each says why. Axial runs
 (`doe augment`) give each square its own estimate. Without centre points no
 square is estimated at all, and the stationary point is `not determined` for
