@@ -212,7 +212,7 @@ def test_result_file_is_gone_but_old_configs_still_load(tmp_path, capsys):
     assert cfg.runner.arg_style == "env"
     assert not hasattr(cfg.runner, "result_file")
     assert ("Warning: unknown key 'result_file' in runner; it is ignored."
-            in capsys.readouterr().out)
+            in capsys.readouterr().err)
     with pytest.raises(ValueError, match="unknown key 'result_file' in runner"):
         load_config(str(path), strict=False, strict_keys=True)
 

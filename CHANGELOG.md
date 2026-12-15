@@ -5,6 +5,62 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.19] — 2026-12-15
+
+CLI and documentation fixes from the adversarial review (shared_tools
+ticket DOE-034).
+
+### Fixed
+
+- F28: a `continuous` factor whose levels are not all numbers is an error
+  that names the factor. It used to load, and `doe optimize` then
+  recommended a coded value such as `A = -1.0000` for a factor whose
+  settings are words. An `ordinal` factor may still have ordered labels.
+- F29: a factor's `dtype` must be `""`, `"int"` or `"float"`, and its
+  `role` `subplot` or `whole_plot`; anything else is an error with the
+  nearest allowed value. `"dtype": "integer"` used to be taken as `float`
+  without a word, giving a jobs count of 16.5.
+- F31: when the config's factors are not those of the saved
+  `design_matrix.json` (a factor renamed after `doe generate`), every
+  command stops with one `Error:` line naming both lists. `sensitivity`,
+  `optimize`, `report`, `next-batch` and `predict` ended in a `KeyError`
+  traceback, and `analyze` mixed the old and new names in its tables.
+- F32: `doe calibrate` checks its `--params`: a name the simulator does not
+  take or a parameter it needs and is not given, a name given twice, a bound
+  that is not a finite number and a start value outside its bounds are each
+  an `Error:` line, and a fit with no finite residuals is a failure. Wrong
+  names ended in a traceback, and NaN bounds reported NaN with status 0.
+- F33: config warnings (unknown key, missing `test_script`, a name in both
+  `factors` and `fixed_factors`, a numeric list-form factor) go to stderr,
+  so `doe export-data > data.csv` and `doe export-worksheet` print clean CSV.
+- F35: `doe power --alpha` must be between 0 and 1; 1.5 printed `nan` and
+  `inf`, and 0 a power of 0, both with status 0.
+- F36: `doe power` with some result files missing names the missing runs
+  and suggests `--partial`, instead of saying no results are available.
+- F37: `doe serve --port` outside 0-65535 is an `Error:` line, not an
+  `OverflowError` traceback.
+- F39: `doe generate --replicate-center` below 0 is an error, as
+  `settings.replicate_center` is; `doe init` given both `--template` and
+  `--factors` is an error instead of dropping the template.
+- `doe report` takes `--no-rsm` and `--cv-folds`, which the report
+  `doe analyze` writes already followed.
+- F54: the README's Quick Start runs the `--parallel` runner with
+  `python3`; `bash` failed on its Python code.
+- F56: use case 01's README gives the % contributions `doe analyze` prints
+  for its shipped results (yield temperature ~50%, purity catalyst ~56%,
+  cost temperature ~51%); it said purity's pressure (~47%) "followed" the
+  key driver at ~44%, and that cost's factors were equal.
+- F58: the README no longer says the `taguchi` operation gives S/N ratios,
+  and use case 302's README no longer says doe does an S/N analysis: doe
+  analyses a Taguchi array with main effects and ANOVA.
+- F60: `docs/doe_fundamentals.md` says the Pareto threshold can be changed
+  only from Python (`doe.analysis.analyze(pareto_threshold=...)`).
+- F61: `docs/user_guide.md` describes what `doe suggest` prints, and says
+  its settings sketch is not complete JSON.
+- F62: the README's link to a `ROADMAP.md` that never existed is gone, and
+  the README and `docs/index.md` say each use case ships a simulator, not
+  simulated results (only use case 01 does).
+
 ## [0.8.18] — 2026-12-15
 
 The optimisation, response-surface and adaptive findings of the

@@ -809,7 +809,7 @@ def test_calibrate(tmp_path, monkeypatch, capsys):
     )
     report = str(tmp_path / "cal.json")
     _run(monkeypatch, ["calibrate", "--config", cfg, "--func", f"{sim_py}:model",
-                       "--params", "k1:0.5:1:3", "k2:0.5:0:2",
+                       "--params", "k1:1.5:1:3", "k2:0.5:0:2",
                        "--observed", observed, "--report", report])
     out = capsys.readouterr().out
     assert "Calibration" in out

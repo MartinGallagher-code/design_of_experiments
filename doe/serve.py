@@ -25,6 +25,9 @@ from functools import partial
 
 def serve(root: str, host: str = "127.0.0.1", port: int = 8000) -> None:
     """Block serving the contents of *root*. Press Ctrl-C to stop."""
+    if not 0 <= port <= 65535:
+        # bind() raised OverflowError, which ended in a traceback (DOE-034 F37).
+        raise ValueError(f"--port must be between 0 and 65535, not {port}")
     if not os.path.isdir(root):
         raise FileNotFoundError(f"Root directory not found: '{root}'")
     abs_root = os.path.abspath(root)

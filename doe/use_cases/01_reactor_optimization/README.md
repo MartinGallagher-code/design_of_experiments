@@ -86,11 +86,17 @@ doe analyze --config config.json
 
 Key findings from the analysis:
 
-**Yield:** Temperature and catalyst are the dominant factors (~42% and ~32% contribution). Pressure has a moderate effect (~27%).
+**Yield:** Temperature is the dominant factor (~50% contribution), followed by pressure (~27%) and catalyst (~23%).
 
-**Purity:** Catalyst concentration is the key driver (~44%), followed by pressure (~47%). Temperature has minimal impact (~9%).
+**Purity:** Catalyst concentration is the key driver (~56%). Temperature (~23%) and pressure (~21%) matter less.
 
-**Cost:** All three factors contribute roughly equally, with pressure and catalyst slightly ahead of temperature.
+**Cost:** Temperature leads (~51%), then pressure (~36%); catalyst has the smallest effect (~13%).
+
+These are the % contributions `doe analyze` prints for the results shipped in
+`results/`. They follow the simulator in `sim.sh`: each factor's effect is
+twice its linear coefficient there (yield 8, 5, 3; purity 3, 2, 6; cost 12,
+8, 4 for temperature, pressure and catalyst), so a fresh run gives similar
+figures.
 
 ### Step 5: Get optimization recommendations
 

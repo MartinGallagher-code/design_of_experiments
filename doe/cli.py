@@ -103,6 +103,24 @@ def _load_matrix(directory: str) -> DesignMatrix | None:
     )
 
 
+def _check_matrix_factors(matrix: DesignMatrix, cfg: DOEConfig, directory: str) -> None:
+    """Refuse a saved design whose factors are not the config's.
+
+    A factor renamed in the config after ``doe generate`` used to end in a
+    ``KeyError`` traceback, or (in analyze) in tables that mixed the old and
+    new names (DOE-034 F31).
+    """
+    saved = list(matrix.factor_names)
+    wanted = [f.name for f in cfg.factors]
+    if sorted(saved) != sorted(wanted):
+        raise CommandError(
+            f"'{os.path.join(directory, _MATRIX_FILENAME)}' has factors "
+            f"{', '.join(saved)} but the config has {', '.join(wanted)}. "
+            f"Re-run 'doe generate' for the new factors, or point --results-dir "
+            f"at the design that goes with this config."
+        )
+
+
 def _merge_matrix(base: DesignMatrix, new: DesignMatrix) -> DesignMatrix:
     """Merge new adaptive runs into the base design matrix."""
     existing_ids = {r.run_id for r in base.runs}
@@ -183,6 +201,7 @@ def _load_or_generate(
     directory = results_dir or _results_dir_for(cfg)
     matrix = _load_matrix(directory)
     if matrix is not None:
+        _check_matrix_factors(matrix, cfg, directory)
         if seed is not None:
             print(
                 f"Note: --seed {seed} ignored: using the saved design in "
@@ -370,6 +389,14 @@ def main() -> None:
                      help="Inline another HTML file (e.g. compare.html, trend.html, "
                           "sobol.html) as an extra section in this report. Repeat the "
                           "flag for multiple files.")
+    rep.add_argument("--no-rsm", action="store_true",
+                     help="Skip the quadratic RSM refit (and therefore the "
+                          "Model Adequacy and Stationary Point sections), as "
+                          "'doe analyze --no-rsm' does.")
+    rep.add_argument("--cv-folds", type=int, default=None, metavar="K",
+                     help="Number of cross-validation folds for the response "
+                          "surface (default: min(n, 5); set to n for "
+                          "leave-one-out), as 'doe analyze --cv-folds'.")
 
     # --- record ---
     rec = subparsers.add_parser("record", help="Interactively record results for experiment runs")
@@ -703,6 +730,10 @@ def _dispatch(args: argparse.Namespace) -> None:
         if args.resolution is not None:
             cfg.min_resolution = int(args.resolution)
         if args.replicate_center is not None:
+            if args.replicate_center < 0:
+                # The same check as settings.replicate_center (DOE-034 F39).
+                raise CommandError(f"--replicate-center must be 0 or more, "
+                                   f"not {args.replicate_center}.")
             cfg.replicate_center = int(args.replicate_center)
         matrix = generate_design(cfg, seed=args.seed)
         if args.dry_run:
@@ -800,7 +831,8 @@ def _dispatch(args: argparse.Namespace) -> None:
         matrix = _load_or_generate(cfg, results_dir=results_dir)
         try:
             from doe.report import generate_report
-            generate_report(matrix, cfg, results_dir=results_dir, output_path=args.output, partial=args.partial, include_paths=args.include)
+            generate_report(matrix, cfg, results_dir=results_dir, output_path=args.output, partial=args.partial, include_paths=args.include,
+                            fit_rsm=not args.no_rsm, cv_folds=args.cv_folds)
         except FileNotFoundError as e:
             _no_results_message(cfg, matrix, results_dir, args, e)
 
@@ -928,6 +960,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             observed_dir = args.observed
             observed_matrix = _load_matrix(observed_dir)
             if observed_matrix is not None:
+                _check_matrix_factors(observed_matrix, cfg, observed_dir)
                 matrix = observed_matrix
             else:
                 matrix = _load_or_generate(
@@ -1512,6 +1545,10 @@ def _handle_init(args: argparse.Namespace) -> None:
 
     # Bootstrap mode: --factors implies a fresh suggest-driven init.
     if args.factors is not None:
+        if args.template is not None:
+            # The template used to be dropped without a word (DOE-034 F39).
+            raise CommandError("--template and --factors cannot be used together: "
+                               "give a template OR --factors/--budget/--goal.")
         _handle_init_bootstrap(args)
         return
 
@@ -2218,6 +2255,10 @@ def _handle_power(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
     sigma = args.sigma
     delta = args.delta
     alpha = args.alpha
+    if not 0.0 < alpha < 1.0:
+        # alpha 1.5 printed nan and inf, alpha 0 a power of 0, both with
+        # status 0 (DOE-034 F35).
+        raise CommandError(f"--alpha must be between 0 and 1 (such as 0.05), not {alpha:g}.")
 
     df_error = main_effects_error_df(n, cfg.factors, matrix.runs)
     if df_error < 1:
@@ -2236,6 +2277,16 @@ def _handle_power(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
         try:
             from doe.analysis import _load_all_results, _coerce_response_value
             results_dir = _resolve_results_dir(cfg, args.results_dir)
+            missing = [r.run_id for r in matrix.runs if not os.path.exists(
+                os.path.join(results_dir, f"run_{r.run_id}.json"))]
+            if missing and len(missing) < len(matrix.runs) and not args.partial:
+                # Some results but not all: say so, rather than claim there
+                # are none (DOE-034 F36).
+                raise CommandError(
+                    f"results missing in '{results_dir}/' for {len(missing)} of "
+                    f"{len(matrix.runs)} runs (run IDs: {_format_run_ids(missing)}). "
+                    f"Pass --partial to estimate sigma from the runs that have "
+                    f"results, or give --sigma.")
             all_data = _load_all_results(matrix.runs, results_dir, partial=args.partial)
             responses: dict[int, float] = {}
             for run in matrix.runs:
@@ -2246,6 +2297,8 @@ def _handle_power(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
             have_results = bool(responses)
             if have_results:
                 estimate = estimate_sigma(matrix.runs, responses, matrix.factor_names)
+        except CommandError:
+            raise
         except Exception:
             have_results = False
         if have_results:
