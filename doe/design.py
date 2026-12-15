@@ -808,51 +808,22 @@ def _apply_blocks(base_runs: list[ExperimentRun], block_count: int) -> list[Expe
 
 
 def _definitive_screening(cfg: DOEConfig) -> list[ExperimentRun]:
-    """Generate a Definitive Screening Design (Jones-Nachtsheim 2011).
+    """Generate a Definitive Screening Design (Jones and Nachtsheim 2011).
 
-    For k factors, creates a design with 2k+1 runs (odd k) or 2k+3 runs
-    (even k) at 3 levels (-1, 0, +1). Conference-matrix construction.
+    Built from a conference matrix C (``doe.conference``): the runs C, -C
+    and one centre run, at three levels (-1, 0, +1). For m factors that is
+    2m + 1 runs when m is even and 2m + 3 when m is odd (the conference
+    matrix of order m + 1 with a column dropped, Xiao, Lin and Bai 2012).
+    The main effects are orthogonal to each other and to every squared and
+    two-factor-interaction column.
     """
-    import numpy as np
+    from .conference import definitive_screening_matrix
 
-    n_factors = len(cfg.factors)
-
-    # Build the DSD matrix using conference matrix approach
-    # Create an identity-based fold structure
-    # Top half: +I, bottom half: -I, center row: zeros
-    I = np.eye(n_factors)
-    top = I.copy()
-    bottom = -I.copy()
-
-    # For each pair of columns in the top half, randomly assign signs
-    # to ensure orthogonality of main effects and minimize confounding
-    rng = np.random.default_rng(42)  # deterministic for reproducibility
-    for i in range(n_factors):
-        for j in range(i + 1, n_factors):
-            if rng.random() > 0.5:
-                top[i, j] = -1
-                bottom[i, j] = 1
-            else:
-                top[i, j] = 1
-                bottom[i, j] = -1
-            if rng.random() > 0.5:
-                top[j, i] = -1
-                bottom[j, i] = 1
-            else:
-                top[j, i] = 1
-                bottom[j, i] = -1
-
-    center = np.zeros((1, n_factors))
-    matrix = np.vstack([top, bottom, center])
-
-    # For even k, add extra center points for better estimation
-    if n_factors % 2 == 0:
-        matrix = np.vstack([matrix, center, center])
-
+    matrix = definitive_screening_matrix(len(cfg.factors))
     runs = []
     for i, row in enumerate(matrix):
         factor_values = {
-            cfg.factors[j].name: _decode_coded_value(code, cfg.factors[j])
+            cfg.factors[j].name: _decode_coded_value(float(code), cfg.factors[j])
             for j, code in enumerate(row)
         }
         runs.append(ExperimentRun(run_id=i + 1, block_id=1, factor_values=factor_values))

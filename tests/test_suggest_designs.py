@@ -59,8 +59,9 @@ CASES = [
     ("response_surface", 5, 0, 46, "box_behnken"),
     ("response_surface", 2, 0, 16, "central_composite"),
     ("response_surface", 6, 0, 200, "central_composite"),
-    ("response_surface", 5, 0, 11, "definitive_screening"),
-    ("response_surface", 4, 0, 10, "definitive_screening"),  # 2k+3 = 11: over
+    ("response_surface", 5, 0, 11, "definitive_screening"),  # 2k+3 = 13: over
+    ("response_surface", 4, 0, 10, "definitive_screening"),  # 2k+1 = 9
+    ("response_surface", 6, 0, 13, "definitive_screening"),  # 2k+1 = 13
     ("response_surface", 2, 0, 9, "full_factorial"),    # 3-level, 3^2
     ("response_surface", 1, 0, 3, "full_factorial"),
     ("response_surface", 3, 3, 8, "full_factorial"),    # all categorical
