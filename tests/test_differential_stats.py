@@ -414,7 +414,29 @@ def test_power_matches_statsmodels_anova_power(k: int, r: int, d: float, alpha: 
     ours = power_for_factor(n, k, n - k, delta=d, sigma=1.0, alpha=alpha)
     f = d / np.sqrt(2.0 * k)
     theirs = FTestAnovaPower().power(effect_size=f, nobs=n, alpha=alpha, k_groups=k)
-    assert ours == pytest.approx(theirs, rel=1e-6, abs=1e-9)
+    # statsmodels 0.14 (the last release for Python 3.9) evaluates the
+    # noncentral F with scipy.special.ncfdtr, which with scipy 1.13 is off
+    # in the fourth or fifth digit for small powers: k = r = 2, δ = σ,
+    # α = 0.01 gives 0.0198025 against 0.0198017 from the Poisson mixture
+    # of beta tails, which doehelper matches to 1e-6 (the test below).
+    assert ours == pytest.approx(theirs, rel=1e-3, abs=1e-9)
+
+
+@given(st.integers(2, 5), st.integers(2, 8), st.integers(1, 30), st.floats(0.1, 4.0),
+       st.sampled_from([0.01, 0.05, 0.1]))
+def test_power_matches_poisson_mixture(k: int, r: int, df_error: int, d: float,
+                                       alpha: float) -> None:
+    """The noncentral F's tail written out: a Poisson(λ/2) mixture of
+    central tails, each a regularised incomplete beta function."""
+    from scipy import special
+    ours = power_for_factor(k * r, k, df_error, delta=d, sigma=1.0, alpha=alpha)
+    d1, d2 = k - 1, df_error
+    crit = stats.f.isf(alpha, d1, d2)
+    x = d1 * crit / (d1 * crit + d2)
+    half_nc = r * d ** 2 / 4.0
+    js = np.arange(0, 400)
+    cdf = float(np.sum(stats.poisson.pmf(js, half_nc) * special.betainc(d1 / 2 + js, d2 / 2, x)))
+    assert ours == pytest.approx(1.0 - cdf, rel=1e-6, abs=1e-9)
 
 
 @given(st.integers(2, 4), st.integers(2, 8), st.integers(1, 30), st.floats(0.2, 4.0),
