@@ -121,7 +121,7 @@ have no results yet.
 | `--partial` | Skip missing run files instead of erroring. |
 | `--knee` | Run knee-point detection, and draw each knee found to `knee_<response>_<factor>.png` (unless `--no-plots`). |
 | `--no-rsm` | Skip the quadratic RSM refit and the model-adequacy / stationary-point / cross-validation sections. |
-| `--cv-folds K` | Override the cross-validation fold count (default `min(n, 5)`; pass `n` for LOO). |
+| `--cv-folds K` | Override the cross-validation fold count (default `min(n, 5)`; pass `n` for LOO). The folds are drawn at random with the seed the design was generated with (`doe generate --seed`), else seed 0, so the same results always give the same figures; the seed is printed with them. When a fold's training runs cannot identify the model (a 3-factor central composite fold that holds out the runs a squared term needs), or are too few for its parameters, leave-one-out is used instead and a note says so; when leaving out a single run already loses the model, no R²<sub>cv</sub> is reported. `doe report` draws the same folds. |
 | `--no-plots` | Skip writing PNG diagnostic plots, in the HTML report too. |
 | `--no-report` | Skip writing the HTML report (which otherwise follows `--filter-runs`, `--no-rsm`, `--cv-folds` and `--no-plots`). |
 | `--csv DIR` | Also export every analysis table as CSV. |
