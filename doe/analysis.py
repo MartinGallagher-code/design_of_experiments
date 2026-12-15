@@ -301,15 +301,19 @@ def analyze(
                 for p in rsm_paths:
                     print(f"  RSM surface: {os.path.basename(p)}")
 
-                # Model diagnostic plots (fit RSM and plot residuals)
+                # Model diagnostic plots (fit RSM and plot residuals), of
+                # the model Model Adequacy reports: quadratic where the
+                # design supports it, linear otherwise.
                 try:
                     from .rsm import fit_rsm as _fit_rsm
                     valid_runs_for_rsm = [r for r in matrix.runs if r.run_id in responses]
-                    diag_model = _fit_rsm(valid_runs_for_rsm, responses, factor_names, cfg.factors, model_type="linear")
+                    diag_type = model_adequacy.model_type if model_adequacy else "linear"
+                    diag_model = _fit_rsm(valid_runs_for_rsm, responses, factor_names, cfg.factors,
+                                          model_type=diag_type)
                     if diag_model.diagnostics and len(diag_model.diagnostics.residuals) >= 3:
                         diag_path = os.path.join(processed_dir, f"diagnostics_{safe}.png")
                         plot_diagnostics(diag_model.diagnostics, diag_path,
-                                        title=f"Model Diagnostics — {resp.name}{unit_label}")
+                                        title=f"Model Diagnostics ({diag_type}) — {resp.name}{unit_label}")
                         diagnostics_plot_paths[resp.name] = diag_path
                 except Exception:
                     pass
@@ -1214,30 +1218,36 @@ def _compute_ordinal_trends(
         ns = [len(level_responses[lv]) for lv in levels]
         n_total = sum(ns)
 
-        # Orthogonal polynomial contrasts for equally-spaced ordinal levels
-        # Use integer positions as the ordinal encoding
-        positions = list(range(k))
-        pos_mean = sum(positions) / k
+        # Orthogonal polynomial contrasts for the actual levels: their
+        # values when they are numbers (so unequal spacing is honoured),
+        # their positions otherwise, made orthogonal to each other and to
+        # the mean with each level weighted by its number of runs. Then the
+        # linear and quadratic sums of squares are separate parts of the
+        # between-levels sum of squares, and together never exceed it.
+        try:
+            x = np.array([float(lv) for lv in levels])
+        except ValueError:
+            x = np.arange(k, dtype=float)
+        w = np.array(ns, dtype=float)
+        ybar = np.array(means, dtype=float)
 
-        # Linear contrast coefficients: centered positions
-        linear_c = [p - pos_mean for p in positions]
-        # Quadratic contrast: c_i = x_i^2 - mean(x^2)
-        sq_mean = sum(p ** 2 for p in positions) / k
-        quadratic_c = [p ** 2 - sq_mean for p in positions]
+        def _orthogonal(v: np.ndarray, basis: list[np.ndarray]) -> np.ndarray:
+            for b in basis:
+                v = v - (np.sum(w * v * b) / np.sum(w * b * b)) * b
+            return v
 
-        # SS_contrast = (sum(c_i * mean_i))^2 * n_per / sum(c_i^2)
-        # For unbalanced, use weighted version
-        linear_sum = sum(c * m for c, m in zip(linear_c, means))
-        linear_c_ss = sum(c ** 2 for c in linear_c)
-        n_harm = k / sum(1.0 / ni for ni in ns) if all(ni > 0 for ni in ns) else min(ns)
+        ones = np.ones(k)
+        linear_c = _orthogonal(x, [ones])
+        quadratic_c = _orthogonal(x ** 2, [ones, linear_c])
 
-        linear_ss = (linear_sum ** 2) * n_harm / linear_c_ss if linear_c_ss > 0 else 0.0
-        linear_coeff = linear_sum / linear_c_ss if linear_c_ss > 0 else 0.0
+        def _contrast(c: np.ndarray) -> tuple[float, float]:
+            """(SS, coefficient) of one weighted contrast of the level means."""
+            css = float(np.sum(w * c * c))  # > 0: the k >= 3 levels differ
+            total = float(np.sum(w * c * ybar))
+            return total ** 2 / css, total / css
 
-        quadratic_sum = sum(c * m for c, m in zip(quadratic_c, means))
-        quadratic_c_ss = sum(c ** 2 for c in quadratic_c)
-        quadratic_ss = (quadratic_sum ** 2) * n_harm / quadratic_c_ss if quadratic_c_ss > 0 else 0.0
-        quadratic_coeff = quadratic_sum / quadratic_c_ss if quadratic_c_ss > 0 else 0.0
+        linear_ss, linear_coeff = _contrast(linear_c)
+        quadratic_ss, quadratic_coeff = _contrast(quadratic_c)
 
         # R-squared values
         grand_mean = sum(m * n for m, n in zip(means, ns)) / n_total

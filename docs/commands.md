@@ -267,9 +267,23 @@ levels, and the order of the levels does not change any prediction. In the
 quadratic model a categorical factor has interaction terms with every other
 factor (`iodepth*scheduler[none]`) but no squared term. `optimize` tries
 each of its levels (each combination, with several such factors) and reports
-the best; the stationary point leaves it out, so it is the stationary point
-of the surface averaged over its levels; `--steepest` holds it at its best
-level. The D-optimal design (`operation: "d_optimal"`) uses the same terms,
+the best; the stationary point leaves out every categorical factor, two-level
+ones included, so it is the stationary point of the surface averaged over
+their levels, and a note under it names them; `--steepest` holds it at its
+best level.
+
+A squared term is fitted only where the runs can estimate it. A two-level
+design with centre points has one degree of freedom for curvature, the
+corners against the centre, whatever the number of factors: the squares'
+columns are the same (or, for a whole-number factor whose centre is rounded
+off its middle, almost the same). Then the coefficients show one term,
+`A^2+B^2+C^2`, the sum of the squared coefficients (with centre points, the
+corners' mean less the centre's), `optimize` reads its sign as the centre
+being above or below the corners and finds no surface optimum, and the
+stationary point is `not determined`; each says why. Axial runs
+(`doe augment`) give each square its own estimate. Without centre points no
+square is estimated at all, and the stationary point is `not determined` for
+that reason. The D-optimal design (`operation: "d_optimal"`) uses the same terms,
 so it spreads its runs over every level. `prediction_interval` and
 `confidence_interval` are present as `--kind` asks, and `null` at a point
 the runs cannot determine.

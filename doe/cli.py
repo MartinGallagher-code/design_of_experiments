@@ -2028,10 +2028,8 @@ def _handle_sensitivity(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
         raise CommandError(f"response '{args.response}' not found in config.")
 
     all_data = _load_all_results(matrix.runs, results_dir, partial=args.partial)
-    n = len(matrix.runs)
     k = len(numeric_names)
     n_quad_params = 1 + 2 * k + k * (k - 1) // 2
-    model_type = "quadratic" if n >= n_quad_params + 1 else "linear"
 
     csv_rows: list[tuple[str, str, float, float, float]] = []
     html_results: list[SensitivityResult] = []
@@ -2042,9 +2040,12 @@ def _handle_sensitivity(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
             value = _coerce_response_value(data, resp.name, run.run_id, results_dir)
             if value is not None:
                 responses[run.run_id] = value
-        if len(responses) < n_quad_params + 1:
+        # Quadratic when there is a run more than its terms, else linear
+        # (the intercept and one term per factor) when there is for that.
+        model_type = "quadratic" if len(responses) >= n_quad_params + 1 else "linear"
+        if len(responses) < k + 2:
             print(f"\n=== Sensitivity: {resp.name} ===")
-            print(f"  Skipped: not enough observations to fit a {model_type} surrogate.")
+            print("  Skipped: not enough observations to fit a linear surrogate.")
             continue
         valid_runs = [r for r in matrix.runs if r.run_id in responses]
         try:
@@ -2520,18 +2521,22 @@ def _print_report(report: AnalysisReport) -> None:
         if analysis.stationary_point:
             sp = analysis.stationary_point
             print(f"\n=== Stationary Point: {resp_name} ===")
+            located = bool(sp.factor_order)
             print(f"  Nature          : {sp.nature}"
-                  f"{'' if sp.inside_design_region else '  (outside design region)'}")
-            print(f"  Predicted value : {sp.predicted_value:.4f}")
-            print(f"  Location        :")
-            for fname in sp.factor_order:
-                coded = sp.coded_location.get(fname, 0.0)
-                natural = sp.natural_location.get(fname, "")
-                print(f"    {fname:<18} = {natural:<14} (coded {coded:+.3f})")
-            print(f"  Eigenvalues     : {', '.join(f'{v:+.4f}' for v in sp.eigenvalues)}")
+                  f"{'' if sp.inside_design_region or not located else '  (outside design region)'}")
+            if located:
+                print(f"  Predicted value : {sp.predicted_value:.4f}")
+                print(f"  Location        :")
+                for fname in sp.factor_order:
+                    coded = sp.coded_location.get(fname, 0.0)
+                    natural = sp.natural_location.get(fname, "")
+                    print(f"    {fname:<18} = {natural:<14} (coded {coded:+.3f})")
+                print(f"  Eigenvalues     : {', '.join(f'{v:+.4f}' for v in sp.eigenvalues)}")
             if sp.ridge_direction:
                 parts = [f"{n}={v:+.3f}" for n, v in sp.ridge_direction.items()]
                 print(f"  Ridge axis      : {', '.join(parts)}")
+            for note in sp.notes:
+                print(f"  Note: {note}")
 
         if analysis.achieved_power:
             _print_achieved_power(analysis.achieved_power,

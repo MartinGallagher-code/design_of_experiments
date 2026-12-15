@@ -2749,8 +2749,7 @@ class TestStationaryPoint:
         coefs = {"intercept": 1.0 - 0.25, "temp": 1.0, "press": 0.0,
                  "temp^2": -1.0, "press^2": -1.0, "temp*press": 0.0}
         sp = characterize_stationary_point(
-            type("M", (), {"coefficients": coefs, "diagnostics": None})(),
-            ["temp", "press"], factors,
+            self._model(coefs), ["temp", "press"], factors,
         )
         assert sp.nature == "maximum"
         assert float(sp.natural_location["temp"]) == 175.0

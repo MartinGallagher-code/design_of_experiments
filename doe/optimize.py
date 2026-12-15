@@ -239,9 +239,10 @@ def recommend(
             continue
 
         # 2. RSM prediction — linear
+        feasible = feasibility_check(list(cfg.constraints or []), cfg.fixed_factors)
         rsm_linear = fit_rsm(
             valid_runs, responses, matrix.factor_names, cfg.factors,
-            model_type="linear", direction=direction,
+            model_type="linear", direction=direction, feasible=feasible,
         )
         rsm_linear.response_name = resp.name
 
@@ -259,30 +260,44 @@ def recommend(
             try:
                 rsm_quad = fit_rsm(
                     valid_runs, responses, matrix.factor_names, cfg.factors,
-                    model_type="quadratic", direction=direction,
+                    model_type="quadratic", direction=direction, feasible=feasible,
                 )
                 rsm_quad.response_name = resp.name
 
                 print(f"RSM Model (quadratic, R² = {rsm_quad.r_squared:.4f}, Adj R² = {rsm_quad.adj_r_squared:.4f}):")
                 print("  Coefficients:")
-                for name, coef in rsm_quad.coefficients.items():
+                shown = rsm_quad.reported_coefficients()
+                for name, coef in shown.items():
                     sign = "+" if coef >= 0 else ""
                     print(f"    {name:30s} {sign}{coef:.4f}")
                 print()
 
                 # Curvature analysis
-                quad_terms = {k: v for k, v in rsm_quad.coefficients.items() if "^2" in k}
+                quad_terms = {k: v for k, v in shown.items() if "^2" in k}
                 if quad_terms:
                     print("  Curvature analysis:")
                     for term, coef in sorted(quad_terms.items(), key=lambda x: abs(x[1]), reverse=True):
-                        factor = term.replace("^2", "")
-                        if abs(coef) < 0.1:
-                            shape = "negligible curvature"
-                        elif coef < 0:
-                            shape = "concave (has a maximum)"
+                        if "+" in term:
+                            # One curvature for all of them: its sign says
+                            # whether the centre is above the corners, not
+                            # where a maximum or minimum is.
+                            factor = "total curvature"
+                            shape = ("centre above the corners" if coef < 0
+                                     else "centre below the corners")
                         else:
-                            shape = "convex (has a minimum)"
+                            factor = term.replace("^2", "")
+                            if abs(coef) < 0.1:
+                                shape = "negligible curvature"
+                            elif coef < 0:
+                                shape = "concave (has a maximum)"
+                            else:
+                                shape = "convex (has a minimum)"
                         print(f"    {factor:30s} coef={coef:+.4f}  {shape}")
+                    if rsm_quad.curvature_note():
+                        print(f"    Note: {rsm_quad.curvature_note()}.")
+                    print()
+                elif rsm_quad.curvature_note():
+                    print(f"  Note: {rsm_quad.curvature_note()}.")
                     print()
 
                 # Interaction analysis
@@ -302,10 +317,14 @@ def recommend(
         # Pick best model for optimum prediction (the rule choose_model uses)
         best_model, model_label = better_model(rsm_linear, rsm_quad)
 
-        print(f"  Predicted optimum (from {model_label} model, at observed points):")
-        for fname, val in best_model.predicted_optimum.items():
-            print(f"    {fname} = {val}")
-        print(f"    Predicted value: {best_model.predicted_value:.4f}")
+        where = "at observed points within the constraints" if feasible else "at observed points"
+        print(f"  Predicted optimum (from {model_label} model, {where}):")
+        if best_model.predicted_optimum:
+            for fname, val in best_model.predicted_optimum.items():
+                print(f"    {fname} = {val}")
+            print(f"    Predicted value: {best_model.predicted_value:.4f}")
+        else:
+            print("    No observed run satisfies every constraint.")
         print()
 
         # True surface optimization using scipy.optimize

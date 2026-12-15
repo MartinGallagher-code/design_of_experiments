@@ -29,6 +29,7 @@ from .optimize import (
     lack_of_fit_p, mixture_optimum, model_quality, quadratic_column_count,
     scheffe_lack_of_fit_p,
 )
+from .constraints import feasibility_check
 from .rsm import fit_rsm
 
 
@@ -365,14 +366,16 @@ def _run_optimization(
             continue
 
         # RSM models
+        feasible = feasibility_check(list(cfg.constraints or []), cfg.fixed_factors)
         rsm_linear = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors,
-                             model_type="linear", direction=direction)
+                             model_type="linear", direction=direction, feasible=feasible)
         rsm_quad = None
         n_quad_terms = quadratic_column_count(valid_runs, matrix.factor_names, cfg.factors)
         if len(valid_runs) >= n_quad_terms + 1:
             try:
                 rsm_quad = fit_rsm(valid_runs, responses, matrix.factor_names, cfg.factors,
-                                   model_type="quadratic", direction=direction)
+                                   model_type="quadratic", direction=direction,
+                                   feasible=feasible)
             except Exception:
                 pass
 
@@ -401,7 +404,7 @@ def _run_optimization(
             "linear_coeffs": rsm_linear.coefficients,
             "quad_r2": rsm_quad.r_squared if rsm_quad else None,
             "quad_adj_r2": rsm_quad.adj_r_squared if rsm_quad else None,
-            "quad_coeffs": rsm_quad.coefficients if rsm_quad else None,
+            "quad_coeffs": rsm_quad.reported_coefficients() if rsm_quad else None,
             "best_model_label": model_label,
             "predicted_optimum": best_model.predicted_optimum,
             "predicted_value": best_model.predicted_value,
@@ -548,12 +551,18 @@ def _build_optimization(opt_data: list[_OptimizationRecord], cfg: DOEConfig) -> 
             f'      <tr><td>{html.escape(k)}</td><td class="mono">{html.escape(str(v))}</td></tr>\n'
             for k, v in opt["predicted_optimum"].items()
         )
+        if opt["predicted_optimum"]:
+            pred_table = (
+                f'  <table class="info-table">\n'
+                f'{pred_rows}'
+                f'      <tr><td><strong>Predicted Value</strong></td><td class="mono"><strong>{opt["predicted_value"]:.4f}</strong></td></tr>\n'
+                f'  </table>\n'
+            )
+        else:
+            pred_table = '  <p>No observed run satisfies every constraint.</p>\n'
         pred_html = (
             f'  <h3>Predicted Optimum</h3>\n'
-            f'  <table class="info-table">\n'
-            f'{pred_rows}'
-            f'      <tr><td><strong>Predicted Value</strong></td><td class="mono"><strong>{opt["predicted_value"]:.4f}</strong></td></tr>\n'
-            f'  </table>\n'
+            f'{pred_table}'
             f'  <p class="muted">{html.escape(opt["quality"])}</p>\n'
         )
 
@@ -938,6 +947,13 @@ def _stationary_point_html(sp: StationaryPoint | None) -> str:
     if sp is None:
         return ""
     rows = ""
+    notes_html = "".join(f'  <p class="muted">{html.escape(n)}</p>\n' for n in sp.notes)
+    if not sp.factor_order:
+        return (
+            '  <h3>Stationary Point</h3>\n'
+            f'  <p>Nature: {html.escape(sp.nature)}</p>\n'
+            f'{notes_html}'
+        )
     region = "" if sp.inside_design_region else ' &mdash; <em>outside the design region</em>'
     rows += f'      <tr><td>Nature</td><td class="mono">{html.escape(sp.nature)}{region}</td></tr>\n'
     rows += f'      <tr><td>Predicted value</td><td class="mono">{sp.predicted_value:.4f}</td></tr>\n'
@@ -971,6 +987,7 @@ def _stationary_point_html(sp: StationaryPoint | None) -> str:
         f'{location_rows}'
         '    </tbody>\n'
         '  </table>\n'
+        f'{notes_html}'
     )
 
 

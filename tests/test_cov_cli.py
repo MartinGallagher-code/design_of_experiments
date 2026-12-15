@@ -620,11 +620,13 @@ def test_sensitivity_not_enough_observations(tmp_path, monkeypatch, capsys):
     cfg_obj = load_config(cfg, strict=False)
     matrix = generate_design(cfg_obj)  # 8 runs < 11 required for quadratic k=3
     doe.cli._save_matrix(matrix, out_dir)
+    # 4 results: fewer than the k + 2 = 5 a linear surrogate needs.
     _write_results(out_dir, {
-        run.run_id: {"response": float(run.run_id)} for run in matrix.runs})
-    _run(monkeypatch, ["sensitivity", "--config", cfg, "--results-dir", out_dir])
+        run.run_id: {"response": float(run.run_id)} for run in matrix.runs[:4]})
+    _run(monkeypatch, ["sensitivity", "--config", cfg, "--results-dir", out_dir,
+                       "--partial"])
     out = capsys.readouterr().out
-    assert "not enough observations" in out
+    assert "not enough observations to fit a linear surrogate" in out
 
 
 def test_sensitivity_fit_fails(tmp_path, monkeypatch, capsys):

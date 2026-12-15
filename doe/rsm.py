@@ -40,6 +40,49 @@ class RSMModel:
     # The block ids the fit has a term for (``_build_design_matrix``'s
     # *blocks*); empty when the runs it was fitted to are all in one block.
     blocks: list[int] = field(default_factory=list)
+    # The squared terms the runs cannot estimate one by one (``_fit_columns``),
+    # and how many independent combinations of them they do estimate: one
+    # for a two-level design with centre points (the corners against the
+    # centre), none for one without. Empty and 0 when every squared term
+    # is estimable, or the model has none.
+    pooled_squares: list[str] = field(default_factory=list)
+    curvature_df: int = 0
+
+    def curvature_note(self) -> str:
+        """Why the model has no stationary point to report, or "" when it
+        can have one: some squared terms are not separately estimable."""
+        if not self.pooled_squares:
+            return ""
+        names = ", ".join(self.pooled_squares)
+        if self.curvature_df == 0:
+            return (f"The runs estimate none of the squared terms {names} (each "
+                    "factor is run at two levels only), so the surface's curvature "
+                    "is unknown; add centre and axial runs (doe augment) to "
+                    "estimate it")
+        return (f"The squared terms {names} are not separately estimable (the "
+                f"runs give them {self.curvature_df} degree"
+                f"{'s' if self.curvature_df != 1 else ''} of freedom between them, "
+                "as centre points do), so the surface's curvature is known only in "
+                "total and it has no located optimum; add axial runs (doe augment) "
+                "to estimate each one")
+
+    def reported_coefficients(self) -> dict[str, float]:
+        """The coefficients as they should be shown: squared terms that are
+        not separately estimable become one term, ``A^2+B^2+C^2``, the sum
+        of their coefficients (the estimable curvature: with centre points,
+        the corners' mean minus the centre's), or nothing when the runs
+        estimate no curvature at all."""
+        if not self.pooled_squares:
+            return dict(self.coefficients)
+        out: dict[str, float] = {}
+        pooled = set(self.pooled_squares)
+        for name, coef in self.coefficients.items():
+            if name not in pooled:
+                out[name] = coef
+            elif name == self.pooled_squares[0] and self.curvature_df > 0:
+                out["+".join(self.pooled_squares)] = float(
+                    sum(self.coefficients[n] for n in self.pooled_squares))
+        return out
 
 
 def _format_factor_value(factor: Factor, decoded_value: float) -> str:
@@ -302,6 +345,7 @@ def fit_rsm(
     factors: list[Factor],  # list of Factor objects
     model_type: str = "linear",  # "linear" or "quadratic"
     direction: str = "maximize",  # "maximize" or "minimize"
+    feasible: Callable[[Mapping[str, str]], bool] | None = None,
 ) -> RSMModel:
     """Fit a polynomial regression model to DOE results.
 
@@ -316,6 +360,10 @@ def fit_rsm(
     direction : "maximize" or "minimize": the response's goal. The predicted
         optimum is the observed run with the highest fitted value for
         "maximize" and the lowest for "minimize".
+    feasible : optional test of a run's settings (``constraints.feasibility_check``):
+        with it, the predicted optimum is chosen only among the observed runs
+        that satisfy every constraint; when none does, it is empty and the
+        predicted value is NaN.
 
     Returns
     -------
@@ -342,7 +390,7 @@ def fit_rsm(
     y = np.array([responses[r.run_id] for r in valid_runs])
 
     # Least-squares fit
-    beta, residuals, rank, sv = np.linalg.lstsq(X, y, rcond=None)
+    beta, X_fit, pooled_squares, curvature_df = _fit_columns(X, col_names, y)
 
     # Predictions and R-squared
     y_pred = X @ beta
@@ -352,7 +400,7 @@ def fit_rsm(
     r_squared = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
 
     n = len(y)
-    p = len(beta) - 1  # number of predictors (excluding intercept)
+    p = X_fit.shape[1] - 1  # number of estimated predictors (excluding intercept)
     if n - p - 1 > 0 and ss_tot > 0:
         adj_r_squared = 1.0 - (ss_res / (n - p - 1)) / (ss_tot / (n - 1))
     else:
@@ -363,16 +411,25 @@ def fit_rsm(
 
     # Find predicted optimum: evaluate all observed factor combinations and
     # take the best fitted value by the response's goal.
-    best_idx = int(np.argmin(y_pred) if direction == "minimize" else np.argmax(y_pred))
-    best_run = valid_runs[best_idx]
-    predicted_optimum = {fname: best_run.factor_values[fname] for fname in factor_names}
-    predicted_value = float(y_pred[best_idx])
+    # Only runs that satisfy the constraints are candidates: a run outside
+    # them may be in the data (a design built before a constraint was added)
+    # but cannot be recommended.
+    candidates = [i for i, r in enumerate(valid_runs)
+                  if feasible is None or feasible(r.factor_values)]
+    predicted_optimum: dict[str, str] = {}
+    predicted_value = float("nan")
+    if candidates:
+        pick = min if direction == "minimize" else max
+        best_idx = pick(candidates, key=lambda i: float(y_pred[i]))
+        best_run = valid_runs[best_idx]
+        predicted_optimum = {fname: best_run.factor_values[fname] for fname in factor_names}
+        predicted_value = float(y_pred[best_idx])
 
     # Model diagnostics: hat matrix, leverage, PRESS
     diagnostics = None
     try:
-        XtX_inv = np.linalg.pinv(X.T @ X)
-        H = X @ XtX_inv @ X.T
+        XtX_inv = np.linalg.pinv(X_fit.T @ X_fit)
+        H = X_fit @ XtX_inv @ X_fit.T
         h_diag = np.diag(H)
         resid = y - y_pred
 
@@ -401,7 +458,60 @@ def fit_rsm(
         predicted_value=predicted_value,
         diagnostics=diagnostics,
         blocks=blocks,
+        pooled_squares=pooled_squares,
+        curvature_df=curvature_df,
     )
+
+
+# A squared term's column, once the other columns' share is taken out, has to
+# be at least this long, per square root of a run, for the runs to estimate it
+# on its own. A coded square is between 0 and 1, so a real third level (an
+# axial or Box-Behnken point) leaves far more than this; a whole-number
+# factor's centre rounded off its middle (jobs 1..12 at 6, coded -0.09,
+# squared 0.008) leaves far less, and fitting that would be fitting rounding.
+CURVATURE_TOL = 0.02
+
+
+def _fit_columns(
+    X: np.ndarray, col_names: list[str], y: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, list[str], int]:
+    """Least squares of *y* on *X*, with the squared terms checked.
+
+    Returns ``(beta, X_fit, pooled_squares, curvature_df)``. Without
+    squared columns, or when the runs estimate each of them, this is plain
+    least squares and ``X_fit`` is *X*. Otherwise (a two-level design with
+    centre points gives the squares one column between them, the corners
+    against the centre) the squares' columns, less what the other columns
+    explain, are reduced to the directions the runs do estimate
+    (``CURVATURE_TOL``); the fit uses those, the squares' coefficients are
+    the shortest that give it (equal shares of the curvature, for identical
+    columns), ``X_fit`` is the matrix actually fitted, and the squares
+    involved are returned with the number of directions they keep.
+    """
+    sq = [i for i, name in enumerate(col_names) if name.endswith("^2")]
+    if sq:
+        other = [i for i in range(X.shape[1]) if i not in sq]
+        Xo, Xs = X[:, other], X[:, sq]
+        A = np.linalg.lstsq(Xo, Xs, rcond=None)[0]
+        R = Xs - Xo @ A
+        _, s, Vt = np.linalg.svd(R, full_matrices=False)
+        keep = int(np.sum(s > CURVATURE_TOL * np.sqrt(len(y))))
+        if keep < len(sq):
+            V = Vt[:keep].T
+            X_fit = np.column_stack([Xo, R @ V])
+            g = np.linalg.lstsq(X_fit, y, rcond=None)[0]
+            beta_s = V @ g[len(other):]
+            beta_o = g[:len(other)] - A @ beta_s
+            beta = np.zeros(X.shape[1])
+            beta[other] = beta_o
+            beta[sq] = beta_s
+            dropped = Vt[keep:]
+            involved = [j for j in range(len(sq))
+                        if float(np.linalg.norm(dropped[:, j])) > 1e-6]
+            pooled = [col_names[sq[j]] for j in involved]
+            return beta, X_fit, pooled, len(involved) - dropped.shape[0]
+    beta = np.linalg.lstsq(X, y, rcond=None)[0]
+    return beta, X, [], 0
 
 
 # L-BFGS-B's projected-gradient tolerance: scipy's own default, made
@@ -492,6 +602,12 @@ def optimize_surface(
     and the unconstrained settings, and the result carries
     ``unconstrained_settings`` and ``broken_constraint``.
     """
+    if model.curvature_df > 0:
+        # Its squares' split of the curvature is an assumption, and the
+        # optimum would be where that assumption put it.
+        return {"optimal_settings": {}, "predicted_value": 0.0,
+                "converged": False, "accepted": False,
+                "reason": model.curvature_note()}
     result = _optimize_levels(model, factor_names, factors, direction, n_restarts)
     settings = cast("dict[str, str]", result["optimal_settings"])
     if not constraints or not settings:
@@ -1132,11 +1248,27 @@ def characterize_stationary_point(
     """
     coefs = model.coefficients
     factor_map = {f.name: f for f in factors}
-    factor_names = [f for f in factor_names
-                    if f not in factor_map or not _is_indicator_coded(factor_map[f])]
+    # A factor coded by its levels (categorical, or with levels that are not
+    # numbers) has no coded value between them to report: it is left out,
+    # at the average of its levels, and the point says so.
+    left_out = [f for f in factor_names
+                if f in factor_map and not _is_numeric_coded(factor_map[f])]
+    factor_names = [f for f in factor_names if f not in left_out]
     n = len(factor_names)
     if n == 0:
         return None
+    notes = []
+    if left_out:
+        notes.append(f"{', '.join(left_out)} {'is' if len(left_out) == 1 else 'are'} "
+                     "categorical, so the point is located with "
+                     f"{'it' if len(left_out) == 1 else 'them'} averaged over "
+                     f"{'its' if len(left_out) == 1 else 'their'} levels.")
+    if model.pooled_squares and any(f"{f}^2" in model.pooled_squares for f in factor_names):
+        return StationaryPoint(
+            nature="not determined", coded_location={}, natural_location={},
+            predicted_value=float("nan"), eigenvalues=[], eigenvectors=[],
+            factor_order=[], inside_design_region=False,
+            notes=[model.curvature_note() + "."])
 
     # Hessian: H_ii = 2 * coef of x_i^2;  H_ij = coef of x_i*x_j  (i!=j)
     H = np.zeros((n, n), dtype=float)
@@ -1186,6 +1318,7 @@ def characterize_stationary_point(
             factor_order=list(factor_names),
             inside_design_region=True,
             ridge_direction=None,
+            notes=notes,
         )
 
     # Threshold for "near-zero" eigenvalue → ridge.
@@ -1226,6 +1359,7 @@ def characterize_stationary_point(
         factor_order=list(factor_names),
         inside_design_region=inside,
         ridge_direction=ridge_direction,
+        notes=notes,
     )
 
 
