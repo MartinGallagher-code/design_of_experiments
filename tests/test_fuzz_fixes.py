@@ -318,3 +318,28 @@ def test_bare_doe_says_why_it_failed():
     assert status == 1
     assert "usage:" in out
     assert err.startswith("Error: no command given")
+
+
+def test_sensitivity_sample_count_is_capped(tmp_path, monkeypatch):
+    """'sensitivity --n-samples 99999999999' asked numpy for 4 TiB: a
+    MemoryError traceback on Linux (found by the CLI fuzz in CI)."""
+    _reactor(tmp_path, monkeypatch)
+    status, _, err = run_doe(["sensitivity", "--config", "config.json",
+                              "--n-samples", "99999999999"])
+    assert status == 1
+    assert err.startswith("Error: --n-samples must be at most 100,000")
+
+
+def test_memory_error_is_a_clean_error(tmp_path, monkeypatch):
+    """A MemoryError (numpy on Linux, for an allocation it cannot make) is
+    an 'Error:' line and exit 1, not a traceback."""
+    import doe.cli
+
+    def _raise(*a, **k):
+        raise MemoryError("Unable to allocate 4.37 TiB")
+
+    _reactor(tmp_path, monkeypatch)
+    monkeypatch.setattr(doe.cli, "generate_design", _raise)
+    status, _, err = run_doe(["info", "--config", "config.json"])
+    assert status == 1
+    assert err.startswith("Error: not enough memory for this (Unable to allocate")

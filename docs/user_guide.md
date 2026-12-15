@@ -235,6 +235,8 @@ runs than factors):
 doe sensitivity --config config.json --n-samples 1024 --csv sobol.csv
 ```
 
+`--n-samples` is the Sobol base sample count, at most 100,000.
+
 ---
 
 ## Iterate

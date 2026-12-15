@@ -665,6 +665,11 @@ def main() -> None:
         # A path that is a directory, a full disk, a name too long: each
         # is the user's to fix, so a message, not a traceback (DOE-033).
         _exit_error(str(e))
+    except MemoryError as e:
+        # numpy refuses an allocation it cannot make (on Linux; macOS
+        # overcommits): the inputs asked for too much (DOE-033).
+        _exit_error(f"not enough memory for this ({e}); ask for fewer runs, "
+                    f"samples or levels.")
 
 
 def _dispatch(args: argparse.Namespace) -> None:
@@ -1992,6 +1997,11 @@ def _format_markdown_worksheet(columns: list[str], rows: list[list[str]],
 def _handle_sensitivity(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
                        args: argparse.Namespace) -> None:
     """Sobol sensitivity on the fitted RSM, per requested response."""
+    from doe.sensitivity import MAX_BASE_SAMPLES
+    if args.n_samples > MAX_BASE_SAMPLES:
+        # 99999999999 asked numpy for terabytes (DOE-033).
+        raise CommandError(f"--n-samples must be at most {MAX_BASE_SAMPLES:,}, "
+                           f"got {args.n_samples:,}.")
     from doe.analysis import _load_all_results, _coerce_response_value
     from doe.rsm import _factor_range, fit_rsm
     from doe.sensitivity import sobol_indices, make_rsm_predictor, SensitivityResult

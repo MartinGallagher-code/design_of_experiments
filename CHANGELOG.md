@@ -51,6 +51,8 @@ exit status found is fixed.
   line and exit 1; only "No such file or directory" was.
 - The missing-results guidance of `analyze`, `optimize` and `report`, and
   `doe` with no command, start with an `Error:` line.
+- `doe sensitivity --n-samples` takes at most 100,000; 99999999999 asked
+  numpy for 4 TiB. A `MemoryError` anywhere is an `Error:` line.
 
 ## [0.8.13] — 2026-12-14
 
