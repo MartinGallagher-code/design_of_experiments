@@ -745,7 +745,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             if metrics:
                 print("\nDesign Evaluation Metrics:")
                 print(f"  D-efficiency: {metrics.get('d_efficiency', 0):.1f}%")
-                print(f"  A-efficiency: {metrics.get('a_efficiency', 0):.4f}")
+                print(f"  A-efficiency: {metrics.get('a_efficiency', 0):.1f}%")
                 print(f"  G-efficiency: {metrics.get('g_efficiency', 0):.1f}%")
         except Exception:
             pass

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "doehelper"
-version = "0.8.14"
+version = "0.8.15"
 description = "A Design of Experiments (DOE) helper tool"
 readme = "README.md"
 authors = [{name = "Martin J. Gallagher"}]
@@ -63,6 +63,8 @@ dev = [
     # Test-only: the property and differential tests (DOE-031).
     "hypothesis>=6.100",
     "statsmodels>=0.14",
+    # Mutation testing of the statistical core (docs/validation.md); not run in CI.
+    "mutmut>=3.10; python_version >= '3.10'",
 ]
 
 [tool.setuptools.packages.find]
@@ -71,6 +73,23 @@ include = ["doe*"]
 
 [tool.setuptools.package-data]
 doe = ["data/*.json", "templates/*.j2", "use_cases/*/config.json", "use_cases/*/sim.sh", "use_cases/*/README.md"]
+
+[tool.mutmut]
+# Mutation testing of the statistical core (shared_tools DOE-032). Not run in CI:
+# see docs/validation.md for the per-module command and the recorded scores.
+source_paths = ["doe/"]
+only_mutate = [
+    "doe/analysis.py",
+    "doe/rsm.py",
+    "doe/power.py",
+    "doe/aliasing.py",
+    "doe/design.py",
+    "doe/optimize.py",
+    "doe/adaptive.py",
+    "doe/mixture.py",
+]
+also_copy = ["docs/", "doe.py", "README.md", "CHANGELOG.md", "CITATION.cff", "mkdocs.yml"]
+pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]
 
 [tool.mypy]
 # No explicit python_version: current mypy releases refuse to target 3.9, so
