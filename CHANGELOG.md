@@ -24,7 +24,11 @@ The command and output faults found while updating the doehelper book to
   factor given two levels shows its three or five, the main-effects error
   df counts one per level beyond the first, and the runs per level are the
   least-run level's, so the power stays a guaranteed figure for an
-  unbalanced design.
+  unbalanced design. Centre runs (every numeric factor at the midpoint of
+  its range, where that midpoint is not one of its levels) are not counted
+  as a level: a 2^3 with three centre runs has two levels per factor with
+  four runs each, and a Box-Behnken factor keeps its middle level from its
+  edge runs.
 - `doe augment` without `--seed` uses the seed the saved design was
   generated with, so a seeded experiment's new block has the same run order
   on every call. A design generated without a seed still gets a fresh order.

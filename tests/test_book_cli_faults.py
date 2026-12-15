@@ -19,7 +19,10 @@ import doe.cli
 from doe.analysis import analyze, export_csv
 from doe.config import load_config
 from doe.design import augment_design, generate_design
-from doe.power import achieved_power, level_counts, main_effects_error_df
+from doe.models import DesignMatrix, ExperimentRun, Factor
+from doe.power import (
+    achieved_power, level_counts, main_effects_error_df, without_centre_runs,
+)
 
 
 def _cli(monkeypatch, capsys, argv):
@@ -72,9 +75,10 @@ def _response(run):
 
 def test_power_labels_an_estimated_sigma_with_its_own_df(tmp_path, monkeypatch, capsys):
     # Three centre replicates, 99/100/101: pure error 1.0 on 2 df. The power
-    # is for the design's main-effects F tests (7 runs, A and B at three
-    # levels each: 7 - 1 - 4 = 2 df); the sigma line no longer claims to be
-    # the square root of that model's residual MS.
+    # is for the design's main-effects F tests (7 runs, A and B at two
+    # levels each, the centre runs being no level: 7 - 1 - 2 = 4 df); the
+    # sigma line no longer claims to be the square root of that model's
+    # residual MS.
     cfg = _config(tmp_path, _two_level(2), replicate_center=3)
     centre = iter([99.0, 100.0, 101.0])
     _populate(cfg, lambda r: next(centre) if r.factor_values["A"] == "2" else _response(r))
@@ -82,7 +86,7 @@ def test_power_labels_an_estimated_sigma_with_its_own_df(tmp_path, monkeypatch, 
     assert status == 0, err
     assert "Sigma (sqrt residual MS)" not in out
     assert "Sigma (estimated from pure error, 2 df): 1.0000   (variance = 1.0000)" in out
-    assert "df_error: 2 (the main-effects model's error df: the F tests' denominator)" in out
+    assert "df_error: 4 (the main-effects model's error df: the F tests' denominator)" in out
 
 
 def test_power_labels_a_given_sigma(tmp_path, monkeypatch, capsys):
@@ -121,22 +125,80 @@ def test_augment_of_an_unseeded_design_has_no_seed(tmp_path):
 # 9. Achieved power counts the levels the design runs
 # ---------------------------------------------------------------------------
 
+def _power(d1, d2, ncp):
+    """Power of the F test at 5%, by scipy's non-central F."""
+    return float(1 - ncf.cdf(f_dist.ppf(0.95, d1, d2), d1, d2, ncp))
+
+
 def test_power_counts_the_box_behnken_levels(tmp_path):
     cfg = load_config(_config(tmp_path, _two_level(3), operation="box_behnken"), strict=False)
     matrix = generate_design(cfg, seed=1)
-    # 15 runs: each factor 4 runs low, 4 high and 7 at the middle.
-    assert sorted(level_counts(matrix.runs, cfg.factors[0])) == [4, 4, 7]
+    # 15 runs: 12 edge runs and 3 centre runs. Each factor is 4 runs low,
+    # 4 high and 4 at the middle in the edge runs; the 3 centre runs are
+    # left out, but the middle level still counts, from the edge runs.
+    factorial = without_centre_runs(matrix.runs, cfg.factors)
+    assert len(factorial) == 12
+    assert sorted(level_counts(factorial, cfg.factors[0])) == [4, 4, 4]
     assert main_effects_error_df(15, cfg.factors) == 11            # the config's 2 levels
     assert main_effects_error_df(15, cfg.factors, matrix.runs) == 8  # the design's 3
     ap = achieved_power(matrix, cfg.factors, residual_ms=1.0, df_error=5, delta=2.0)
     assert ap is not None and ap.df_error == 5
-    # Three levels (2 df); the least-run level has 4 runs, so the
-    # non-centrality is 4 * delta^2 / (2 sigma^2) = 8.
-    crit = f_dist.ppf(0.95, 2, 5)
-    expected = float(1 - ncf.cdf(crit, 2, 5, 8.0))
+    # Three levels (2 df), 4 runs at each: ncp = 4 * 2^2 / (2 * 1) = 8 on
+    # (2, 5) df, power 0.4454 (by hand: scipy ncf, F crit 5.786).
+    assert _power(2, 5, 8.0) == pytest.approx(0.44539517607804513, rel=1e-9)
     for entry in ap.per_factor:
         assert entry.n_levels == 3
-        assert entry.power_at_delta == pytest.approx(expected, rel=1e-12)
+        assert entry.power_at_delta == pytest.approx(0.44539517607804513, rel=1e-9)
+
+
+def test_power_leaves_out_factorial_centre_points(tmp_path):
+    # A 2^3 with 3 centre runs: 11 runs, but each factor has 2 levels with
+    # 4 runs at each; the centre runs add to the error df, not to a level.
+    cfg = load_config(_config(tmp_path, _two_level(3), replicate_center=3), strict=False)
+    matrix = generate_design(cfg, seed=1)
+    assert len(matrix.runs) == 11
+    assert main_effects_error_df(11, cfg.factors, matrix.runs) == 7   # 11 - 1 - 3
+    ap = achieved_power(matrix, cfg.factors, residual_ms=1.0, df_error=5, delta=2.0)
+    assert ap is not None and ap.df_error == 5
+    # ncp = 4 * 2^2 / (2 * 1) = 8 on (1, 5) df: power 0.6228 (by hand:
+    # scipy ncf, F crit 6.608). Counting the centre as a third level with
+    # r = 3 gave (2, 5) df and ncp 6.
+    assert _power(1, 5, 8.0) == pytest.approx(0.6228026743430124, rel=1e-9)
+    for entry in ap.per_factor:
+        assert entry.n_levels == 2
+        assert entry.power_at_delta == pytest.approx(0.6228026743430124, rel=1e-9)
+
+
+def test_power_keeps_a_three_level_factorials_middle_run(tmp_path):
+    # In a 3^2 the all-middle run (2, 2) is a factorial point, not a centre
+    # run: the midpoint 2 is one of the factors' own levels.
+    factors = [{"name": c, "type": "continuous", "levels": ["1", "2", "3"]} for c in "AB"]
+    cfg = load_config(_config(tmp_path, factors), strict=False)
+    matrix = generate_design(cfg, seed=1)
+    assert len(without_centre_runs(matrix.runs, cfg.factors)) == 9
+    ap = achieved_power(matrix, cfg.factors, residual_ms=1.0, df_error=4, delta=2.0)
+    # 3 runs at each of 3 levels: ncp = 3 * 4 / 2 = 6 on (2, 4) df, 0.3075.
+    for entry in ap.per_factor:
+        assert entry.n_levels == 3
+        assert entry.power_at_delta == pytest.approx(0.30752997841660823, rel=1e-9)
+
+
+def test_centre_runs_need_every_numeric_factor_at_its_centre():
+    factors = [Factor(name="A", levels=["1", "3"], type="continuous"),
+               Factor(name="B", levels=["10", "30"], type="ordinal"),
+               Factor(name="C", levels=["x", "y"], type="categorical"),
+               Factor(name="D", levels=["lo", "hi"], type="continuous")]
+
+    def run(i, **values):
+        return ExperimentRun(run_id=i, block_id=1, factor_values=values)
+
+    runs = [run(1, A="2", B="20", C="y", D="lo"),     # centre (C and D are not numeric)
+            run(2, A="2", B="10", C="x", D="lo"),     # B off centre
+            run(3, A="2", C="x", D="lo"),             # B not set
+            run(4, A="2", B="mid", C="x", D="lo")]    # B not a number
+    assert [r.run_id for r in without_centre_runs(runs, factors)] == [2, 3, 4]
+    # No numeric factor: nothing is a centre run.
+    assert without_centre_runs(runs, factors[2:]) == runs
 
 
 def test_level_counts_falls_back_to_the_config(tmp_path):
