@@ -389,7 +389,7 @@ def _run_optimization(
         model_label = "quadratic" if best_model is rsm_quad else "linear"
 
         # Factor importance
-        effects = _compute_main_effects(valid_runs, responses, matrix.factor_names)
+        effects = _compute_main_effects(valid_runs, responses, matrix.factor_names, cfg.factors)
         total_abs = sum(abs(e.main_effect) for e in effects) or 1.0
         importance = [(e.factor_name, e.main_effect, abs(e.main_effect) / total_abs * 100) for e in effects]
 
@@ -772,7 +772,7 @@ def _build_results(
         for factor, levels in analysis.summary_stats.items():
             safe_factor = html.escape(factor)
             stat_rows = ""
-            for level, s in sorted(levels.items()):
+            for level, s in levels.items():  # lowest first, as analyze orders them
                 stat_rows += (
                     f"      <tr>"
                     f"<td class=\"mono\">{html.escape(str(level))}</td>"

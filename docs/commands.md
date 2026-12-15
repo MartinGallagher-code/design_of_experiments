@@ -53,7 +53,8 @@ Every augmentation puts its runs in a new block, and the response-surface
 fit (`analyze`, `optimize`, `predict`, `report`) has an effect-coded
 `Block[b]` term for each block after the first whenever the runs span more
 than one. The other coefficients are then the average over the blocks, and
-so is every prediction. A new block that a quadratic fit cannot tell apart
+so is every prediction, the `Predicted optimum ... at observed points`
+included: that run's settings are valued without its own block's shift. A new block that a quadratic fit cannot tell apart
 from curvature (centre points alone, added to a factorial that has none, or
 star points with `--center 0`) is reported as a warning on stderr: put centre points
 in the first block too (`doe generate --replicate-center N`).
@@ -75,10 +76,24 @@ design, a seed given anyway is reported as ignored.
 
 | Command       | What it does |
 |---------------|--------------|
-| `bash run_experiments.sh` (`python3` for a `--format py` or `--parallel` runner, `sbatch` for `--executor slurm`; `doe generate` prints the right one) | Execute every run, write `run_*.json` files. |
-| `doe simulate --func module:fn` | Run a Python simulator over the design without going through the runner. |
-| `doe record --run N` | Enter results for run N interactively. |
-| `doe status`  | Show which runs are complete, which are pending. |
+| `bash run_experiments.sh` (`python3 run_experiments.py` for a `--format py` or `--parallel` runner, `sbatch run_experiments.sh` for `--executor slurm`; `doe generate` prints the right one) | Execute every run, write `run_*.json` files. |
+| `doe simulate --func module:fn` | Run a Python simulator over the design without going through the runner. Exits 1 when the function raised for any run (the other runs are still written). |
+| `doe record --run N` | Enter results for run N interactively. A value that is not a finite number (`nan`, `inf`) is asked for again; a corrupt result file is named and can be overwritten. |
+| `doe status`  | Show which runs are complete, which are pending. A result file that is not a JSON object (a run that failed while writing it) counts as pending, with a warning on stderr. |
+
+`doe generate` writes `run_experiments.sh`, or `run_experiments.py` when the
+runner is a Python script (`--format py` or `--parallel`); `doe next-batch`
+writes `run_next_batch.sh` or, with `--format py`, `run_next_batch.py`.
+`--output` names the file yourself.
+
+Every runner passes each config value to the test script as it is: a level,
+fixed-factor value, path or name holding a space, quote, `$` or backtick
+reaches the script unchanged and is never run by the shell. A runner skips a
+run whose `run_N.json` exists; when the test script fails (or cannot be run)
+the runner moves any file it left to `run_N.json.failed`, so the next
+invocation runs it again, and exits 1 after listing the failed runs.
+`doe.runner.emit` writes its file whole (a temporary file renamed into place)
+and refuses a response that is not a finite number.
 
 Every command that reads or writes results (`record`, `status`, `analyze`,
 `report`, `optimize`, `predict`, `power`, `sensitivity`, `export-worksheet`,
@@ -97,7 +112,8 @@ lands in their CSV.
 `doe export-data` reports missing results as `doe analyze` does: without
 `--partial` it stops with the missing run IDs and the directory it looked
 in; with `--partial` it notes the missing runs on stderr and exports the
-rest, and stops when no run has results. `doe export-worksheet` is for
+rest, and stops when no run has results. A result file without a
+response's key is named on stderr (that cell is left blank). `doe export-worksheet` is for
 filling in, so it leaves missing cells blank and notes on stderr which runs
 have no results yet.
 
@@ -131,7 +147,7 @@ the verdicts do not change with the response's units.
 | `--cv-folds K` | Override the cross-validation fold count (default `min(n, 5)`; pass `n` for LOO). The folds are drawn at random with the seed the design was generated with (`doe generate --seed`), else seed 0, so the same results always give the same figures; the seed is printed with them. When a fold's training runs cannot identify the model (a 3-factor central composite fold that holds out the runs a squared term needs), or are too few for its parameters, leave-one-out is used instead and a note says so; when leaving out a single run already loses the model, no R²<sub>cv</sub> is reported. `doe report` draws the same folds. |
 | `--no-plots` | Skip writing PNG diagnostic plots, in the HTML report too. |
 | `--no-report` | Skip writing the HTML report (which otherwise follows `--filter-runs`, `--no-rsm`, `--cv-folds` and `--no-plots`). |
-| `--csv DIR` | Also export every analysis table as CSV. |
+| `--csv DIR` | Also export every analysis table as CSV, one file per table and response: `main_effects_<r>.csv`, `anova_<r>.csv` (the rows as printed, Total last, aliased terms with blank figures), `interactions_<r>.csv`, `summary_stats_<r>.csv`, `ordinal_trends_<r>.csv`, `lenth_<r>.csv` (saturated designs), `model_adequacy_<r>.csv`, `achieved_power_<r>.csv`, `cross_validation_<r>.csv`, `stationary_point_<r>.csv`, and `alias_structure.csv`. A table the analysis did not produce has no file. |
 
 ### Mixture designs
 
@@ -330,7 +346,7 @@ the runs cannot determine.
 
 | Command      | What it does |
 |--------------|--------------|
-| `doe archive --session DIR --output FILE.tar.gz` | Bundle session + config + extras with a SHA-256 manifest. With `--config FILE --strict` the config is loaded and checked first, and an unknown key (or a config that does not load) stops the archive; `--strict` without `--config` is an error. |
+| `doe archive --session DIR --output FILE.tar.gz` | Bundle session + config + extras with a SHA-256 manifest. Extras go in `extras/<name>`; a second extra with the same file name goes in `extras/2/<name>`, a third in `extras/3/<name>`, and so on. With `--config FILE --strict` the config is loaded and checked first, and an unknown key (or a config that does not load) stops the archive; `--strict` without `--config` is an error. |
 | `doe serve --root results/` | Localhost stdlib HTTP server listing sessions and linking to their HTML reports. |
 
 ## Exit status

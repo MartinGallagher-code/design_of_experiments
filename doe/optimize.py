@@ -385,7 +385,7 @@ def recommend(
         print()
 
         # 3. Factor importance ranking
-        effects = _compute_main_effects(valid_runs, responses, matrix.factor_names)
+        effects = _compute_main_effects(valid_runs, responses, matrix.factor_names, cfg.factors)
         total_abs = sum(abs(e.main_effect) for e in effects) or 1.0
 
         print("Factor importance:")

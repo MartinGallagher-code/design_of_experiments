@@ -17,6 +17,7 @@ Two ways to use this module:
 from __future__ import annotations
 
 
+import math
 from dataclasses import dataclass
 
 from .models import AchievedPower, AchievedPowerEntry, DesignMatrix, ExperimentRun, Factor
@@ -39,7 +40,8 @@ def power_for_factor(
     least favourable arrangement (two means ``delta`` apart, the rest at
     their midpoint) gives the same value, so the figure is the power
     guaranteed for any arrangement whose extreme means differ by ``delta``.
-    Returns 1.0 when residual MS is zero (no error → guaranteed detection).
+    Returns 1.0 when residual MS is zero (no error → guaranteed detection),
+    and for a non-centrality too large for scipy to evaluate.
     """
     if sigma <= 0:
         return 1.0
@@ -50,7 +52,12 @@ def power_for_factor(
     f_crit = _f.ppf(1.0 - alpha, df_factor, df_error)
     r = max(1, n_runs // n_levels)
     ncp = r * (delta ** 2) / (2.0 * sigma ** 2)
-    return float(1.0 - _ncf.cdf(f_crit, df_factor, df_error, ncp))
+    power = float(1.0 - _ncf.cdf(f_crit, df_factor, df_error, ncp))
+    if math.isnan(power) and ncp > 1e6:
+        # scipy's ncf.cdf gives NaN for a huge non-centrality (sigma tiny
+        # but positive, a near-exact fit): there the power is 1 (DOE-034 F6).
+        return 1.0
+    return power
 
 
 def mde_for_factor(
@@ -74,7 +81,9 @@ def mde_for_factor(
     def _power(delta: float) -> float:
         return power_for_factor(n_runs, n_levels, df_error, delta, sigma, alpha)
 
-    lo, hi = 0.0, max(8.0 * sigma, 1.0)
+    # Start from sigma's own scale: the MDE is proportional to sigma, so a
+    # fixed floor (it was 1.0) left a tiny sigma's MDE unresolved.
+    lo, hi = 0.0, 8.0 * sigma
     # Expand `hi` until power is at or above target (cap to avoid infinite loop).
     for _ in range(20):
         if _power(hi) >= target_power:

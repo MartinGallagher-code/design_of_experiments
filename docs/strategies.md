@@ -1,6 +1,11 @@
 # When to pick which adaptive strategy
 
 `doe next-batch` reads the existing results and proposes the next batch.
+It reads them where the other commands do (`--results-dir`, else the latest
+session, else `out_directory`), plans from every run in that directory's
+`design_matrix.json` and the base one, so new runs always get run IDs no
+saved result has, saves the merged matrix in both, and (without
+`--session`) its runner writes into that same directory.
 The choice of strategy goes in your config:
 
 ```json
