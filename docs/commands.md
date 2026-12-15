@@ -75,10 +75,24 @@ design, a seed given anyway is reported as ignored.
 
 | Command       | What it does |
 |---------------|--------------|
-| `bash run_experiments.sh` (`python3` for a `--format py` or `--parallel` runner, `sbatch` for `--executor slurm`; `doe generate` prints the right one) | Execute every run, write `run_*.json` files. |
-| `doe simulate --func module:fn` | Run a Python simulator over the design without going through the runner. |
-| `doe record --run N` | Enter results for run N interactively. |
-| `doe status`  | Show which runs are complete, which are pending. |
+| `bash run_experiments.sh` (`python3 run_experiments.py` for a `--format py` or `--parallel` runner, `sbatch run_experiments.sh` for `--executor slurm`; `doe generate` prints the right one) | Execute every run, write `run_*.json` files. |
+| `doe simulate --func module:fn` | Run a Python simulator over the design without going through the runner. Exits 1 when the function raised for any run (the other runs are still written). |
+| `doe record --run N` | Enter results for run N interactively. A value that is not a finite number (`nan`, `inf`) is asked for again; a corrupt result file is named and can be overwritten. |
+| `doe status`  | Show which runs are complete, which are pending. A result file that is not a JSON object (a run that failed while writing it) counts as pending, with a warning on stderr. |
+
+`doe generate` writes `run_experiments.sh`, or `run_experiments.py` when the
+runner is a Python script (`--format py` or `--parallel`); `doe next-batch`
+writes `run_next_batch.sh` or, with `--format py`, `run_next_batch.py`.
+`--output` names the file yourself.
+
+Every runner passes each config value to the test script as it is: a level,
+fixed-factor value, path or name holding a space, quote, `$` or backtick
+reaches the script unchanged and is never run by the shell. A runner skips a
+run whose `run_N.json` exists; when the test script fails (or cannot be run)
+the runner moves any file it left to `run_N.json.failed`, so the next
+invocation runs it again, and exits 1 after listing the failed runs.
+`doe.runner.emit` writes its file whole (a temporary file renamed into place)
+and refuses a response that is not a finite number.
 
 Every command that reads or writes results (`record`, `status`, `analyze`,
 `report`, `optimize`, `predict`, `power`, `sensitivity`, `export-worksheet`,
@@ -97,7 +111,8 @@ lands in their CSV.
 `doe export-data` reports missing results as `doe analyze` does: without
 `--partial` it stops with the missing run IDs and the directory it looked
 in; with `--partial` it notes the missing runs on stderr and exports the
-rest, and stops when no run has results. `doe export-worksheet` is for
+rest, and stops when no run has results. A result file without a
+response's key is named on stderr (that cell is left blank). `doe export-worksheet` is for
 filling in, so it leaves missing cells blank and notes on stderr which runs
 have no results yet.
 
@@ -301,7 +316,7 @@ the runs cannot determine.
 
 | Command      | What it does |
 |--------------|--------------|
-| `doe archive --session DIR --output FILE.tar.gz` | Bundle session + config + extras with a SHA-256 manifest. With `--config FILE --strict` the config is loaded and checked first, and an unknown key (or a config that does not load) stops the archive; `--strict` without `--config` is an error. |
+| `doe archive --session DIR --output FILE.tar.gz` | Bundle session + config + extras with a SHA-256 manifest. Extras go in `extras/<name>`; a second extra with the same file name goes in `extras/2/<name>`, a third in `extras/3/<name>`, and so on. With `--config FILE --strict` the config is loaded and checked first, and an unknown key (or a config that does not load) stops the archive; `--strict` without `--config` is an error. |
 | `doe serve --root results/` | Localhost stdlib HTTP server listing sessions and linking to their HTML reports. |
 
 ## Exit status
