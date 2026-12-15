@@ -699,55 +699,77 @@ def _compute_split_plot_anova(
 
     subplot_names = [f for f in factor_names if f != htc_factor.name]
 
-    # Whole-plot SS = sum over whole plots of n_p * (mean_p - grand_mean)^2.
-    # A whole plot is keyed by (block, id): a design written before ids
-    # were made unique across blocks reuses them in every block.
-    by_plot: dict[tuple[int, int], list[float]] = {}
-    plot_htc: dict[tuple[int, int], str] = {}
-    for r in valid_runs:
-        key = (r.block_id, r.whole_plot_id)
-        by_plot.setdefault(key, []).append(responses[r.run_id])
-        plot_htc[key] = r.factor_values[htc_factor.name]
-    plot_ids = sorted(by_plot.keys())
-    plot_means = {pid: sum(vals) / len(vals) for pid, vals in by_plot.items()}
-    ss_plots = sum(
-        len(by_plot[pid]) * (plot_means[pid] - grand_mean) ** 2 for pid in plot_ids
-    )
-    df_plots = len(plot_ids) - 1
+    # One sequential (Type I) least-squares fit, stratum by stratum
+    # (DOE-031): the blocks, the whole-plot factor, then the whole plots
+    # themselves (what is left between whole plots of the same level in the
+    # same block: Whole-Plot Error), then the subplot stratum's terms after
+    # the whole plots, and the residual is Subplot Error.  Each row is its
+    # term's extra sum of squares, so the rows add up to the total even with
+    # runs missing, when level means are no longer orthogonal to the whole
+    # plots or the blocks.
+    #
+    # Blocks (block_count > 1 replicates every whole plot in each block)
+    # are whole-plot contrasts: their SS comes out of the whole-plot
+    # stratum, as the replicates' does in Montgomery's split-plot ANOVA,
+    # rather than being left in the whole-plot error.  A whole plot is
+    # keyed by (block, id): a design written before ids were made unique
+    # across blocks reuses them in every block.
+    def _indicators(names: tuple[str, ...]) -> np.ndarray:
+        """Indicator columns for *names*' levels after the first, and for a
+        pair, their products."""
+        cols: list[np.ndarray] = [np.ones(n)]
+        for name in names:
+            raw = [r.factor_values[name] for r in valid_runs]
+            levels = sorted(set(raw), key=_numeric_sort_key)
+            ind = [np.array([1.0 if v == lv else 0.0 for v in raw]) for lv in levels[1:]]
+            cols = [c * d for c in cols for d in ind]
+        return np.array(cols).T.reshape(n, len(cols))
 
-    # SS for the HTC factor (between HTC level means, weighted by run count).
-    htc_levels = sorted({plot_htc[p] for p in plot_ids}, key=_numeric_sort_key)
-    htc_means: dict[str, float] = {}
-    for level in htc_levels:
-        vals = [
-            responses[r.run_id]
-            for r in valid_runs if r.factor_values[htc_factor.name] == level
-        ]
-        htc_means[level] = sum(vals) / len(vals) if vals else grand_mean
-    ss_htc = sum(
-        sum(1 for r in valid_runs if r.factor_values[htc_factor.name] == lv)
-        * (htc_means[lv] - grand_mean) ** 2
-        for lv in htc_levels
-    )
-    df_htc = max(0, len(htc_levels) - 1)
+    def _groups(keys: list[tuple[int, ...]]) -> np.ndarray:
+        """Indicator columns of the distinct *keys* after the first."""
+        index = {k: i for i, k in enumerate(sorted(set(keys)))}
+        cols = np.zeros((n, len(index)))
+        for i, k in enumerate(keys):
+            cols[i, index[k]] = 1.0
+        return cols[:, 1:]
 
-    # Whole-plot error = between whole plots within an HTC level.
-    ss_wp_error = max(0.0, ss_plots - ss_htc)
-    df_wp_error = max(0, df_plots - df_htc)
+    htc_name = f"{htc_factor.name} (whole-plot)"
+    n_htc_levels = len({r.factor_values[htc_factor.name] for r in valid_runs})
+    pairs: list[tuple[str, str]] = []
+    if n_htc_levels > 1:
+        pairs.extend((htc_factor.name, fname) for fname in subplot_names)
+    pairs.extend(combinations(subplot_names, 2))
+    terms = [
+        ("Block", _groups([(r.block_id,) for r in valid_runs])),
+        (htc_name, _indicators((htc_factor.name,))),
+        ("Whole-Plot Error", _groups([(r.block_id, r.whole_plot_id) for r in valid_runs])),
+    ]
+    terms += [(fname, _indicators((fname,))) for fname in subplot_names]
+    terms += [(f"{fa}*{fb}", _indicators((fa, fb))) for fa, fb in pairs]
+    # Deviations from the mean: no SS changes (every column is taken
+    # orthogonal to the intercept), and a large common offset cannot swamp
+    # the contrasts in rounding.
+    y_dev = y - grand_mean
+    fits, basis = _sequential_fit(terms, y_dev)
+    block_fit, htc_fit, wp_fit = fits[:3]
+
+    ss_wp_error, df_wp_error = wp_fit.ss, wp_fit.df
     ms_wp_error = ss_wp_error / df_wp_error if df_wp_error > 0 else 0.0
 
-    # Subplot stratum: every other factor, computed as in _compute_anova
-    # using level means against the grand mean.
     rows: list[AnovaRow] = []
-    if df_htc > 0:
-        ms_htc = ss_htc / df_htc
+    if block_fit.df > 0:
+        rows.append(AnovaRow(
+            source="Block", df=block_fit.df, ss=block_fit.ss,
+            ms=block_fit.ss / block_fit.df,
+        ))
+    if htc_fit.df > 0:
+        ms_htc = htc_fit.ss / htc_fit.df
         f_htc = ms_htc / ms_wp_error if ms_wp_error > 0 else None
         p_htc = None
         if f_htc is not None and _has_scipy and df_wp_error > 0:
-            p_htc = float(f_dist.sf(f_htc, df_htc, df_wp_error))
+            p_htc = float(f_dist.sf(f_htc, htc_fit.df, df_wp_error))
         rows.append(AnovaRow(
-            source=f"{htc_factor.name} (whole-plot)",
-            df=df_htc, ss=ss_htc, ms=ms_htc,
+            source=htc_name, df=htc_fit.df, ss=htc_fit.ss, ms=ms_htc,
             f_value=f_htc, p_value=p_htc,
         ))
 
@@ -757,68 +779,26 @@ def _compute_split_plot_anova(
         df=df_wp_error, ss=ss_wp_error, ms=ms_wp_error,
     ))
 
-    # Subplot main effects, then the two-factor interactions below
-    ss_subplot_terms = 0.0
-    df_subplot_terms = 0
-    for fname in subplot_names:
-        levels = sorted({r.factor_values[fname] for r in valid_runs}, key=_numeric_sort_key)
-        df_f = max(0, len(levels) - 1)
-        ss_f = 0.0
-        for lv in levels:
-            vals = [responses[r.run_id]
-                    for r in valid_runs if r.factor_values[fname] == lv]
-            if vals:
-                ss_f += len(vals) * (sum(vals) / len(vals) - grand_mean) ** 2
-        ms_f = ss_f / df_f if df_f > 0 else 0.0
-        ss_subplot_terms += ss_f
-        df_subplot_terms += df_f
+    # Subplot stratum: every other factor, every HTC×subplot interaction and
+    # every subplot×subplot interaction, as within-whole-plot contrasts.
+    # Leaving an interaction out would pour its SS (and df) into Subplot
+    # Error; interactions of three or more factors stay pooled there.
+    for fit in fits[3:]:
         rows.append(AnovaRow(
-            source=fname, df=df_f, ss=ss_f, ms=ms_f,
+            source=fit.name, df=fit.df, ss=fit.ss,
+            ms=fit.ss / fit.df if fit.df > 0 else 0.0,
         ))
 
-    # Two-factor interactions: HTC × each subplot factor, then every pair
-    # of subplot factors. All of them are within-whole-plot contrasts, so
-    # they belong to the subplot stratum; leaving one out would pour its
-    # SS (and df) into Subplot Error. Higher-order interactions stay pooled
-    # into Subplot Error.
-    pairs: list[tuple[str, str]] = []
-    if df_htc > 0:
-        pairs.extend((htc_factor.name, fname) for fname in subplot_names)
-    pairs.extend(combinations(subplot_names, 2))
-
-    def _ss_by(names: tuple[str, ...]) -> float:
-        cells: dict[tuple[str, ...], list[float]] = {}
-        for r in valid_runs:
-            cells.setdefault(
-                tuple(r.factor_values[n_] for n_ in names), [],
-            ).append(responses[r.run_id])
-        return sum(
-            len(v) * (sum(v) / len(v) - grand_mean) ** 2 for v in cells.values()
-        )
-
-    for fa, fb in pairs:
-        n_a = len({r.factor_values[fa] for r in valid_runs})
-        n_b = len({r.factor_values[fb] for r in valid_runs})
-        ss_int = max(0.0, _ss_by((fa, fb)) - _ss_by((fa,)) - _ss_by((fb,)))
-        df_int = (n_a - 1) * (n_b - 1)
-        ms_int = ss_int / df_int if df_int > 0 else 0.0
-        ss_subplot_terms += ss_int
-        df_subplot_terms += df_int
-        rows.append(AnovaRow(
-            source=f"{fa}*{fb}",
-            df=df_int, ss=ss_int, ms=ms_int,
-        ))
-
-    # Subplot error = total residual after removing whole-plot stratum
-    # plus subplot terms.
-    ss_sp_error = max(0.0, ss_total - ss_plots - ss_subplot_terms)
-    df_sp_error = max(0, n - 1 - df_plots - df_subplot_terms)
+    # Subplot error: what the whole plots and the subplot terms leave.
+    resid = y_dev - basis @ (basis.T @ y_dev)
+    ss_sp_error = float(resid @ resid)
+    df_sp_error = n - basis.shape[1]
     ms_sp_error = ss_sp_error / df_sp_error if df_sp_error > 0 else 0.0
 
     # F-tests for subplot terms
     if ms_sp_error > 0:
         for row in rows:
-            if row.source in (f"{htc_factor.name} (whole-plot)", "Whole-Plot Error"):
+            if row.source in (htc_name, "Whole-Plot Error", "Block"):
                 continue
             row.f_value = row.ms / ms_sp_error
             if _has_scipy and df_sp_error > 0:
@@ -893,7 +873,12 @@ def _compute_anova(
     # to a least-squares fit of the terms before it, so the rows plus the
     # residual add up to the total for any design, orthogonal or not.
     terms = _anova_model_terms(valid_runs, factor_names, factors)
-    fits, basis = _sequential_fit(terms, y)
+    # The fit is of the deviations from the mean: every term's columns are
+    # orthogonal to the intercept, so this changes no sum of squares, but it
+    # keeps a large common offset in the data (NIST StRD SmLs07: 1e12 + 0.4)
+    # from swamping the contrasts in rounding.
+    y_dev = y - grand_mean
+    fits, basis = _sequential_fit(terms, y_dev)
 
     anova_rows: list[AnovaRow] = []
     aliased_terms: list[str] = []
@@ -910,7 +895,7 @@ def _compute_anova(
     df_error = n - 1 - df_model
     # Residual SS straight from the fit's residuals (not total minus the
     # model terms), so nothing is clamped to hide an over-count.
-    resid = y - basis @ (basis.T @ y)
+    resid = y_dev - basis @ (basis.T @ y_dev)
     ss_error = float(resid @ resid)
 
     error_method = "pooled"

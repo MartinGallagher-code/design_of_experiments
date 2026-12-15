@@ -588,6 +588,45 @@ def _alias_score(coded_design: np.ndarray) -> float:
     return max(me_2fi, twofi)
 
 
+_MA_CATALOGUE: dict[str, list[int]] | None = None
+
+
+def _ma_catalogue() -> dict[str, list[int]]:
+    """FrF2's minimum-aberration designs, keyed ``"runs:factors"``.
+
+    Each value lists the added factors' columns in Yates order: bit i of a
+    column is base factor i, so 7 is ABC. Read once from
+    ``doe/data/ma_catalogue.json``, which ``tests/reference/r/ma_catalogue.R``
+    writes from FrF2's ``catlg`` (Chen, Sun and Wu 1993 to 32 runs; Block
+    and Mee 2005 and Xu 2009 beyond), keeping for each number of factors and
+    each resolution the smallest run size that reaches it.
+    """
+    global _MA_CATALOGUE
+    if _MA_CATALOGUE is None:
+        import json
+        from importlib.resources import files
+        text = files("doe").joinpath("data", "ma_catalogue.json").read_text(encoding="utf-8")
+        _MA_CATALOGUE = {key: entry["columns"]
+                         for key, entry in json.loads(text)["designs"].items()}
+    return _MA_CATALOGUE
+
+
+def _catalogue_generators(base_letters: list[str], n_factors: int) -> list[str] | None:
+    """Generators of the minimum-aberration fraction of *n_factors* factors
+    in 2^len(*base_letters*) runs, or ``None`` when the catalogue has none.
+
+    Minimum aberration (Fries and Hunter 1980) is the highest resolution and,
+    among the designs that have it, the fewest shortest defining words: the
+    fewest main effects aliased with 2FIs at Resolution III, the fewest pairs
+    of 2FIs aliased with each other at Resolution IV.
+    """
+    k = len(base_letters)
+    columns = _ma_catalogue().get(f"{2 ** k}:{n_factors}")
+    if columns is None:
+        return None
+    return ["".join(base_letters[i] for i in range(k) if c >> i & 1) for c in columns]
+
+
 def _fractional_factorial_matrix(
     n_factors: int, min_res: int, max_runs: int | None = None,
 ) -> np.ndarray | None:
@@ -625,10 +664,16 @@ def _fractional_factorial_matrix(
             for combo in combinations(base_letters, r):
                 interactions.append("".join(combo))
 
+        catalogued = (_catalogue_generators(base_letters, n_factors)
+                      if n_factors > candidate_k else None)
         high = (_resolution_columns(candidate_k, min_res)
-                if min_res >= 6 and n_factors > candidate_k else [])
+                if min_res >= 6 and n_factors > candidate_k and catalogued is None else [])
         if n_factors == candidate_k:
             extras: list[str] = []
+        elif catalogued is not None:
+            # The minimum-aberration design: the highest resolution these
+            # runs allow and, at that resolution, the fewest shortest words.
+            extras = catalogued
         elif len(high) >= n_factors - candidate_k:
             # Resolution VI and above: the search below only separates
             # Resolution III, IV and V, so build these from the construction.

@@ -4242,8 +4242,10 @@ class TestSplitPlot:
         responses = {r.run_id: float(r.run_id % 5) for r in runs}
         t = _compute_split_plot_anova(runs, responses, ["oven", "x", "y"], cfg.factors)
         wp_err = next(row for row in t.rows if row.source == "Whole-Plot Error")
-        # 4 whole plots: 3 df, 1 for oven, 2 for whole-plot error.
-        assert wp_err.df == 2
+        # 4 whole plots: 3 df, 1 for the blocks, 1 for oven and 1 for
+        # whole-plot error (DOE-030: blocks are a whole-plot term).
+        assert wp_err.df == 1
+        assert next(row for row in t.rows if row.source == "Block").df == 1
 
 
 class TestTrendHtml:

@@ -201,7 +201,7 @@ Banned: attribute access, function calls, imports.
 | `operation`           | string | `full_factorial`   | One of: `full_factorial`, `plackett_burman`, `latin_hypercube`, `central_composite`, `fractional_factorial`, `box_behnken`, `definitive_screening`, `taguchi`, `d_optimal`, `mixture_simplex_lattice`, `mixture_simplex_centroid`, `linear_sweep`, `log_sweep`, `split_plot`. |
 | `block_count`         | int    | `1`                | Replicate the design across this many blocks. |
 | `replicate_center`    | int    | `0`                | Append N centre-point runs per block (numeric factors only). |
-| `min_resolution`      | int    | `0` (auto)         | Fractional factorial: bump run count until at least this resolution. |
+| `min_resolution`      | int    | `0` (auto)         | Fractional factorial: bump run count until at least this resolution. At any run count the fraction is the minimum-aberration design. |
 | `whole_plot_replicates` | int  | `1`                | Split-plot: replicates of each whole-plot (HTC) level. |
 | `lhs_samples`         | int    | `0` (auto)         | Latin hypercube: explicit sample count. |
 | `sweep_points`        | int    | `0` (auto)         | Linear/log sweep: explicit point count. |
@@ -240,8 +240,14 @@ inside each whole plot.
   (between whole plots under the same level). Every subplot factor, every
   whole-plot x subplot interaction and every subplot x subplot interaction
   is tested against Subplot Error. Interactions of three or more factors
-  are pooled into Subplot Error, and with `block_count` above 1 the
-  difference between blocks is part of Whole-Plot Error.
+  are pooled into Subplot Error. With `block_count` above 1 the blocks
+  are a row of their own in the whole-plot stratum (`Block`, not tested),
+  and Whole-Plot Error is what is left between whole plots of the same
+  level in the same block, as in Montgomery's split-plot ANOVA with the
+  replicates as blocks (see [Validation](validation.md)). Every row is a
+  sequential (Type I) sum of squares, in that order, so with runs missing
+  (`--partial`, `--filter-runs`) the rows and the two errors still add up
+  to the total.
 - **Achieved power.** The same split: the whole-plot factor's power and
   minimum detectable effect come from Whole-Plot Error (a note under the
   table gives its MS and df), every other factor's from Subplot Error.

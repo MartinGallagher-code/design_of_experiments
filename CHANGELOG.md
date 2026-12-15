@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.8.9] — 2026-12-14
+## [0.8.12] — 2026-12-14
 
 Every shipped template run end to end, and the configuration and command
 line fuzzed (shared_tools ticket DOE-033). Each traceback, hang and wrong
@@ -51,6 +51,134 @@ exit status found is fixed.
   line and exit 1; only "No such file or directory" was.
 - The missing-results guidance of `analyze`, `optimize` and `report`, and
   `doe` with no command, start with an `Error:` line.
+
+## [0.8.11] — 2026-12-14
+
+Differential and property-based tests of doehelper against statsmodels,
+numpy and scipy (shared_tools ticket DOE-031), and the two faults they found.
+
+### Fixed
+
+- The adjusted R² of the response surface, and Model Adequacy's parameter
+  count (its leverage threshold, Cook's distances and their cutoff), count
+  the parameters the runs estimate, the rank of the model, as statsmodels
+  does, not its columns. A two-level design with centre points estimates
+  its squared terms as one curvature term (a 2^3 with centre points has 8
+  parameters, not 10), and aliased interactions (AB = CD in a Resolution IV
+  fraction) count once; before, such a fit could report its adjusted R²
+  as plain R², or no Model Adequacy at all.
+- Every row of the split-plot ANOVA is a sequential sum of squares: the
+  blocks, the whole-plot factor, Whole-Plot Error, then the subplot terms
+  after the whole plots. With a run missing (`--partial`, `--filter-runs`)
+  the level means are no longer orthogonal to the whole plots or the
+  blocks: the rows used to overstate the subplot terms, stop adding up to
+  the total, and leave Subplot Error clamped at zero. Complete designs
+  give the same table as before.
+
+### Tests
+
+- hypothesis generates designs (full and fractional factorials, central
+  composite, Box-Behnken, D-optimal, mixtures, split plots, with blocks,
+  centre points, replicated and missing runs) and responses. The ANOVA
+  (every row, aliased terms, residual, lack of fit and pure error, F and p),
+  the response-surface fit (fitted values, residuals, R², adjusted R²,
+  leverages, PRESS), the Scheffé fit, the split-plot ANOVA, `analyze`'s
+  report and the power and minimum detectable effect are checked against
+  statsmodels (`OLS`, `anova_lm`, `FTestAnovaPower`), numpy's `lstsq` and
+  scipy's noncentral F. Properties: sums of squares add to the total, coded
+  values round-trip, a fractional factorial reaches its resolution in the
+  fewest runs, a seeded run order repeats, every run is within the
+  factors' ranges and the constraints.
+- hypothesis and statsmodels are test-only dependencies (the `dev` extra).
+  The `doe` profile in `tests/conftest.py` is derandomised with 100
+  examples per test (about ten seconds); `HYPOTHESIS_PROFILE=thorough`
+  runs a random search of 1000.
+
+## [0.8.10] — 2026-12-14
+
+Minimum-aberration fractional factorials (shared_tools ticket DOE-037).
+
+### Changed
+
+- A fractional factorial is the minimum-aberration design for its run
+  size, from FrF2's catalogue (Chen, Sun and Wu 1993 to 32 runs; Block and
+  Mee 2005 and Xu 2009 beyond), shipped as `doe/data/ma_catalogue.json`:
+  the highest resolution the runs allow and, at that resolution, the
+  fewest shortest defining words. Compared request by request (3 to 30
+  factors with no resolution and at Resolution III, IV and V; 3 to 18 at
+  VI and VII; 144 requests), no run count goes up and no word-length
+  pattern gets worse; 56 improve. Among them: 9 and 10 factors at
+  Resolution IV in 32 runs have 6 and 10 words of length four instead of
+  10 and 16 (fewer 2FI pairs aliased); 17 to 26 factors at Resolution IV in 64 runs, most of
+  17 to 24 factors in 32 runs with no resolution asked, and most of 12 to
+  29 factors at Resolution V have fewer short words; 7 and 8 factors asked
+  at Resolution VI are Resolution VII, 9 at Resolution V is Resolution VI;
+  and 30 factors at Resolution V take 1024 runs instead of 2048. Where the
+  catalogue has no design (more than 80 factors in 256 runs, for example)
+  the earlier search and constructions are used, as before.
+- The fraction is also quicker to build: a catalogue lookup replaces the
+  generator search wherever the catalogue has the design.
+- Shipped templates whose design changes (`doe generate --seed 42`): the
+  25 fractional-factorial templates, all 5 factors in 8 runs, now use
+  Montgomery's generators D = AB, E = AC instead of D = ABC, E = AB. Both
+  are Resolution III with the same word-length pattern (two words of
+  length three, one of length four), so the runs differ but not the
+  design's quality: 03_ml_hyperparameter_screening,
+  09_parallel_io_tuning, 33_api_rate_limiter, 40_etl_batch_size_tuning,
+  44_data_replication_lag, 51_bgp_route_convergence,
+  56_wifi_channel_power, 61_zero_trust_policy_eval,
+  65_audit_log_pipeline, 67_smart_sensor_sampling,
+  74_zigbee_network_formation, 80_docker_build_layer_caching,
+  96_fermented_hot_sauce, 114_meal_timing, 126_windshield_defog,
+  144_soap_making, 164_headphone_eq, 173_horse_feed_ration,
+  184_wool_felting, 205_sandpaper_progression, 226_deodorant_efficacy,
+  246_kefir_grains, 278_motor_speed_control, 297_hoof_trimming and
+  308_pcb_solder_reflow. No other template changes.
+
+### Added
+
+- `tests/reference/frf2_catalogue.json` and
+  `tests/reference/r/ma_catalogue.R`: FrF2's word-length patterns for 4
+  to 32 factors up to 128 runs, and the fractions checked against them at
+  Resolution III to VII. `docs/validation.md`'s note on minimum
+  aberration says what is now matched.
+
+## [0.8.9] — 2026-12-14
+
+doehelper's statistics validated against textbook, NIST and R results
+(shared_tools ticket DOE-030).
+
+### Added
+
+- `tests/reference/`: a suite that runs published data sets through
+  doehelper and compares the results with the values printed in
+  Montgomery's *Design and Analysis of Experiments* (Examples 3.1, 6.1, 6.2,
+  8.1, 11.2, 11.5 and Section 14.4), Box, Hunter and Hunter's pilot-plant
+  example, Myers, Montgomery and Anderson-Cook's ChemReact data, NIST's
+  certified ANOVA results (SiRstv, SmLs01, SmLs04, SmLs07, AtmWtAg) and
+  values computed by R (rsm, pwr, FrF2, DoE.base), which are stored in the
+  repository so CI does not need R. Effects, ANOVA, lack of fit, Lenth's
+  method, response surfaces and their stationary points, Scheffé mixture
+  fits, split-plot ANOVA, power, fraction choice and alias structure are
+  covered, and one example goes through `doe generate` and `doe analyze`.
+- `docs/validation.md`: what is validated against what, and each
+  convention in which doehelper's output differs from a book's (the
+  Hessian's eigenvalues are twice the canonical form's; three-factor
+  interactions are Lack of Fit; the 9- and 10-factor Resolution IV
+  fractions are not minimum aberration).
+
+### Fixed
+
+- The split-plot ANOVA of a design with `block_count` above 1 has a
+  `Block` row in the whole-plot stratum, and Whole-Plot Error no longer
+  includes the differences between blocks. The whole-plot factor's F test
+  (and its achieved power) now has the textbook error term and df: on
+  Montgomery's tensile-strength data the pulp test goes from F = 3.38,
+  p = 0.10 to the book's F = 7.08, p = 0.049.
+- The ANOVA's sums of squares are computed from the responses' deviations
+  from their mean, so data with a large common offset keep their digits
+  (NIST SmLs07: 4 correct digits instead of 3). Ordinary data are
+  unchanged.
 
 ## [0.8.8] — 2026-12-14
 
