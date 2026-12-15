@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are engineering a dart-fold paper airplane from A4 80gsm stock and want to maximize straight-line flight distance while maintaining flight stability. Wingspan, paper-clip nose ballast, and wing dihedral angle each affect the center-of-gravity and aerodynamic stability in nonlinear ways -- too much nose weight kills distance, while too little causes pitch-up stalls. A central composite design fits the curved response surface needed to find the sweet spot, including axial points that probe beyond the initial factor ranges.
+You are engineering a dart-fold paper airplane from A4 80gsm stock and want to maximize straight-line flight distance while maintaining flight stability. Wingspan, paper-clip nose ballast, and wing dihedral angle each affect the center-of-gravity and aerodynamic stability in nonlinear ways -- too much nose weight kills distance, while too little causes pitch-up stalls. A central composite design fits the curved response surface needed to find the sweet spot, including axial points that probe out to the edges of the initial factor ranges.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are engineering a dart-fold paper airplane from A4 80gsm stock and want to m
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

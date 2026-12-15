@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are designing a linear regulated 12V power supply around an LM317 and need to minimize both load regulation percentage and output ripple voltage. Transformer secondary voltage, filter capacitor value, and regulator dropout voltage interact nonlinearly -- a higher transformer tap improves regulation headroom but increases heat dissipation in the regulator, while larger filter caps reduce ripple but have diminishing returns and take more board space. A central composite design maps these curved relationships with axial points that probe beyond the initial component ranges to find the optimal balance of regulation, ripple, and thermal performance.
+You are designing a linear regulated 12V power supply around an LM317 and need to minimize both load regulation percentage and output ripple voltage. Transformer secondary voltage, filter capacitor value, and regulator dropout voltage interact nonlinearly -- a higher transformer tap improves regulation headroom but increases heat dissipation in the regulator, while larger filter caps reduce ripple but have diminishing returns and take more board space. A central composite design maps these curved relationships with axial points that probe out to the edges of the initial component ranges to find the optimal balance of regulation, ripple, and thermal performance.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are designing a linear regulated 12V power supply around an LM317 and need t
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

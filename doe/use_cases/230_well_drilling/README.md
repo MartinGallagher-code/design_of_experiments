@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are completing a 150 mm cased water well in an alluvial sand aquifer and need to maximize sustainable pumping rate while minimizing turbidity by adjusting well depth, screen slot opening size, and gravel pack grain size. The screen-gravel interaction is critical -- slots too wide for the gravel pack pass sand, while too-fine gravel restricts flow at depth. A central composite design models these nonlinear hydraulic relationships and its axial points let you explore depths and slot sizes slightly beyond the initial range to locate the optimal well completion parameters.
+You are completing a 150 mm cased water well in an alluvial sand aquifer and need to maximize sustainable pumping rate while minimizing turbidity by adjusting well depth, screen slot opening size, and gravel pack grain size. The screen-gravel interaction is critical -- slots too wide for the gravel pack pass sand, while too-fine gravel restricts flow at depth. A central composite design models these nonlinear hydraulic relationships and its axial points let you explore depths and slot sizes out to the edges of the initial range to locate the optimal well completion parameters.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are completing a 150 mm cased water well in an alluvial sand aquifer and nee
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

@@ -93,9 +93,10 @@ def test_small_designs():
     keeps the alias chains doehelper 0.6.2 built.
     """
     matrix = generate_design(_cfg(5, "fractional_factorial"), seed=1)
-    assert matrix.metadata["alias_structure"][0] == "a = bd = ce = abcde"
+    assert matrix.metadata["alias_structure"][0] == "f0 = f1*f3 = f2*f4 = f0*f1*f2*f3*f4"
     matrix = generate_design(_cfg(8, "fractional_factorial", min_resolution=4), seed=1)
-    assert matrix.metadata["alias_structure"][0].startswith("a = bce = bdf = bgh = cdg")
+    assert matrix.metadata["alias_structure"][0].startswith(
+        "f0 = f1*f2*f4 = f1*f3*f5 = f1*f6*f7 = f2*f3*f6")
 
 
 def test_resolution_generators_bounds():

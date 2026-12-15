@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are hand-soldering through-hole PCB components with a chisel tip and rosin flux, and need to maximize joint quality scores while minimizing solder bridge defects per 100 joints. Iron tip temperature, contact duration, and solder wire diameter interact in nonlinear ways -- too hot or too long causes pad lift and bridging, while too cool yields cold joints. A central composite design fits the curved response surface that captures these thermal-window effects and identifies the optimal iron settings with axial points extending beyond the initial range.
+You are hand-soldering through-hole PCB components with a chisel tip and rosin flux, and need to maximize joint quality scores while minimizing solder bridge defects per 100 joints. Iron tip temperature, contact duration, and solder wire diameter interact in nonlinear ways -- too hot or too long causes pad lift and bridging, while too cool yields cold joints. A central composite design fits the curved response surface that captures these thermal-window effects and identifies the optimal iron settings with axial points reaching out to the edges of the initial range.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are hand-soldering through-hole PCB components with a chisel tip and rosin f
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

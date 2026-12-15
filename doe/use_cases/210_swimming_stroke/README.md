@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are optimizing freestyle technique in a 25 m pool and want to maximize swimming speed while minimizing energy cost per 100 m by adjusting stroke rate, distance per stroke, and kick-to-stroke ratio. The speed-efficiency trade-off is sharply nonlinear -- a high stroke rate with a short stroke length churns water without propulsion, while a slow rate with a 6-beat kick wastes energy on excessive kicking. A central composite design maps this curved performance surface and its axial points let you explore stroke parameters slightly beyond the athlete's current comfortable range.
+You are optimizing freestyle technique in a 25 m pool and want to maximize swimming speed while minimizing energy cost per 100 m by adjusting stroke rate, distance per stroke, and kick-to-stroke ratio. The speed-efficiency trade-off is sharply nonlinear -- a high stroke rate with a short stroke length churns water without propulsion, while a slow rate with a 6-beat kick wastes energy on excessive kicking. A central composite design maps this curved performance surface and its axial points let you explore stroke parameters out to the edges of the athlete's current comfortable range.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are optimizing freestyle technique in a 25 m pool and want to maximize swimm
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

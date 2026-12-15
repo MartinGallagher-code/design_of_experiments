@@ -24,7 +24,7 @@ import numpy as np
 from .models import AliasEntry, AliasStructure, DesignMatrix
 
 
-def fracfact_alias_map(design: np.ndarray) -> Any:
+def fracfact_alias_map(design: np.ndarray, names: list[str] | None = None) -> Any:
     """``pyDOE3.fracfact_aliasing``'s result, computed in a fraction of the time.
 
     Returns the same ``(alias_map, alias_vector)``: every factor combination
@@ -34,6 +34,11 @@ def fracfact_alias_map(design: np.ndarray) -> Any:
     pattern here, so a contrast is one XOR of its prefix's pattern. Like
     pyDOE3 it refuses more than 20 factors, and hands any design that is not
     all ±1 to pyDOE3.
+
+    With *names* (one per column) the map is written with them instead of
+    letters, an interaction as ``temp*press``, and the defining relation
+    (the words whose contrast is constant) as ``I = temp*press*cat*dur``
+    rather than a bare word that reads like a group with one member.
     """
     import pyDOE3
 
@@ -58,8 +63,14 @@ def fracfact_alias_map(design: np.ndarray) -> Any:
         prev = cur
     aliases = sorted(groups.values(), key=lambda g: ([len(a) for a in g], g))
 
-    names = string.ascii_lowercase
-    readable = [" = ".join("".join(names[f] for f in a) for a in g) for g in aliases]
+    if names is None:
+        letters = string.ascii_lowercase
+        readable = [" = ".join("".join(letters[f] for f in a) for a in g) for g in aliases]
+    else:
+        defining = groups.get(0)
+        readable = [("I = " if g is defining else "")
+                    + " = ".join("*".join(names[f] for f in a) for a in g)
+                    for g in aliases]
     # Count aliased pairs by interaction order: pyDOE3 adds 1 at
     # [size_i - 1, size_j - 1] for every pair i < j within a group.
     alias_matrix = np.zeros((n_factors, n_factors))
@@ -179,7 +190,39 @@ def compute_alias_structure(
     # order alias seen.
     resolution: int | None = None
     notes: list[str] = []
-    if matrix.operation == "fractional_factorial":
+    # A regular fraction's effect columns are either identical (up to sign)
+    # or orthogonal. A correlation strictly between 0 and 1 means the runs
+    # are not a regular fraction (constraints removed some of them, say),
+    # and then no single resolution describes them (DOE-034 F10).
+    partial = R_abs[(R_abs > full_alias_tol) & (R_abs < 1.0 - full_alias_tol)]
+    full_me_me = any(
+        (1.0 - r) < full_alias_tol
+        for entry in main_entries
+        for partner, r in entry.aliased_with
+        if "*" not in partner
+    )
+    if matrix.operation == "fractional_factorial" and partial.size:
+        model = np.column_stack([np.ones(n_runs), me_cols, twofi_cols])
+        rank = int(np.linalg.matrix_rank(model))
+        notes.append(
+            f"Not a regular fraction (were runs removed by constraints?): "
+            f"effects are partially aliased, with |r| up to "
+            f"{float(partial.max()):.2f}, so no single resolution applies. "
+            f"See the correlations listed for each effect."
+        )
+        if rank < model.shape[1]:
+            notes.append(
+                f"These {n_runs} runs cannot estimate the intercept, "
+                f"{n_factors} main effects and {len(twofi_pairs)} two-factor "
+                f"interactions together ({model.shape[1]} terms, rank {rank})."
+            )
+    elif matrix.operation == "fractional_factorial" and full_me_me:
+        resolution = 2
+        notes.append(
+            "Resolution II: some main effects are aliased with each other, "
+            "so they cannot be told apart."
+        )
+    elif matrix.operation == "fractional_factorial":
         full_aliases_me_to_2fi = any(
             (1.0 - r) < full_alias_tol
             for entry in main_entries

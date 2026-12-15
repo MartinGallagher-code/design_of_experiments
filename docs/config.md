@@ -200,7 +200,7 @@ Banned: attribute access, function calls, imports.
 |-----------------------|--------|--------------------|-------|
 | `operation`           | string | `full_factorial`   | One of: `full_factorial`, `plackett_burman`, `latin_hypercube`, `central_composite`, `fractional_factorial`, `box_behnken`, `definitive_screening`, `taguchi`, `d_optimal`, `mixture_simplex_lattice`, `mixture_simplex_centroid`, `linear_sweep`, `log_sweep`, `split_plot`. |
 | `block_count`         | int    | `1`                | Replicate the design across this many blocks. |
-| `replicate_center`    | int    | `0`                | Append N centre-point runs per block (numeric factors only). |
+| `replicate_center`    | int    | `0`                | Append N centre-point runs per block. A continuous or ordinal factor with numeric levels goes to the midpoint of its whole range (5 for levels 0, 5, 10), as `doe augment` centres it; a categorical factor has no middle, even with numeric labels, and stays at its first level. In a mixture design a centre point is the overall centroid (each of q components at proportion 1/q), so it lies on the simplex. No runs are added when no factor has a numeric range. |
 | `min_resolution`      | int    | `0` (auto)         | Fractional factorial: bump run count until at least this resolution. At any run count the fraction is the minimum-aberration design. |
 | `whole_plot_replicates` | int  | `1`                | Split-plot: replicates of each whole-plot (HTC) level. |
 | `lhs_samples`         | int    | `0` (auto)         | Latin hypercube: explicit sample count. |

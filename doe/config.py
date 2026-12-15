@@ -546,6 +546,11 @@ def _validate_config(cfg: DOEConfig, strict: bool = True) -> None:
                 )
 
     if cfg.operation == "central_composite":
+        if len(cfg.factors) < 2:
+            raise ValueError(
+                f"Central composite requires at least 2 factors, "
+                f"but only {len(cfg.factors)} were provided."
+            )
         for f in cfg.factors:
             if len(f.levels) not in (2, 3):
                 raise ValueError(

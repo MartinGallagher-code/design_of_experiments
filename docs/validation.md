@@ -116,7 +116,14 @@ and the tests check them that way.
   doehelper cannot build a conference matrix of the order needed (22 and
   34 do not exist; 36 and 46 need other constructions), it uses the next
   order it can: 21 and 22 factors take 49 runs, 33 to 36 take 77 and 45
-  and 46 take 97.
+  and 46 take 97. A two-level categorical factor cannot sit at 0 (Jones
+  and Nachtsheim 2013, *J. Quality Technology* 45(2), 121-129): in its
+  column the 0 of each fold-over pair becomes +1 in C and -1 in -C, and
+  the centre run becomes two, with the categorical factors at +1 in one
+  and -1 in the other. Every main effect stays orthogonal to every squared
+  and two-factor-interaction column; a categorical main effect is then
+  slightly correlated with the others (|r| = 0.26 with 3 or 4 factors,
+  0.17 with 5 or 6, 0.13 with 7 or 8).
 - **Power is for the least favourable arrangement.** `doe power` and the
   achieved-power table take a difference delta between two level means and
   give the power for the arrangement of means that is hardest to detect

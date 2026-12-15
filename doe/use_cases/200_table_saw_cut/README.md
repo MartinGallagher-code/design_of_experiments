@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are crosscutting maple on a 10-inch table saw and need to maximize surface smoothness while minimizing bottom-side tearout by adjusting blade RPM, feed rate, and blade tooth count. The chip load per tooth -- determined by the interaction of all three factors -- governs cut quality nonlinearly: too aggressive a feed with a low tooth count causes splintering, while too slow a feed with a high-tooth blade generates excessive heat and burn marks. A central composite design maps this curved response surface and lets you predict optimal settings even at RPMs beyond the initial test range.
+You are crosscutting maple on a 10-inch table saw and need to maximize surface smoothness while minimizing bottom-side tearout by adjusting blade RPM, feed rate, and blade tooth count. The chip load per tooth -- determined by the interaction of all three factors -- governs cut quality nonlinearly: too aggressive a feed with a low tooth count causes splintering, while too slow a feed with a high-tooth blade generates excessive heat and burn marks. A central composite design maps this curved response surface and lets you predict optimal settings at RPMs out to the edges of the initial test range.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are crosscutting maple on a 10-inch table saw and need to maximize surface s
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

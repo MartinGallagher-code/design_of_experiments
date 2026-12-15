@@ -744,8 +744,14 @@ def _dispatch(args: argparse.Namespace) -> None:
             metrics = evaluate_design(matrix, cfg)
             if metrics:
                 print("\nDesign Evaluation Metrics:")
+                if "scheffe_terms" in metrics:
+                    print(f"  (for the {int(metrics['scheffe_terms'])}-term Scheffé "
+                          f"model; D relative to the D-optimal mixture design)")
                 print(f"  D-efficiency: {metrics.get('d_efficiency', 0):.1f}%")
-                print(f"  A-efficiency: {metrics.get('a_efficiency', 0):.1f}%")
+                if "a_efficiency" in metrics:
+                    print(f"  A-efficiency: {metrics['a_efficiency']:.1f}%")
+                else:
+                    print("  A-efficiency: n/a")
                 print(f"  G-efficiency: {metrics.get('g_efficiency', 0):.1f}%")
         except Exception:
             pass

@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are dialing in a pour-over coffee recipe with medium-roast beans and want to maximize cupping flavor score while minimizing perceived bitterness. The 4 extraction variables -- grind size (200-800 microns), water temperature, brew time, and coffee-to-water ratio -- have sweet spots where under-extraction (sour) transitions to over-extraction (bitter). A central composite design is ideal because it adds axial points beyond the factorial range, capturing the full curvature of the extraction response surface to pinpoint the optimal brew parameters.
+You are dialing in a pour-over coffee recipe with medium-roast beans and want to maximize cupping flavor score while minimizing perceived bitterness. The 4 extraction variables -- grind size (200-800 microns), water temperature, brew time, and coffee-to-water ratio -- have sweet spots where under-extraction (sour) transitions to over-extraction (bitter). A central composite design is ideal because it adds axial points out to the edges of the factorial range, capturing the full curvature of the extraction response surface to pinpoint the optimal brew parameters.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -31,7 +31,7 @@ You are dialing in a pour-over coffee recipe with medium-roast beans and want to
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 4 factors in this experiment
 
