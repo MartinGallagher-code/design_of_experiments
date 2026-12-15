@@ -373,14 +373,16 @@ class TestOrdinalTrends:
                 t.quadratic_p_value) == (None, None, None, None)
 
     def test_text_levels_use_positions(self):
-        # Levels lo < mid < hi have no numbers: positions 0, 1, 2 in sorted
-        # (text) order hi, lo, mid; means 9, 2, 4: linear SS = (2*(4-9))^2/4.
+        # Levels lo < mid < hi have no numbers: positions 0, 1, 2 in the
+        # config's order lo, mid, hi (DOE-034 F2); means 2, 4, 9: linear
+        # SS = (2*(9-2))^2/4 = 49.
         from doe.analysis import _compute_ordinal_trends
         runs, y = _runs_from([("lo", 1), ("lo", 3), ("mid", 3), ("mid", 5), ("hi", 8),
                               ("hi", 10)], ["T"])
         f = [Factor("T", ["lo", "mid", "hi"], type="ordinal")]
         (t,) = _compute_ordinal_trends(runs, y, f, ["T"], "y")
-        assert t.linear_ss == pytest.approx(25.0)
+        assert t.linear_ss == pytest.approx(49.0)
+        assert t.linear_coefficient == pytest.approx(3.5)  # (9 - 2) / 2 per step
 
 
 class TestInteractionEffects:

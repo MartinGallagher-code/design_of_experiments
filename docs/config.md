@@ -73,7 +73,11 @@ short form (`["name", "lo", "hi", ...]`).
 ```
 
 `type` must be `continuous` (a numeric range), `ordinal` (ordered steps) or
-`categorical` (labels); anything else is an error. It may be left out only
+`categorical` (labels); anything else is an error. The order of an
+`ordinal` or `categorical` factor's text `levels` is the order analysis
+uses: the ordinal trends' steps (`["low", "medium", "high"]` is
+low < medium < high) and the two-level effect (second level minus first).
+Number levels always go in numeric order. It may be left out only
 when the levels are not all numbers, and the factor is then `categorical`:
 a factor with numeric levels and no `type` is an error, because it used to
 be taken as categorical without a word. A `continuous` factor's levels must
@@ -161,8 +165,8 @@ known key and is read as `fixed_factors`, but only when there is no
   "name":        "yield",
   "optimize":    "maximize",   // maximize | minimize
   "unit":        "%",
-  "weight":      1.0,           // for multi-objective desirability
-  "bounds":      [0, 100],      // optional [low, high]
+  "weight":      1.0,           // for multi-objective desirability; above 0
+  "bounds":      [0, 100],      // optional [low, high], low below high
   "description": "Mol % converted"
 }
 ```
@@ -254,6 +258,11 @@ inside each whole plot.
   sequential (Type I) sum of squares, in that order, so with runs missing
   (`--partial`, `--filter-runs`) the rows and the two errors still add up
   to the total.
+- **Effects and trends.** The same split again: the whole-plot factor's
+  effect Std Error and 95% CI, and its ordinal linear and quadratic trend
+  F tests, use Whole-Plot Error and its df; every other factor's use
+  Subplot Error (Montgomery, *Design and Analysis of Experiments*,
+  split-plot chapter).
 - **Achieved power.** The same split: the whole-plot factor's power and
   minimum detectable effect come from Whole-Plot Error (a note under the
   table gives its MS and df), every other factor's from Subplot Error.
@@ -265,6 +274,14 @@ inside each whole plot.
 | Key            | Type   | Default       | Notes |
 |----------------|--------|---------------|-------|
 | `arg_style`    | string | `double-dash` | `double-dash` (`--name value`), `env` (`NAME=value`), `positional`. |
+
+With `env` the variable is the factor's name in upper case with each
+character other than a letter, digit or `_` replaced by `_` (`batch-size`
+is `BATCH_SIZE`; a name starting with a digit gets a leading `_`), in every
+runner, and `doe.runner.parse_factors` reads that name. Two factors (or fixed
+factors) whose names give the same variable, such as `a-b` and `a_b`, are an
+error. With `double-dash` a value may start with `-` (`-O2`):
+`parse_factors` takes the token after `--name` as its value.
 
 Results are always read from `run_<id>.json`. Configs written by doehelper
 0.7.0 and earlier carry a `result_file` key here. It is no longer a known

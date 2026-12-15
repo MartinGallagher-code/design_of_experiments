@@ -56,9 +56,9 @@ doe init --factors 3 --budget 30 --goal response_surface --with-test
 # 3. Generate the runner script (with optional sessions + parallelism).
 doe generate --config config.json --session baseline --parallel 4
 
-# 4. Run the experiments (--parallel writes a Python runner, so run it with python3;
-#    without --parallel the runner is a shell script: bash run_experiments.sh).
-python3 run_experiments.sh
+# 4. Run the experiments (a --parallel runner is a Python script;
+#    `doe generate` prints the command that runs it).
+python3 run_experiments.py
 
 # 5. Analyse — produces a console report plus self-contained HTML.
 doe analyze --config config.json
@@ -142,7 +142,7 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 - **ANOVA**: sequential sums of squares that add up for any design; five error paths chosen automatically (pooled / replicates with lack of fit / Lenth's method for saturated designs / split-plot two-error / blocked).
 - **Main effects**, two-factor interactions, ordinal trend decomposition (linear + quadratic for >2-level factors).
 - **Model adequacy**: PRESS / predicted R², Shapiro-Wilk normality, Durbin-Watson, run-order drift, leverage and Cook's distance with the `F(0.5, p, n-p)` cutoff.
-- **Stationary point** classification from Hessian eigenvalues — maximum / minimum / saddle / ridge / rising_ridge with the indeterminate axis surfaced.
+- **Stationary point** classification from Hessian eigenvalues — maximum / minimum / saddle / stationary_ridge / rising_ridge / falling_ridge with the indeterminate axis surfaced.
 - **Achieved power** from the actual residual MS — per-factor power and minimum detectable effect.
 - **Cross-validation**: k-fold predicted-vs-actual with RMSE / MAE / R²<sub>cv</sub>.
 - **Alias structure** for fractional-factorial / Plackett-Burman.
@@ -248,8 +248,8 @@ If omitted, defaults to a single response named `"response"`.
 | `optimize` | No | `maximize` (default) or `minimize` |
 | `unit` | No | Unit of measurement |
 | `description` | No | Human-readable description |
-| `weight` | No | Weight for multi-objective optimization (default: 1.0) |
-| `bounds` | No | `[low, high]` bounds for desirability function |
+| `weight` | No | Weight for multi-objective optimization, above 0 (default: 1.0) |
+| `bounds` | No | `[low, high]` bounds for desirability function, low below high |
 
 #### `runner` (optional)
 | Field | Default | Description |
@@ -322,7 +322,7 @@ Computes main effects, interaction effects, ANOVA table, and generates plots inc
 | `--config` | Path to JSON config file (required) |
 | `--results-dir` | Override `out_directory` from config; `report.html` is then written there, beside the results |
 | `--no-plots` | Skip generating plot images |
-| `--csv` | Export results to CSV files in the specified directory |
+| `--csv` | Export every analysis table (main effects, ANOVA, interactions, summary statistics, ordinal trends, Lenth's method, model adequacy, achieved power, cross-validation, stationary point, alias structure) to CSV files in the specified directory |
 | `--partial` | Analyze only completed runs, skip missing results |
 
 ### `info` — Display design summary
@@ -460,9 +460,9 @@ Example output (`run_1.json`):
 The `analyze` command computes:
 
 - **ANOVA table**: Sequential (Type I) sums of squares from a least-squares fit, which add up to the total for any design, with F-tests and p-values for each factor, interaction and (for factors run at 3+ numeric levels) quadratic term. With replicates, the residual splits into lack of fit and pure error. A saturated design (no residual df) gets no F tests: its effects are judged by Lenth's pseudo-standard-error, margin of error and simultaneous margin on the effects. Terms aliased with earlier ones are named, not tested.
-- **Main effects**: For 2-level factors, `mean(high) - mean(low)`. For >2 levels, `max(means) - min(means)`.
-- **Interaction effects**: Two-factor interactions for all pairs of 2-level factors.
-- **Confidence intervals**: each 2-level effect's standard error and 95% CI, from the ANOVA's error estimate, using the t-distribution.
+- **Main effects**: For 2-level factors, `mean(high) - mean(low)`, where "low" is the first level and "high" the second: numbers in numeric order, text levels in the order the config lists them (`["low", "high"]` gives mean(high) - mean(low)). For >2 levels, `max(means) - min(means)`.
+- **Interaction effects**: Two-factor interactions for all pairs of 2-level factors, with the levels in the same order.
+- **Confidence intervals**: each 2-level effect's standard error and 95% CI, from the ANOVA's error estimate, using the t-distribution. In a split-plot design the whole-plot factor's comes from Whole-Plot Error, every other factor's from Subplot Error.
 - **Summary statistics**: Per-factor, per-level: count, mean, std, min, max.
 - **Model diagnostics**: Residuals vs fitted, normal probability plot of residuals, residuals vs run order, predicted vs actual. Includes PRESS statistic and predicted R².
 - **Pareto chart**: Horizontal bar chart of effect magnitudes with cumulative contribution line.

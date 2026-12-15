@@ -812,11 +812,12 @@ class TestAnalysis:
         analysis = report.results_by_response["response"]
 
         effects_dict = {e.factor_name: e for e in analysis.effects}
-        # Levels are sorted: ["hi", "lo"]. effect = mean(levels[1]) - mean(levels[0])
-        # A effect: mean("lo") - mean("hi") = (10+20)/2 - (30+40)/2 = 15 - 35 = -20
-        assert math.isclose(effects_dict["A"].main_effect, -20.0, rel_tol=1e-9)
-        # B effect: mean("lo") - mean("hi") = (10+30)/2 - (20+40)/2 = 20 - 30 = -10
-        assert math.isclose(effects_dict["B"].main_effect, -10.0, rel_tol=1e-9)
+        # Levels in the config's order ["lo", "hi"] (DOE-034 F53):
+        # effect = mean(levels[1]) - mean(levels[0]).
+        # A effect: mean("hi") - mean("lo") = (30+40)/2 - (10+20)/2 = 35 - 15 = 20
+        assert math.isclose(effects_dict["A"].main_effect, 20.0, rel_tol=1e-9)
+        # B effect: mean("hi") - mean("lo") = (20+40)/2 - (10+30)/2 = 30 - 20 = 10
+        assert math.isclose(effects_dict["B"].main_effect, 10.0, rel_tol=1e-9)
 
     def test_main_effects_more_than_2_levels(self, tmp_path):
         """With >2 levels, effect = max(level_means) - min(level_means)."""
@@ -2564,10 +2565,10 @@ class TestModelAdequacy:
         assert ma.r_squared > 0.99999
         assert ma.predicted_r_squared > 0.99
         assert ma.press < 1e-6
-        # Perfect-fit residuals are degenerate; we just confirm the field
-        # populates and is finite.
-        assert ma.durbin_watson is not None
-        assert 0.0 <= ma.durbin_watson <= 4.0
+        # Perfect-fit residuals are rounding, not error (DOE-034 F5): no
+        # Durbin-Watson, drift or normality test is run on them.
+        assert ma.durbin_watson is None
+        assert ma.runorder_drift_p is None and ma.shapiro_p is None
 
     def test_shapiro_runs(self):
         """Even on noisy data the Shapiro-Wilk fields populate."""
@@ -5273,7 +5274,7 @@ class TestSlurmRunner:
             session_prefix="experiment-a",
         )
         assert "DOE_SESSION_DIR" in body
-        assert 'SESSION_NAME="experiment-a-' in body
+        assert 'SESSION_NAME=experiment-a"-job${JOB_ID}"' in body
 
     def test_slurm_unknown_executor_raises(self, tmp_path):
         from doe.codegen import generate_script

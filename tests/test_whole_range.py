@@ -210,8 +210,13 @@ def test_categorical_optimum_and_path_take_the_fit_s_level():
     model = _model({"intercept": 0.0, "rw": 1.0, "io[sync]": 0.0, "io[uring]": 1.0})
     r = optimize_surface(model, ["rw", "io"], factors)
     assert r["optimal_settings"] == {"rw": "seqread", "io": "uring"}
-    path = steepest_ascent(model, ["rw", "io"], factors, n_steps=2)
-    assert path[2]["settings"] == {"rw": "seqread", "io": "uring"}
+    # Both are held at that level on every step of a path over a numeric
+    # factor (DOE-034 F20: a categorical factor is never stepped).
+    factors.append(_factor("bs", ["4", "64"]))
+    model.coefficients["bs"] = 1.0
+    path = steepest_ascent(model, ["rw", "io", "bs"], factors, n_steps=2)
+    assert [(p["settings"]["rw"], p["settings"]["io"]) for p in path] == [
+        ("seqread", "uring")] * 3
 
 
 # ---------------------------------------------------------------------------

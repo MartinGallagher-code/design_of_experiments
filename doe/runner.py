@@ -20,12 +20,25 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 from collections.abc import Iterable
 
 
 _VALID_STYLES = ("double-dash", "env", "positional")
+
+
+def env_var_name(name: str) -> str:
+    """The environment variable a factor named *name* is passed in when
+    ``runner.arg_style`` is ``env``: the name in upper case, with each
+    character other than a letter, digit or ``_`` replaced by ``_`` (and a
+    leading ``_`` if it would start with a digit), so the shell can export it.
+    """
+    out = "".join(c if c.isalnum() or c == "_" else "_" for c in name).upper()
+    if not out or out[0].isdigit():
+        out = "_" + out
+    return out
 
 
 def parse_factors(
@@ -47,8 +60,9 @@ def parse_factors(
     fixed_factor_names
         Names of fixed factors (passed to the script but typically constant).
     arg_style
-        ``"double-dash"`` (``--name value``), ``"env"`` (uppercase env vars),
-        or ``"positional"``.
+        ``"double-dash"`` (``--name value``; a value may start with ``-``),
+        ``"env"`` (environment variables named by :func:`env_var_name`), or
+        ``"positional"``.
     argv
         Override ``sys.argv[1:]`` (useful for tests).
     """
@@ -64,9 +78,11 @@ def parse_factors(
     if arg_style == "double-dash":
         parser = argparse.ArgumentParser()
         parser.add_argument("--out", required=True)
+        options = {"--out"}
         for name in factor_names + fixed_factor_names:
             parser.add_argument(f"--{name}", required=True, dest=name)
-        ns = parser.parse_args(argv)
+            options.add(f"--{name}")
+        ns = parser.parse_args(_join_option_values(argv, options))
         values = {name: getattr(ns, name) for name in factor_names}
         return values, ns.out
 
@@ -74,13 +90,20 @@ def parse_factors(
         parser = argparse.ArgumentParser()
         parser.add_argument("--out", required=True)
         ns, _ = parser.parse_known_args(argv)
-        missing = [n for n in factor_names if n.upper() not in os.environ]
+        values = {}
+        missing = []
+        for name in factor_names:
+            # A runner older than 0.8.16 used name.upper() as it was.
+            for var in (env_var_name(name), name.upper()):
+                if var in os.environ:
+                    values[name] = os.environ[var]
+                    break
+            else:
+                missing.append(env_var_name(name))
         if missing:
             raise SystemExit(
-                f"Missing environment variables for factors: "
-                f"{', '.join(n.upper() for n in missing)}"
+                f"Missing environment variables for factors: {', '.join(missing)}"
             )
-        values = {name: os.environ[name.upper()] for name in factor_names}
         return values, ns.out
 
     # positional
@@ -146,9 +169,44 @@ def emit(
             raise ValueError(
                 f"emit(): response '{name}'={value!r} is not numeric ({e})"
             ) from None
+        if not math.isfinite(coerced[name]):
+            raise ValueError(
+                f"emit(): response '{name}'={value!r} is not a finite number"
+            )
 
+    write_json_atomic(out_path, coerced)
+
+
+def write_json_atomic(out_path: str, data: object) -> None:
+    """Write *data* as JSON to *out_path* all at once: into a temporary file
+    in the same directory, then renamed over *out_path*, so an interrupted
+    write never leaves a partial file a runner would count as complete.
+    """
     out_dir = os.path.dirname(out_path)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
-    with open(out_path, "w") as f:
-        json.dump(coerced, f, indent=2)
+    # A name of its own (not mkstemp's, which would make the file private).
+    tmp = f"{out_path}.tmp-{os.getpid()}"
+    try:
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=2, allow_nan=False)
+        os.replace(tmp, out_path)
+    except BaseException:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def _join_option_values(argv: list[str], options: set[str]) -> list[str]:
+    """Turn each ``--name value`` of a known option into ``--name=value``,
+    so argparse takes a value starting with ``-`` (``-O2``) as the value."""
+    out: list[str] = []
+    i = 0
+    while i < len(argv):
+        if argv[i] in options and i + 1 < len(argv):
+            out.append(f"{argv[i]}={argv[i + 1]}")
+            i += 2
+        else:
+            out.append(argv[i])
+            i += 1
+    return out
