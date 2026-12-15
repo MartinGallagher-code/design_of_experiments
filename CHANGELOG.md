@@ -5,6 +5,67 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.16] — 2026-12-14
+
+Runner, record, status, next-batch, simulate, export-data and archive
+faults from the adversarial review (shared_tools ticket DOE-034).
+
+### Fixed
+
+- `next-batch` after a `--session` run read the session's design matrix but
+  wrote the base one, so the next phase handed out the same run IDs again
+  and existing results were matched to settings they were not measured at.
+  It now plans from both matrices (refusing a run ID they disagree on),
+  saves the merged matrix in both, and without `--session` its runner
+  writes into the directory it read (F26, F40).
+- The bash and Slurm runners put config values into the script unquoted: a
+  level, fixed-factor value, `out_directory`, test-script path or session
+  prefix holding `$(...)`, a backtick or a quote ran a command, was
+  changed, or broke the script, and a newline in `metadata.name` ended the
+  comment line. Every value is now shell-quoted, and comment and
+  `#SBATCH` lines are kept on one line. The Python runners write the test
+  script and output paths as Python literals, so a `"` in the project path
+  no longer breaks them (F27, F41).
+- `arg_style` `env`: a factor name with a `-` or `.` was exported as
+  `export BATCH-SIZE=...`, which bash refuses, so the factor never reached
+  the test script while the run still counted as done. Every runner now
+  exports the name with each non-alphanumeric character turned into `_`
+  (`BATCH_SIZE`), `parse_factors` and the `sh` scaffold read that name
+  (falling back to the old one), and two names that give the same variable
+  (`a-b` and `a_b`) are an error (F34, F43).
+- `parse_factors` (and so every scaffolded `test.py`) refused a
+  double-dash value starting with `-`, such as `-O2` (F44).
+- A run whose test script failed after writing part of `run_N.json` counted
+  as complete: the next runner invocation skipped it and `doe status` said
+  100%. Every runner now moves such a file to `run_N.json.failed`; `status`
+  counts an unreadable result file as pending and says so; `emit` writes its
+  file whole, through a temporary file renamed into place (F42).
+- The README quickstart ran a `--parallel` runner with `bash`. A Python
+  runner (`--format py`, `--parallel`) is now written to
+  `run_experiments.py` (`run_next_batch.py`) by default, and the README
+  runs it with `python3` (F45).
+- `doe record` on a run whose result file is corrupt said the config file
+  was invalid JSON. It now names the result file and offers to overwrite it
+  (F46).
+- `doe simulate` exited 0 when the function raised for some runs; it now
+  exits 1 naming them, after writing the others (F47).
+- `record`, `simulate` and `emit` accepted NaN and infinite responses and
+  wrote them as non-standard JSON, and `analyze` then printed all-`nan`
+  tables. `record` asks again, `simulate` and `emit` refuse them, and a
+  result file holding one is an error naming the file (F48).
+- `export-data` left a cell blank without a word when a result file lacked
+  the response; it now names those runs on stderr, as `analyze` does (F49).
+- The Python runners stopped with a traceback when the test script was
+  missing or not executable; they now count the run as failed and go on,
+  as the bash runner does (F50).
+- `doe archive` stored two `--extra` files with the same name under one
+  path, so extracting kept only the last; the second is now
+  `extras/2/<name>` (F51).
+- The missing-results advice told the user to run `doe generate` without
+  the design's `--seed`, which rebuilds the runs in another order; it now
+  gives the seed, or says to use the existing runner when the design has
+  none.
+
 ## [0.8.15] — 2026-12-14
 
 Mutation testing of the statistical core (shared_tools ticket DOE-032).

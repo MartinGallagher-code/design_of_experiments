@@ -889,7 +889,7 @@ echo "{\"throughput\": $THROUGHPUT, \"p99_latency\": $LATENCY}" > "$OUTFILE"
 | Style | How factors are passed | Best for |
 |---|---|---|
 | `double-dash` | `--factor_name value` | Most scripts/tools |
-| `env` | `export FACTOR_NAME=value` | Tools that read env vars |
+| `env` | `export FACTOR_NAME=value` (non-alphanumerics become `_`) | Tools that read env vars |
 | `positional` | `value1 value2 value3` | Simple scripts |
 
 #### Step 5: Execute

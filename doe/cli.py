@@ -11,6 +11,7 @@ from typing import NoReturn, TextIO, TypedDict, cast
 import csv
 import io
 import json
+import math
 import os
 import sys
 
@@ -115,6 +116,25 @@ def _merge_matrix(base: DesignMatrix, new: DesignMatrix) -> DesignMatrix:
         operation=base.operation,
         metadata={**base.metadata, "n_total_runs": len(merged_runs)},
     )
+
+
+def _union_matrix(first: DesignMatrix, second: DesignMatrix,
+                  first_dir: str, second_dir: str) -> DesignMatrix:
+    """Every run of *first* and *second*, refusing a run ID the two give
+    different settings: a result file could not say which it was measured at.
+    """
+    by_id = {r.run_id: r for r in first.runs}
+    for r in second.runs:
+        mine = by_id.get(r.run_id)
+        if mine is not None and mine.factor_values != r.factor_values:
+            raise CommandError(
+                f"run {r.run_id} has different settings in "
+                f"'{os.path.join(first_dir, _MATRIX_FILENAME)}' "
+                f"({mine.factor_values}) and "
+                f"'{os.path.join(second_dir, _MATRIX_FILENAME)}' "
+                f"({r.factor_values}); its result cannot be matched to one. "
+                f"Remove the wrong matrix (or pass --results-dir) and try again.")
+    return _merge_matrix(first, second)
 
 
 def _results_dir_for(cfg: DOEConfig) -> str:
@@ -223,7 +243,9 @@ def main() -> None:
     # --- generate ---
     gen = subparsers.add_parser("generate", help="Generate experiment design and runner script")
     gen.add_argument("--config", required=True, metavar="FILE", help="Input JSON config file")
-    gen.add_argument("--output", default="run_experiments.sh", help="Output script path (default: run_experiments.sh)")
+    gen.add_argument("--output", default=None,
+                     help="Output script path (default: run_experiments.sh, or "
+                          "run_experiments.py for a --format py or --parallel runner)")
     gen.add_argument("--format", choices=["sh", "py"], default="sh", help="Script format: sh (default) or py")
     gen.add_argument("--seed", type=int, default=None, help="Random seed for run order")
     gen.add_argument("--dry-run", action="store_true", help="Print design matrix without writing files")
@@ -614,7 +636,9 @@ def main() -> None:
                     default=None,
                     help="Override strategy from config")
     nb.add_argument("--batch-size", type=int, default=None, help="Override batch size from config")
-    nb.add_argument("--output", default="run_next_batch.sh", help="Output script path")
+    nb.add_argument("--output", default=None,
+                    help="Output script path (default: run_next_batch.sh, or "
+                         "run_next_batch.py with --format py)")
     nb.add_argument("--format", choices=["sh", "py"], default="sh", help="Script format")
     nb.add_argument("--seed", type=int, default=None, help="Random seed")
     # Accepted so existing scripts keep working, but hidden: next-batch always
@@ -685,6 +709,12 @@ def _dispatch(args: argparse.Namespace) -> None:
             _print_matrix(matrix, cfg)
         else:
             from doe.codegen import generate_script
+            if args.output is None:
+                # A Python runner gets a .py name, so the name says how to run it.
+                python_runner = args.executor != "slurm" and (
+                    args.parallel > 1 or args.format == "py")
+                args.output = ("run_experiments.py" if python_runner
+                               else "run_experiments.sh")
             slurm_options = {
                 "partition": args.slurm_partition,
                 "time": args.slurm_time,
@@ -938,6 +968,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             output_dir=args.results_dir,
             session_prefix=args.session,
             overwrite=args.overwrite,
+            fail_on_error=True,
         )
 
     elif args.command == "serve":
@@ -1030,6 +1061,14 @@ def _dispatch(args: argparse.Namespace) -> None:
         cfg = load_config(args.config)
         results_dir = _resolve_results_dir(cfg, args.results_dir)
         matrix = _load_or_generate(cfg, results_dir=results_dir)
+        # A session copy of the matrix can lag the base one, which holds the
+        # adaptive runs planned since: plan from both, so new runs get IDs
+        # no saved result already has (DOE-034 F26/F40).
+        base_dir = _results_dir_for(cfg)
+        same_dir = os.path.realpath(results_dir) == os.path.realpath(base_dir)
+        base_matrix = None if same_dir else _load_matrix(base_dir)
+        if base_matrix is not None:
+            matrix = _union_matrix(matrix, base_matrix, results_dir, base_dir)
         from doe.adaptive import plan_next_batch, AdaptiveConfig
         adaptive_cfg: AdaptiveConfig = (
             cfg.adaptive if isinstance(cfg.adaptive, AdaptiveConfig)
@@ -1062,12 +1101,22 @@ def _dispatch(args: argparse.Namespace) -> None:
             print(f"Completed {state.phase} phases with {state.total_runs} total runs.")
         else:
             from doe.codegen import generate_script
-            generate_script(new_matrix, cfg, args.output, format=args.format,
+            import dataclasses
+            # Without --session the runner writes where next-batch read the
+            # results (the latest session, or --results-dir), so the next
+            # next-batch, status and analyze all see the new runs.
+            if args.output is None:
+                args.output = f"run_next_batch.{args.format}"
+            runner_cfg = (cfg if args.session is not None
+                          else dataclasses.replace(cfg, out_directory=results_dir))
+            generate_script(new_matrix, runner_cfg, args.output, format=args.format,
                             session_prefix=args.session)
-            # Merge new runs into the saved matrix so analyze sees them
+            # Merge new runs into the saved matrix so analyze sees them: in
+            # the directory read and in the base one a new session copies.
             merged = _merge_matrix(matrix, new_matrix)
-            out_dir = args.results_dir or _results_dir_for(cfg)
-            _save_matrix(merged, out_dir)
+            _save_matrix(merged, results_dir)
+            if not same_dir:
+                _save_matrix(merged, base_dir)
             print(f"Phase {state.phase}: generated {len(new_matrix.runs)} new runs -> {args.output}")
             print(f"Design matrix updated: {len(merged.runs)} total runs")
 
@@ -1128,15 +1177,22 @@ def _print_no_results(cfg: DOEConfig, matrix: DesignMatrix,
         print()
         print(f"{n_done} of {n_runs} runs have results; the other {len(missing)} "
               "need to be completed first.")
+    # Regenerating rebuilds the run order from the seed: without the one the
+    # saved design was made with, results would land on the wrong runs.
+    seed = matrix.metadata.get("seed")
+    seed_arg = f" --seed {seed}" if seed is not None else ""
     print("To run the experiment:")
     if not cfg.test_script:
         print(f"  1. doe scaffold-test --config {config}   # creates test.py")
         print("  2. edit test.py and add it as test_script in your config")
-        print(f"  3. doe generate --config {config} --output {results_dir}/run.sh")
+        print(f"  3. doe generate --config {config}{seed_arg} --output {results_dir}/run.sh")
         print(f"  4. bash {results_dir}/run.sh")
     else:
-        print(f"  1. doe generate --config {config} --output {results_dir}/run.sh")
+        print(f"  1. doe generate --config {config}{seed_arg} --output {results_dir}/run.sh")
         print(f"  2. bash {results_dir}/run.sh")
+    if seed is None and n_done:
+        print("  (The saved design has no seed, so 'doe generate' would build a new "
+              "run order: run the runner script you already have instead.)")
     print()
     print("Or record results manually:")
     print(f"  doe record --config {config} --run {missing[0] if missing else 1}")
@@ -1229,7 +1285,6 @@ def _run_predict(args: argparse.Namespace) -> int:
     goes to stderr, so ``--json`` output is JSON alone.
     """
     import contextlib
-    import math
     import sys
     from doe.analysis import _coerce_response_value, _load_all_results
     from doe.predict import PredictError, Predictor, plan_points, render_json, render_text
@@ -1263,10 +1318,7 @@ def _run_predict(args: argparse.Namespace) -> int:
         for run in matrix.runs:
             value = _coerce_response_value(all_data.get(run.run_id, {}), response,
                                            run.run_id, results_dir)
-            if value is not None:
-                if not math.isfinite(value):
-                    raise PredictError(f"run {run.run_id}'s value for '{response}' is "
-                                       f"{value}, not a finite number")
+            if value is not None:  # a NaN / inf was refused by the loader
                 values[run.run_id] = value
         if not values:
             raise PredictError(f"no run in '{results_dir}' has a value for '{response}'")
@@ -1681,11 +1733,15 @@ def _record_single_run(run: ExperimentRun, matrix: DesignMatrix, cfg: DOEConfig,
 
     # Check for existing results
     if os.path.exists(result_path):
-        with open(result_path) as f:
-            existing = json.load(f)
-        print(f"Run {run.run_id} already has recorded results:")
-        for k, v in existing.items():
-            print(f"  {k} = {v}")
+        existing = _read_result_file(result_path)
+        if existing is None:
+            # A failed run's partial file: re-recording is the fix (F46).
+            print(f"Run {run.run_id}'s result file '{result_path}' is corrupt "
+                  f"(not a JSON object of responses).")
+        else:
+            print(f"Run {run.run_id} already has recorded results:")
+            for k, v in existing.items():
+                print(f"  {k} = {v}")
         answer = input("Overwrite? [y/N] ").strip().lower()
         if answer not in ("y", "yes"):
             print(f"Skipping run {run.run_id}.")
@@ -1705,15 +1761,31 @@ def _record_single_run(run: ExperimentRun, matrix: DesignMatrix, cfg: DOEConfig,
             raw = input(f"  Enter {resp.name}{unit_str}: ").strip()
             try:
                 value = float(raw)
-                results[resp.name] = value
-                break
             except ValueError:
                 print(f"    Invalid number: '{raw}'. Please enter a numeric value.")
+                continue
+            if not math.isfinite(value):
+                # NaN / inf is not JSON and wrecks every fit it enters (F48).
+                print(f"    '{raw}' is not a finite number. Please enter a numeric value.")
+                continue
+            results[resp.name] = value
+            break
 
     # Save
-    with open(result_path, "w") as f:
-        json.dump(results, f, indent=2)
+    from doe.runner import write_json_atomic
+    write_json_atomic(result_path, results)
     print(f"Saved -> {result_path}")
+
+
+def _read_result_file(path: str) -> dict[str, object] | None:
+    """The responses in result file *path*, or None when it cannot be read
+    as a JSON object (a run that failed while writing it)."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError):  # ValueError: not JSON, or not UTF-8
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _handle_status(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str) -> None:
@@ -1724,12 +1796,17 @@ def _handle_status(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str) -> No
     # Classify runs as completed or pending
     completed: list[ExperimentRun] = []
     pending: list[ExperimentRun] = []
+    corrupt: list[int] = []
     for run in matrix.runs:
         result_path = os.path.join(results_dir, f"run_{run.run_id}.json")
-        if os.path.exists(result_path):
-            completed.append(run)
-        else:
+        if not os.path.exists(result_path):
             pending.append(run)
+        elif _read_result_file(result_path) is None:
+            # A partial file from a failed run is not a result (F42).
+            pending.append(run)
+            corrupt.append(run.run_id)
+        else:
+            completed.append(run)
 
     n_done = len(completed)
     pct = int(n_done / total * 100) if total > 0 else 0
@@ -1747,6 +1824,10 @@ def _handle_status(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str) -> No
     bar = "#" * filled + "." * (bar_width - filled)
     print(f"Progress: {n_done}/{total} complete  [{bar}]  {pct}%")
     print()
+    if corrupt:
+        print(f"Warning: unreadable result files for runs {_format_run_ids(corrupt)} "
+              f"in '{results_dir}' (counted as pending): re-run or re-record them.",
+              file=sys.stderr)
 
     # Build a compact factor summary for a run (one line)
     def _compact_factors(run: ExperimentRun) -> str:
@@ -1911,6 +1992,14 @@ def _handle_export_data(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
                                f"Nothing to export.")
         print(f"Partial mode: exporting {n_done}/{len(matrix.runs)} completed runs "
               f"(missing: {_format_run_ids(missing_runs)})", file=sys.stderr)
+    # A result file without a response is reported as analyze does (F49).
+    for resp in cfg.responses:
+        lacking = [rid for rid, data in results_by_run.items()
+                   if data.get(resp.name) in (None, "")]
+        if lacking:
+            print(f"Warning: response '{resp.name}' missing in result files for "
+                  f"run IDs: {_format_run_ids(sorted(lacking))} (left blank).",
+                  file=sys.stderr)
 
     # Build rows
     buf = io.StringIO()
