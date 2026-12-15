@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import sys
 from typing import TYPE_CHECKING, Any, cast
 from .models import DOEConfig, Factor, ResponseVar, RunnerConfig
 
@@ -29,6 +30,8 @@ SUPPORTED_OPERATIONS = {
 }
 
 FACTOR_TYPES = ("continuous", "ordinal", "categorical")
+FACTOR_DTYPES = ("", "int", "float")
+FACTOR_ROLES = ("subplot", "whole_plot")
 
 ADAPTIVE_STRATEGIES = (
     "refine", "explore", "balanced", "model_guided", "bayesian", "multi_objective",
@@ -210,8 +213,14 @@ def _check_types(raw: dict[str, Any]) -> None:
             if key in item:
                 _need(isinstance(item[key], str), f"{where}'s '{key}'",
                       "a string", item[key])
+        # Derringer-Suich desirabilities and their weighted geometric mean
+        # lie in [0, 1] only with weights above 0 and low below high: a
+        # negative weight made D exceed 1 and recommended the worst setting
+        # (DOE-034 F30).
         if "weight" in item:
             _need(_is_number(item["weight"]), f"{where}'s 'weight'", "a number",
+                  item["weight"])
+            _need(item["weight"] > 0, f"{where}'s 'weight'", "a number above 0",
                   item["weight"])
         bounds = item.get("bounds")
         if bounds is not None:
@@ -219,6 +228,8 @@ def _check_types(raw: dict[str, Any]) -> None:
                   and all(_is_number(b) for b in bounds),
                   f"{where}'s 'bounds'", "a list of two numbers [low, high]",
                   bounds)
+            _need(bounds[0] < bounds[1], f"{where}'s 'bounds'",
+                  "[low, high] with low below high", bounds)
 
     settings = raw.get("settings", {})
     for key in ("operation", "test_script", "out_directory", "processed_directory"):
@@ -271,8 +282,8 @@ def _parse_factors(raw: list[Any]) -> list[Factor]:
                 type=_factor_type(name, item, levels),
                 description=item.get("description", ""),
                 unit=item.get("unit", ""),
-                dtype=item.get("dtype", ""),
-                role=item.get("role", "subplot"),
+                dtype=_factor_choice(name, item, "dtype", FACTOR_DTYPES, ""),
+                role=_factor_choice(name, item, "role", FACTOR_ROLES, "subplot"),
             ))
         elif isinstance(item, list):
             # legacy array format: ["name", "val1", "val2", ...]
@@ -286,7 +297,8 @@ def _parse_factors(raw: list[Any]) -> list[Factor]:
             print(
                 f"Warning: factor '{item[0]}' (list form) has numeric levels and "
                 f"is taken as categorical. Use the object form with "
-                f"\"type\": \"continuous\" for a numeric range."
+                f"\"type\": \"continuous\" for a numeric range.",
+                file=sys.stderr,
             )
         else:
             raise ValueError(f"Unexpected factor format: {item}")
@@ -318,7 +330,43 @@ def _factor_type(name: str, item: dict[str, Any], levels: list[Any]) -> str:
             + (f" (did you mean '{hint}'?)" if hint else "")
             + f". Choose from: {', '.join(FACTOR_TYPES)}."
         )
+    if ftype == "continuous":
+        # A continuous factor is a numeric range. Text levels used to be
+        # coded as if they were numbers, and optimize then recommended a
+        # coded value such as -1 for a factor whose settings are words
+        # (DOE-034 F28). Ordinal levels may be ordered labels.
+        try:
+            [float(lv) for lv in levels]
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"Factor '{name}' is continuous (a numeric range) but its "
+                f"levels {[str(lv) for lv in levels]} are not all numbers. "
+                f"Use \"type\": \"categorical\" (or \"ordinal\" for ordered "
+                f"labels), or give numeric levels."
+            ) from None
     return str(ftype)
+
+
+def _factor_choice(
+    name: str, item: dict[str, Any], key: str, allowed: tuple[str, ...],
+    default: str,
+) -> str:
+    """Return the factor's *key* (``dtype`` or ``role``), checked.
+
+    An unknown value used to be accepted silently: a ``dtype`` of
+    ``"integer"`` was taken as ``"float"``, and a ``role`` of ``"wholeplot"``
+    as a subplot (DOE-034 F29). Case and surrounding spaces are ignored, as
+    ``is_whole_number`` always ignored them for ``dtype``.
+    """
+    value = str(item.get(key, default))
+    if value.strip().lower() in allowed:
+        return value.strip().lower()
+    hint = _suggest(value.strip().lower(), tuple(a for a in allowed if a))
+    raise ValueError(
+        f"Factor '{name}' has unknown {key} '{value}'"
+        + (f" (did you mean '{hint}'?)" if hint else "")
+        + f". Choose from: {', '.join(a or chr(34) * 2 for a in allowed)}."
+    )
 
 
 def _suggest(key: str, known: tuple[str, ...]) -> str | None:
@@ -370,7 +418,7 @@ def _check_unknown_keys(raw: dict[str, Any], strict: bool) -> None:
             "config has unknown keys (--strict): " + "; ".join(problems)
         )
     for p in problems:
-        print(f"Warning: {p}; it is ignored.")
+        print(f"Warning: {p}; it is ignored.", file=sys.stderr)
 
 
 def _parse_fixed_factors(raw: dict[str, Any]) -> dict[str, str]:
@@ -664,7 +712,8 @@ def _validate_config(cfg: DOEConfig, strict: bool = True) -> None:
     if strict and cfg.test_script and not os.path.exists(cfg.test_script):
         print(
             f"Warning: test_script '{cfg.test_script}' does not exist. "
-            "The generated script may not run correctly."
+            "The generated script may not run correctly.",
+            file=sys.stderr,
         )
 
     overlap = sorted(set(f.name for f in cfg.factors) & set(cfg.fixed_factors))
@@ -673,5 +722,6 @@ def _validate_config(cfg: DOEConfig, strict: bool = True) -> None:
             f"Warning: name(s) appear in both 'factors' and 'fixed_factors': "
             f"{', '.join(overlap)}. The runner will pass each value twice and "
             f"the design's variation will be overridden by the fixed value. "
-            f"Remove from one section."
+            f"Remove from one section.",
+            file=sys.stderr,
         )

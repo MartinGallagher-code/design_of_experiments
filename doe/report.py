@@ -47,6 +47,7 @@ class _MixtureRecord(TypedDict):
     proportions: dict[str, float]
     predicted_value: float
     quality: str
+    not_estimable: list[str]   # terms the runs cannot estimate: no optimum then
 
 
 class _OptimizationBase(TypedDict):
@@ -388,7 +389,7 @@ def _run_optimization(
         model_label = "quadratic" if best_model is rsm_quad else "linear"
 
         # Factor importance
-        effects = _compute_main_effects(valid_runs, responses, matrix.factor_names)
+        effects = _compute_main_effects(valid_runs, responses, matrix.factor_names, cfg.factors)
         total_abs = sum(abs(e.main_effect) for e in effects) or 1.0
         importance = [(e.factor_name, e.main_effect, abs(e.main_effect) / total_abs * 100) for e in effects]
 
@@ -435,9 +436,16 @@ def _mixture_record(
         return {"fitted": False, "model_form": "", "saturated": False,
                 "r2": float("nan"), "adj_r2": float("nan"), "coefficients": [],
                 "settings": {}, "proportions": {}, "predicted_value": float("nan"),
-                "quality": ""}
+                "quality": "", "not_estimable": []}
     model, opt = found
     saturated = model.n_observations <= model.n_parameters
+    if opt is None:
+        # A term the runs cannot estimate leaves no optimum (DOE-034 F25).
+        return {"fitted": False, "model_form": model.model_form, "saturated": saturated,
+                "r2": model.r_squared, "adj_r2": model.adj_r_squared,
+                "coefficients": [], "settings": {}, "proportions": {},
+                "predicted_value": float("nan"), "quality": "",
+                "not_estimable": list(model.not_estimable)}
     return {
         "fitted": True,
         "model_form": model.model_form,
@@ -448,6 +456,7 @@ def _mixture_record(
         "settings": opt.settings,
         "proportions": dict(zip(model.component_names, opt.proportions)),
         "predicted_value": opt.predicted_value,
+        "not_estimable": [],
         "quality": "" if saturated else model_quality(
             model.r_squared,
             scheffe_lack_of_fit_p(model, valid_runs, responses, matrix.factor_names)),
@@ -456,6 +465,10 @@ def _mixture_record(
 
 def _mixture_optimization_html(mix: _MixtureRecord) -> str:
     """The Scheffé model and its simplex optimum, for a mixture response."""
+    if mix["not_estimable"]:
+        return (f'  <p class="muted">{html.escape(", ".join(mix["not_estimable"]))} '
+                'cannot be estimated from these runs (no run varies it on its own), '
+                'so there is no predicted optimum.</p>\n')
     if not mix["fitted"]:
         return ('  <p class="muted">No Scheff&eacute; model could be fitted to these '
                 'runs, so there is no predicted optimum.</p>\n')
@@ -759,7 +772,7 @@ def _build_results(
         for factor, levels in analysis.summary_stats.items():
             safe_factor = html.escape(factor)
             stat_rows = ""
-            for level, s in sorted(levels.items()):
+            for level, s in levels.items():  # lowest first, as analyze orders them
                 stat_rows += (
                     f"      <tr>"
                     f"<td class=\"mono\">{html.escape(str(level))}</td>"

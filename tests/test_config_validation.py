@@ -87,7 +87,7 @@ def test_unknown_key_warns_with_suggestion(tmp_path, capsys, section, key, value
     raw = _base()
     _misspell(section, key, value)(raw)
     cfg = _load(tmp_path, raw)
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert f"Warning: {expected}; it is ignored." in out
     # The misspelt key changed nothing: the defaults stand.
     assert cfg.operation == "full_factorial"
@@ -98,7 +98,7 @@ def test_no_suggestion_when_nothing_is_close(tmp_path, capsys):
     raw = _base()
     raw["settings"]["zzzz"] = 1
     _load(tmp_path, raw)
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert "unknown key 'zzzz' in settings; it is ignored." in out
     assert "did you mean" not in out
 
@@ -113,7 +113,7 @@ def test_strict_makes_unknown_keys_errors(tmp_path, capsys, section, key, value,
     with pytest.raises(ValueError, match=r"unknown keys \(--strict\)") as e:
         _load(tmp_path, raw, strict_keys=True)
     assert expected in str(e.value)
-    assert capsys.readouterr().out == ""
+    assert capsys.readouterr().err == ""
 
 
 def test_strict_reports_every_unknown_key(tmp_path):
@@ -145,7 +145,7 @@ def test_comment_and_free_form_keys_are_silent(tmp_path, capsys):
     raw["fixed_factors"] = {"stir": "200", "_note": "comment"}
     raw["constraints"] = []
     cfg = _load(tmp_path, raw, strict_keys=True)
-    assert capsys.readouterr().out == ""
+    assert capsys.readouterr().err == ""
     # A comment inside fixed_factors is not passed to the test script.
     assert cfg.fixed_factors == {"stir": "200"}
 
@@ -154,7 +154,7 @@ def test_factor_also_fixed_still_warns(tmp_path, capsys):
     raw = _base()
     raw["fixed_factors"] = {"temp": "15"}
     _load(tmp_path, raw)
-    assert "appear in both 'factors' and 'fixed_factors': temp" in capsys.readouterr().out
+    assert "appear in both 'factors' and 'fixed_factors': temp" in capsys.readouterr().err
 
 
 def test_legacy_forms_are_checked_without_labels(tmp_path, capsys):
@@ -163,7 +163,7 @@ def test_legacy_forms_are_checked_without_labels(tmp_path, capsys):
     raw["responses"].append("z")
     raw["static_settings"] = ["--x=1"]
     _load(tmp_path, raw, strict_keys=True)
-    assert capsys.readouterr().out == ""
+    assert capsys.readouterr().err == ""
 
 
 def test_config_must_be_an_object(tmp_path):
@@ -188,9 +188,11 @@ def test_cli_warns_without_strict(tmp_path, monkeypatch, capsys):
     raw["settings"]["operaton"] = "box_behnken"
     path = _write(tmp_path, raw)
     _run_cli(monkeypatch, ["info", "--config", path])
-    out = capsys.readouterr().out
-    assert "Warning: unknown key 'operaton' in settings (did you mean 'operation'?)" in out
-    assert "full_factorial" in out
+    captured = capsys.readouterr()
+    assert ("Warning: unknown key 'operaton' in settings (did you mean 'operation'?)"
+            in captured.err)
+    assert "Warning" not in captured.out
+    assert "full_factorial" in captured.out
 
 
 def test_cli_strict_errors(tmp_path, monkeypatch, capsys):
@@ -263,7 +265,7 @@ def test_legacy_list_with_numeric_levels_warns(tmp_path, capsys):
     raw["factors"].append(["speed", "1", "2"])
     cfg = _load(tmp_path, raw)
     assert cfg.factors[2].type == "categorical"
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert "Warning: factor 'speed' (list form) has numeric levels" in out
 
 
@@ -342,7 +344,7 @@ _TEMPLATES = sorted(
 def test_every_template_loads_with_no_warnings(name, capsys):
     path = pkg_files("doe").joinpath("use_cases", name, "config.json")
     load_config(str(path), strict=False, strict_keys=True)
-    assert capsys.readouterr().out == ""
+    assert capsys.readouterr().err == ""
 
 
 @pytest.mark.parametrize("name,minimised", [

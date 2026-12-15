@@ -7,8 +7,9 @@ response surface modeling, and multi-objective optimization.
 
 The project includes **220 worked use cases** spanning HPC, cloud
 infrastructure, networking, food science, agriculture, manufacturing, sports,
-and many more domains — each with a full configuration, simulated results, and
-analysis walkthrough. Browse them in
+and many more domains — each with a full configuration, a simulator
+(`sim.sh`) that produces results for it, and an analysis walkthrough;
+`01_reactor_optimization` also ships a set of simulated results. Browse them in
 [`doe/use_cases/`](https://github.com/MartinGallagher-code/design_of_experiments/tree/main/doe/use_cases).
 
 ## Installation

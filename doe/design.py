@@ -1195,10 +1195,13 @@ def _d_optimal_augment(
     max_run_id: int,
     max_block_id: int,
     seed: int | None = None,
+    mixture: bool = False,
 ) -> list[ExperimentRun]:
     """Pick *n_new* candidate rows that maximise det(X'X) for the pooled
     design. Existing rows are kept fixed; new rows come from a candidate
-    set of corner + midpoint level combinations.
+    set of corner + midpoint level combinations. For a *mixture* design
+    the candidates are blends (``_mixture_candidates``) and X is the
+    Scheffé model's (``mixture.scheffe_form`` for the pooled run count).
 
     Uses coordinate exchange: start from a random subset, then for each
     new row try every candidate and pick the one that gives the largest
@@ -1225,6 +1228,9 @@ def _d_optimal_augment(
                 pass
         enriched_levels.append(list(f.levels))
     candidates = list(itertools.product(*enriched_levels))
+    if mixture:
+        candidates = [tuple(_mixture_settings(cfg, shares).values())
+                      for shares in _mixture_candidates(len(cfg.factors))]
     # Only feasible candidates may be chosen, so the exchange draws its
     # replacements from inside the constraints.
     from .constraints import feasibility_check
@@ -1247,6 +1253,12 @@ def _d_optimal_augment(
 
     def score(extra_combos: list[tuple[str, ...]]) -> float:
         pooled = list(existing_runs) + runs_for(extra_combos)
+        if mixture:
+            from .mixture import scheffe_form, scheffe_row
+            form = scheffe_form(len(factor_names), len(pooled))
+            X = np.array([scheffe_row([float(r.factor_values[n]) for n in factor_names],
+                                      form) for r in pooled])
+            return float(np.linalg.det(X.T @ X))
         try:
             X, _ = _build_design_matrix(pooled, factor_names, cfg.factors,
                                           model_type="linear")
@@ -1397,6 +1409,36 @@ def _fold_level(factor: Factor, value: str) -> str:
         return value
 
 
+def _mixture_settings(cfg: DOEConfig, shares: list[float]) -> dict[str, str]:
+    """A blend of the mixture components, given as proportions adding to 1,
+    in the components' units: written as the mixture designs write their
+    runs (``_mixture_simplex_centroid``)."""
+    from .mixture import component_span
+    lows, spans = component_span(cfg.factors)
+    return {f.name: f"{lows[j] + shares[j] * spans[j]:.6g}"
+            for j, f in enumerate(cfg.factors)}
+
+
+def _mixture_axial_blends(q: int) -> list[list[float]]:
+    """The axial check blends of a *q*-component simplex: each halfway from
+    the centroid to a vertex, the component at (q + 1) / 2q and every other
+    at 1 / 2q (Cornell, Experiments with Mixtures, the augmented
+    simplex-centroid design)."""
+    return [[(q + 1) / (2 * q) if j == i else 1 / (2 * q) for j in range(q)]
+            for i in range(q)]
+
+
+def _mixture_candidates(q: int) -> list[list[float]]:
+    """The blends ``augment --type d_optimal`` chooses from for a mixture:
+    the simplex-centroid points (every vertex and the centroid of every
+    face) and the axial check blends."""
+    points = []
+    for r in range(1, q + 1):
+        for combo in itertools.combinations(range(q), r):
+            points.append([1.0 / r if j in combo else 0.0 for j in range(q)])
+    return points + _mixture_axial_blends(q)
+
+
 def augment_design(
     existing_matrix: DesignMatrix,
     cfg: DOEConfig,
@@ -1440,6 +1482,14 @@ def augment_design(
         For "d_optimal" the seed also picks the coordinate exchange's
         starting subset (a fixed start when no seed is given).
 
+    A mixture design (``mixture.is_mixture_operation``) is augmented on the
+    simplex, so every new run is a blend whose components add to 100%
+    (DOE-034 F17): a centre point is the overall centroid, the star points
+    are the axial check blends (each component at (q + 1) / 2q, the others
+    at 1 / 2q) plus centroid runs, and d_optimal chooses among the
+    simplex-centroid points and the axial blends by the Scheffé model.
+    fold_over has no meaning for a blend and raises ``ValueError``.
+
     Returns
     -------
     DesignMatrix with additional runs appended. ``metadata["warnings"]``
@@ -1474,6 +1524,17 @@ def augment_design(
     centre = {fname: _centre_setting(factor_map[fname]) for fname in factor_names}
     warnings: list[str] = []
     notes: list[str] = []
+    from .mixture import is_mixture_operation
+    mixture = is_mixture_operation(cfg.operation)
+    if mixture:
+        if augment_type == "fold_over":
+            raise ValueError(
+                "fold_over is not defined for a mixture design: mirroring a blend's "
+                "components does not give a blend (they would no longer add to "
+                "100%). Use center_points, star_points (axial check blends) or "
+                "d_optimal")
+        q = len(cfg.factors)
+        centre = _mixture_settings(cfg, [1.0 / q] * q)
 
     def add_run(vals: dict[str, str]) -> None:
         nonlocal max_run_id
@@ -1494,6 +1555,15 @@ def augment_design(
                 else:
                     new_vals[fname] = run.factor_values[fname]
             add_run(new_vals)
+
+    elif augment_type == "star_points" and mixture:
+        for shares in _mixture_axial_blends(len(cfg.factors)):
+            add_run(_mixture_settings(cfg, shares))
+        notes.append("mixture design: the star points are the axial check blends, "
+                     "halfway from the centroid to each vertex (--alpha and "
+                     "--out-of-range do not apply)")
+        for _ in range(n_center):
+            add_run(dict(centre))
 
     elif augment_type == "star_points":
         # Axial (star) points at coded ±alpha on the scale the fit codes
@@ -1563,7 +1633,7 @@ def augment_design(
         # override via cfg.lhs_samples (a "how many augmentation runs?" knob).
         n_new = cfg.lhs_samples if cfg.lhs_samples > 0 else max(4, len(cfg.factors) + 1)
         new_runs = _d_optimal_augment(existing_runs, cfg, n_new, max_run_id, max_block_id,
-                                      seed=seed)
+                                      seed=seed, mixture=mixture)
 
     else:
         raise ValueError(
@@ -1595,8 +1665,9 @@ def augment_design(
         run.run_id = first_id + offset
     new_runs = list(existing_runs) + added
 
-    if augment_type in ("star_points", "center_points") and _block_confounded_with_curvature(
-            new_runs, factor_names, cfg.factors):
+    if (not mixture and augment_type in ("star_points", "center_points")
+            and _block_confounded_with_curvature(
+                new_runs, factor_names, cfg.factors)):
         warnings.append(
             f"block {max_block_id + 1} is confounded with curvature: a quadratic "
             "fit cannot tell the new block's shift from the squared terms, so "

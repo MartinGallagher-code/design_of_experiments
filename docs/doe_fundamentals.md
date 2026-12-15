@@ -636,7 +636,7 @@ log_level             -64.5       45.2             4.7%
 
 **How to read this:**
 - **Effect:** How much the response changes when the factor goes from low to high. Positive = high level produces more. Negative = high level produces less.
-- **Std Error:** The standard error of the effect: the error standard deviation (from the ANOVA's error mean square, or Lenth's PSE in a saturated design) times √(1/n_low + 1/n_high). In a balanced two-level design every factor has the same number of runs at each level, so the Std Error is the same on every row. Smaller means more precise. A factor with three or more levels shows a dash: its "effect" is the range of its level means, which has no standard error.
+- **Std Error:** The standard error of the effect: the error standard deviation (from the ANOVA's error mean square, or Lenth's PSE in a saturated design) times √(1/n_low + 1/n_high). In a balanced two-level design every factor has the same number of runs at each level, so the Std Error is the same on every row, except in a split-plot design, where the whole-plot factor's comes from Whole-Plot Error and the others' from Subplot Error. The effect is the second level's mean minus the first's: numbers in numeric order, text levels in the order the config lists them. Smaller means more precise. A factor with three or more levels shows a dash: its "effect" is the range of its level means, which has no standard error.
 - **% Contribution:** How much of the total effect is attributable to this factor. Factors above ~80% cumulative are the "vital few."
 
 The % Contribution is the factor's |effect| divided by the sum of every factor's |effect|, times 100 (the interaction table does the same over the interactions). It ranks effects by size. It is not a share of the response's variance or of the ANOVA sums of squares, which grow with the square of an effect: a factor with twice another's effect has twice its % Contribution but four times its sum of squares.
@@ -663,7 +663,7 @@ Effect:    ████████████ ██████    ███�
 
 **The 80% rule:** Factors whose cumulative contribution reaches 80% are the "vital few" — focus your attention on these. The rest can usually be fixed at convenient values.
 
-> **The Pareto threshold is configurable** in this tool. If 80% is too aggressive for your application, adjust it.
+> **The Pareto threshold is 80%** on the command line and in reports. It can be changed only from Python, with the `pareto_threshold` argument of `doe.analysis.analyze()`; there is no CLI flag or config key for it.
 
 ### Interaction Effects
 
@@ -886,7 +886,7 @@ echo "{\"throughput\": $THROUGHPUT, \"p99_latency\": $LATENCY}" > "$OUTFILE"
 | Style | How factors are passed | Best for |
 |---|---|---|
 | `double-dash` | `--factor_name value` | Most scripts/tools |
-| `env` | `export FACTOR_NAME=value` | Tools that read env vars |
+| `env` | `export FACTOR_NAME=value` (non-alphanumerics become `_`) | Tools that read env vars |
 | `positional` | `value1 value2 value3` | Simple scripts |
 
 #### Step 5: Execute

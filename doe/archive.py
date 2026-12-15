@@ -45,11 +45,21 @@ def archive_session(
             raise FileNotFoundError(f"Config not found: '{config_path}'")
         files.append((f"config/{os.path.basename(config_path)}", config_path))
 
+    # Two extras with the same file name each get their own path:
+    # extras/<name>, then extras/2/<name>, extras/3/<name>, ... so every
+    # manifest entry can be restored (DOE-034 F51).
+    taken: dict[str, int] = {}
     for extra in extras or []:
         if not os.path.isfile(extra):
             print(f"Warning: skipping missing extra '{extra}'")
             continue
-        files.append((f"extras/{os.path.basename(extra)}", extra))
+        name = os.path.basename(extra)
+        n = taken.get(name, 0) + 1
+        taken[name] = n
+        arcname = f"extras/{name}" if n == 1 else f"extras/{n}/{name}"
+        if n > 1:
+            print(f"Note: a second extra named '{name}' is stored as '{arcname}'.")
+        files.append((arcname, extra))
 
     file_records = []
     for arcname, abspath in files:

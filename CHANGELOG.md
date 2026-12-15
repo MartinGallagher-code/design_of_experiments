@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.8.16] — 2026-12-14
+## [0.8.20] — 2026-12-15
 
 Design generation and aliasing faults found by the adversarial review
 (shared_tools ticket DOE-034, design slice).
@@ -54,6 +54,237 @@ Design generation and aliasing faults found by the adversarial review
   names (`temp = press*cat*dur`) and writes `I = temp*press*cat*dur`.
 - F38: G-efficiency of a rank-deficient design could pass 100% (300% for a
   one-run design); it is now 0, as D and A are.
+
+## [0.8.19] — 2026-12-15
+
+CLI and documentation fixes from the adversarial review (shared_tools
+ticket DOE-034).
+
+### Fixed
+
+- F28: a `continuous` factor whose levels are not all numbers is an error
+  that names the factor. It used to load, and `doe optimize` then
+  recommended a coded value such as `A = -1.0000` for a factor whose
+  settings are words. An `ordinal` factor may still have ordered labels.
+- F29: a factor's `dtype` must be `""`, `"int"` or `"float"`, and its
+  `role` `subplot` or `whole_plot`; anything else is an error with the
+  nearest allowed value. `"dtype": "integer"` used to be taken as `float`
+  without a word, giving a jobs count of 16.5.
+- F31: when the config's factors are not those of the saved
+  `design_matrix.json` (a factor renamed after `doe generate`), every
+  command stops with one `Error:` line naming both lists. `sensitivity`,
+  `optimize`, `report`, `next-batch` and `predict` ended in a `KeyError`
+  traceback, and `analyze` mixed the old and new names in its tables.
+- F32: `doe calibrate` checks its `--params`: a name the simulator does not
+  take or a parameter it needs and is not given, a name given twice, a bound
+  that is not a finite number and a start value outside its bounds are each
+  an `Error:` line, and a fit with no finite residuals is a failure. Wrong
+  names ended in a traceback, and NaN bounds reported NaN with status 0.
+- F33: config warnings (unknown key, missing `test_script`, a name in both
+  `factors` and `fixed_factors`, a numeric list-form factor) go to stderr,
+  so `doe export-data > data.csv` and `doe export-worksheet` print clean CSV.
+- F35: `doe power --alpha` must be between 0 and 1; 1.5 printed `nan` and
+  `inf`, and 0 a power of 0, both with status 0.
+- F36: `doe power` with some result files missing names the missing runs
+  and suggests `--partial`, instead of saying no results are available.
+- F37: `doe serve --port` outside 0-65535 is an `Error:` line, not an
+  `OverflowError` traceback.
+- F39: `doe generate --replicate-center` below 0 is an error, as
+  `settings.replicate_center` is; `doe init` given both `--template` and
+  `--factors` is an error instead of dropping the template.
+- `doe report` takes `--no-rsm` and `--cv-folds`, which the report
+  `doe analyze` writes already followed.
+- F54: the README's Quick Start runs the `--parallel` runner with
+  `python3`; `bash` failed on its Python code.
+- F56: use case 01's README gives the % contributions `doe analyze` prints
+  for its shipped results (yield temperature ~50%, purity catalyst ~56%,
+  cost temperature ~51%); it said purity's pressure (~47%) "followed" the
+  key driver at ~44%, and that cost's factors were equal.
+- F58: the README no longer says the `taguchi` operation gives S/N ratios,
+  and use case 302's README no longer says doe does an S/N analysis: doe
+  analyses a Taguchi array with main effects and ANOVA.
+- F60: `docs/doe_fundamentals.md` says the Pareto threshold can be changed
+  only from Python (`doe.analysis.analyze(pareto_threshold=...)`).
+- F61: `docs/user_guide.md` describes what `doe suggest` prints, and says
+  its settings sketch is not complete JSON.
+- F62: the README's link to a `ROADMAP.md` that never existed is gone, and
+  the README and `docs/index.md` say each use case ships a simulator, not
+  simulated results (only use case 01 does).
+
+## [0.8.18] — 2026-12-15
+
+The optimisation, response-surface and adaptive findings of the
+adversarial review (shared_tools ticket DOE-034).
+
+### Fixed
+
+- F17: `doe augment` on a mixture design writes blends whose components add
+  to 100%: `center_points` adds the overall centroid, `star_points` the
+  axial check blends (each component at (q + 1)/2q, the others at 1/2q)
+  and centroid runs, and `d_optimal` chooses among the simplex-centroid
+  points and the axial blends by the Scheffé model. `fold_over` is refused
+  for a mixture. Every type used to write runs that added to 0, 150, 200 or
+  300.
+- F18: `doe next-batch` on a mixture design proposes blends on the simplex
+  for every strategy (`refine`, `explore`, `balanced`, `model_guided` from
+  the Scheffé model, `bayesian` over the proportions); `multi_objective` is
+  refused for a mixture. Each strategy used to sample every component over
+  its own range, proposing (0, 0, 0) and blends adding to 294.
+- F19: `doe optimize --multi` searches no model grid when a response's
+  squared terms are known only in total (a two-level design with centre
+  points), and recommends the best observed run with a note, as the
+  single-response optimum refuses one. It used to recommend an interior
+  point placed by the arbitrary split of the curvature.
+- F20: `--steepest` holds a two-level categorical factor (and one whose
+  levels are not numbers) at its best level on every step, from step 0,
+  adds its effect once and leaves it out of the step size. It used to step
+  it as a coordinate, so the predictions grew by its coefficient times
+  coded values up to 3.8.
+- F21: the stationary point no longer inverts an eigenvalue that is zero to
+  rounding: the point is solved over the well-defined axes only, so a
+  rising ridge is located at the point of the ridge nearest the centre
+  (x1 = 5.156 in the review's case), not 10^13 coded units away with a
+  predicted value of -2·10^12.
+- F22: each step of the `--steepest` path is predicted at the settings it
+  prints (a whole-number factor's rounded value), so two steps with the
+  same settings no longer show predictions 7.5 apart.
+- F23: `doe optimize`'s `negligible curvature` and `Notable interactions`
+  judge a term against 2.5% of the response's observed range, not against
+  the fixed 0.1 and 0.3, so the verdicts no longer change with the
+  response's units.
+- F24: a ridge is a `stationary_ridge` when the stationary point along its
+  flat axis lies in the design region, and a `rising_ridge` (or
+  `falling_ridge`, for minima) when it lies outside, as Myers, Montgomery
+  and Anderson-Cook define them. A flat-topped maximum at the centre was
+  called a `rising_ridge`, and the minimum-type case `ridge`.
+- F25: a Scheffé term the runs cannot estimate (a component no run
+  contains) is reported as `not estimable` by `doe optimize`, `--multi`,
+  `doe analyze` and the HTML report, which recommend no blend from it; its
+  0 coefficient was printed as an estimate and the optimum put the
+  component at 0. The fit's parameter count is now its rank, so three runs
+  on one edge of a three-component simplex leave one residual degree of
+  freedom instead of being called saturated.
+- F30: a response's `weight` must be above 0 and its `bounds` low below
+  high. A negative weight gave a desirability D above 1 and recommended
+  the worst setting; reversed bounds gave D = 0 everywhere.
+- `doe optimize` says when the quadratic model cannot be fitted, and guards
+  only the fit: the curvature and interaction analysis after it used to
+  share one `except Exception: pass`.
+- `next-batch`'s `model_guided` strategy says when it falls back to
+  `refine` (its fit failed) or tops the batch up from `explore`.
+
+### Tests
+
+- `tests/test_optimize_review.py` has a test for each fix above, failing on
+  0.8.15. The test suite fails a test that leaves an `adaptive_state*.json`
+  in the directory it runs in, as it does one that leaves `results/`.
+
+## [0.8.17] — 2026-12-15
+
+Statistics and analysis fixes from the adversarial review (shared_tools
+ticket DOE-034).
+
+### Fixed
+
+- F0: in a split-plot design the main effects' Std Error and 95% CI come
+  from the ANOVA's error strata: the whole-plot factor's from Whole-Plot
+  Error on its df, every other factor's from Subplot Error. They used the
+  pooled within-level SD, which made the whole-plot CI far too narrow
+  (significant where the F test was not) and the subplot CIs too wide.
+- F1: the ordinal linear and quadratic trend F tests of a split-plot's
+  whole-plot factor use Whole-Plot Error, as its ANOVA row does, not
+  Subplot Error (which called trends in pure noise significant).
+- F2, F53: text levels of an ordinal or categorical factor go in the order
+  the config lists them, not alphabetically, in the main effects (a
+  two-level effect is the second level's mean minus the first's, so
+  `["low", "high"]` gives mean(high) - mean(low)), the interactions, the
+  ordinal trends (low < medium < high), the summary statistics and the
+  main-effects plot. Number levels stay in numeric order.
+- F3: achieved power counts the runs analysed, not the design's: with
+  `--partial` (or a response missing in some runs) it no longer reports
+  near-certain power for a level with two observations.
+- F4: cross-validation counts the model's parameters as the rank of its
+  design matrix, so a two-level 2^4 factorial's quadratic model (whose
+  squares are columns of ones) is cross-validated instead of skipped.
+- F5: a residual sum of squares below 1e-20 of the total is an exact fit's
+  rounding, not error: the ANOVA's Error (pooled, pure error and both
+  split-plot errors) is 0 with no F tests, and Model Adequacy reports no
+  Durbin-Watson, drift, normality or influence findings on it.
+- F6: power is 1 and the minimum detectable effect proportional to sigma
+  for a tiny but positive sigma, where scipy's non-central F gave NaN and
+  the MDE came out infinite.
+- F7, F59: `doe analyze --csv` also writes the ANOVA table
+  (`anova_<response>.csv`), the interaction effects, the ordinal trends
+  and Lenth's method, as the docs say it exports every analysis table.
+- F52: `doe compare` and `doe trend` pair replicated settings replicate by
+  replicate (in run-id order) instead of keeping only the last run at
+  each setting, so the means, the paired t test, Cohen's d and the drift
+  use every run.
+- F57: the `Predicted optimum ... at observed points` of `doe optimize`
+  (and `fit_rsm`'s predicted value) is the block-averaged prediction, as
+  every other prediction is, so it no longer differs from the surface
+  optimum's value at the same settings by one block shift.
+
+## [0.8.16] — 2026-12-14
+
+Runner, record, status, next-batch, simulate, export-data and archive
+faults from the adversarial review (shared_tools ticket DOE-034).
+
+### Fixed
+
+- `next-batch` after a `--session` run read the session's design matrix but
+  wrote the base one, so the next phase handed out the same run IDs again
+  and existing results were matched to settings they were not measured at.
+  It now plans from both matrices (refusing a run ID they disagree on),
+  saves the merged matrix in both, and without `--session` its runner
+  writes into the directory it read (F26, F40).
+- The bash and Slurm runners put config values into the script unquoted: a
+  level, fixed-factor value, `out_directory`, test-script path or session
+  prefix holding `$(...)`, a backtick or a quote ran a command, was
+  changed, or broke the script, and a newline in `metadata.name` ended the
+  comment line. Every value is now shell-quoted, and comment and
+  `#SBATCH` lines are kept on one line. The Python runners write the test
+  script and output paths as Python literals, so a `"` in the project path
+  no longer breaks them (F27, F41).
+- `arg_style` `env`: a factor name with a `-` or `.` was exported as
+  `export BATCH-SIZE=...`, which bash refuses, so the factor never reached
+  the test script while the run still counted as done. Every runner now
+  exports the name with each non-alphanumeric character turned into `_`
+  (`BATCH_SIZE`), `parse_factors` and the `sh` scaffold read that name
+  (falling back to the old one), and two names that give the same variable
+  (`a-b` and `a_b`) are an error (F34, F43).
+- `parse_factors` (and so every scaffolded `test.py`) refused a
+  double-dash value starting with `-`, such as `-O2` (F44).
+- A run whose test script failed after writing part of `run_N.json` counted
+  as complete: the next runner invocation skipped it and `doe status` said
+  100%. Every runner now moves such a file to `run_N.json.failed`; `status`
+  counts an unreadable result file as pending and says so; `emit` writes its
+  file whole, through a temporary file renamed into place (F42).
+- The README quickstart ran a `--parallel` runner with `bash`. A Python
+  runner (`--format py`, `--parallel`) is now written to
+  `run_experiments.py` (`run_next_batch.py`) by default, and the README
+  runs it with `python3` (F45).
+- `doe record` on a run whose result file is corrupt said the config file
+  was invalid JSON. It now names the result file and offers to overwrite it
+  (F46).
+- `doe simulate` exited 0 when the function raised for some runs; it now
+  exits 1 naming them, after writing the others (F47).
+- `record`, `simulate` and `emit` accepted NaN and infinite responses and
+  wrote them as non-standard JSON, and `analyze` then printed all-`nan`
+  tables. `record` asks again, `simulate` and `emit` refuse them, and a
+  result file holding one is an error naming the file (F48).
+- `export-data` left a cell blank without a word when a result file lacked
+  the response; it now names those runs on stderr, as `analyze` does (F49).
+- The Python runners stopped with a traceback when the test script was
+  missing or not executable; they now count the run as failed and go on,
+  as the bash runner does (F50).
+- `doe archive` stored two `--extra` files with the same name under one
+  path, so extracting kept only the last; the second is now
+  `extras/2/<name>` (F51).
+- The missing-results advice told the user to run `doe generate` without
+  the design's `--seed`, which rebuilds the runs in another order; it now
+  gives the seed, or says to use the existing runner when the design has
+  none.
 
 ## [0.8.15] — 2026-12-14
 

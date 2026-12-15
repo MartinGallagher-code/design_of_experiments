@@ -545,10 +545,33 @@ def test_effect_se_from_anova_without_scipy_and_three_levels(tmp_path, monkeypat
     assert by["C"].ci_low == 0.0 and by["C"].ci_high == 0.0
 
 
-def test_split_plot_keeps_within_level_se():
+def test_split_plot_effects_use_their_own_error_stratum():
+    # DOE-034 F0: the whole-plot factor H against Whole-Plot Error (MS 4 on
+    # 2 df), the subplot factor S against Subplot Error (MS 0.25 on 4 df).
+    from scipy.stats import t as t_dist
+
+    from doe.analysis import _effect_errors_from_anova
+    h = EffectResult("H", 2.0, 0.7, 50.0)
+    s_ = EffectResult("S", 1.0, 0.7, 50.0)
+    table = AnovaTable(
+        rows=[AnovaRow("H (whole-plot)", 1, 8.0, 8.0),
+              AnovaRow("Whole-Plot Error", 2, 8.0, 4.0)],
+        error_row=AnovaRow("Subplot Error", 4, 1.0, 0.25),
+        error_method="split_plot")
+    two = {"0": {"n": 2}, "1": {"n": 2}}
+    _effect_errors_from_anova([h, s_], {"H": two, "S": two}, table)
+    assert h.std_error == pytest.approx(2.0)  # sqrt(4 * (1/2 + 1/2))
+    assert h.ci_high == pytest.approx(2.0 + t_dist.ppf(0.975, 2) * 2.0)
+    assert s_.std_error == pytest.approx(0.5)  # sqrt(0.25 * (1/2 + 1/2))
+    assert s_.ci_high == pytest.approx(1.0 + t_dist.ppf(0.975, 4) * 0.5)
+
+
+def test_split_plot_without_whole_plot_error_keeps_within_level_se():
     from doe.analysis import _effect_errors_from_anova
     e = EffectResult("A", 2.0, 0.7, 100.0)
-    table = AnovaTable(rows=[], error_row=AnovaRow("Subplot Error", 4, 1.0, 0.25),
+    table = AnovaTable(rows=[AnovaRow("A (whole-plot)", 1, 8.0, 8.0),
+                             AnovaRow("Whole-Plot Error", 0, 0.0, 0.0)],
+                       error_row=AnovaRow("Subplot Error", 4, 1.0, 0.25),
                        error_method="split_plot")
     _effect_errors_from_anova([e], {"A": {"0": {"n": 2}, "1": {"n": 2}}}, table)
     assert e.std_error == 0.7

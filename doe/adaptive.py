@@ -167,10 +167,23 @@ def plan_next_batch(
     from .constraints import feasibility_check
     feasible = feasibility_check(list(cfg.constraints or []), cfg.fixed_factors)
 
+    from .mixture import is_mixture_operation
+    mixture = is_mixture_operation(cfg.operation)
+    if mixture and adaptive_cfg.strategy == "multi_objective":
+        raise ValueError(
+            "the multi_objective strategy is not available for a mixture design: "
+            "it searches the box of the components' ranges, where almost no point "
+            "is a blend. Use refine, explore, balanced, model_guided or bayesian, "
+            "which propose blends on the simplex")
+
     def propose(
         n: int, first_id: int, attempt_seed: int | None,
     ) -> list[ExperimentRun]:
         """``n`` runs from the chosen strategy, numbered after ``first_id``."""
+        if mixture:
+            return _mixture_batch(
+                adaptive_cfg.strategy, valid_runs, responses, resp, cfg, n, rng,
+                first_id, feasible, attempt_seed)
         if adaptive_cfg.strategy == "refine":
             return _refine_strategy(
                 valid_runs, responses, cfg, matrix, n, rng, first_id,
@@ -782,40 +795,56 @@ class _FactorEncoder:
         constant-liar fantasising. Same logic as :func:`doe.bo.propose_batch`
         but on the mixed candidate space — categorical levels are
         sampled discretely each iteration, numerics uniformly in [-1, 1]."""
-        from .bo import expected_improvement, fit_gp, predict
-        rng = np.random.default_rng(seed)
-        chosen: list[np.ndarray] = []
-        if direction == "minimize":
-            best_norm = float(np.min(gp.y_train))
+        return _propose_ei_batch(gp, batch_size, self.sample_candidate_set,
+                                 direction, n_candidates, seed)
+
+
+def _propose_ei_batch(
+    gp: GPModel,
+    batch_size: int,
+    sample: Callable[[int, np.random.Generator], np.ndarray],
+    direction: str = "maximize",
+    n_candidates: int = 2000,
+    seed: int | None = None,
+) -> np.ndarray:
+    """A batch picked by expected improvement over the candidates *sample*
+    draws (``sample(n, rng)``, one candidate per row), with constant-liar
+    fantasising: each pick is added to the GP at the best value so far
+    before the next is chosen."""
+    from .bo import expected_improvement, fit_gp, predict
+    rng = np.random.default_rng(seed)
+    chosen: list[np.ndarray] = []
+    if direction == "minimize":
+        best_norm = float(np.min(gp.y_train))
+    else:
+        best_norm = float(np.max(gp.y_train))
+    best_orig = best_norm * gp.y_std + gp.y_mean
+
+    current_gp = gp
+    for _ in range(batch_size):
+        candidates = sample(n_candidates, rng)
+        ei = expected_improvement(
+            current_gp, candidates, best_orig, direction=direction,
+        )
+        for c in chosen:
+            dists = np.linalg.norm(candidates - c, axis=1)
+            ei = ei * (1.0 - np.exp(-(dists ** 2) / 0.04))
+        if not np.any(ei > 0):
+            _, var = predict(current_gp, candidates)
+            idx = int(np.argmax(var))
         else:
-            best_norm = float(np.max(gp.y_train))
-        best_orig = best_norm * gp.y_std + gp.y_mean
+            idx = int(np.argmax(ei))
+        chosen.append(candidates[idx].copy())
 
-        current_gp = gp
-        for _ in range(batch_size):
-            candidates = self.sample_candidate_set(n_candidates, rng)
-            ei = expected_improvement(
-                current_gp, candidates, best_orig, direction=direction,
-            )
-            for c in chosen:
-                dists = np.linalg.norm(candidates - c, axis=1)
-                ei = ei * (1.0 - np.exp(-(dists ** 2) / 0.04))
-            if not np.any(ei > 0):
-                _, var = predict(current_gp, candidates)
-                idx = int(np.argmax(var))
-            else:
-                idx = int(np.argmax(ei))
-            chosen.append(candidates[idx].copy())
+        X_new = np.vstack([current_gp.X_train, candidates[idx][None, :]])
+        y_new_norm = np.append(current_gp.y_train, best_norm)
+        y_new = y_new_norm * current_gp.y_std + current_gp.y_mean
+        try:
+            current_gp = fit_gp(X_new, y_new, seed=seed)
+        except Exception:
+            pass
 
-            X_new = np.vstack([current_gp.X_train, candidates[idx][None, :]])
-            y_new_norm = np.append(current_gp.y_train, best_norm)
-            y_new = y_new_norm * current_gp.y_std + current_gp.y_mean
-            try:
-                current_gp = fit_gp(X_new, y_new, seed=seed)
-            except Exception:
-                pass
-
-        return np.vstack(chosen)
+    return np.vstack(chosen)
 
 
 def _build_factor_encoder(
@@ -862,8 +891,10 @@ def _model_guided_strategy(
     try:
         model = fit_rsm(valid_runs, responses, factor_names, cfg.factors,
                         model_type=model_type)
-    except Exception:
-        # Fall back to refine if the fit fails outright.
+    except Exception as exc:
+        # Fall back to refine if the fit fails outright, and say so.
+        print(f"Note: model_guided could not fit a {model_type} model ({exc}); "
+              "these runs come from the refine strategy instead.")
         return _refine_strategy(
             valid_runs, responses, cfg, matrix, batch_size, rng, start_run_id,
             direction=resp.optimize,
@@ -946,6 +977,9 @@ def _model_guided_strategy(
 
     # If we still don't have a full batch (e.g. on tiny designs), pad with
     # explore-style runs.
+    if len(opt_runs) < batch_size:
+        print(f"Note: model_guided found {len(opt_runs)} of {batch_size} run(s) "
+              "from its model; the rest come from the explore strategy.")
     while len(opt_runs) < batch_size:
         max_id = max((r.run_id for r in opt_runs), default=start_run_id)
         opt_runs.extend(_explore_strategy(
@@ -1182,6 +1216,153 @@ def _explore_strategy(
         existing_arr = np.vstack([existing_arr, best_candidate])
 
     return runs
+
+
+# How far refine moves from the best blend for a mixture: up to this share
+# of the way to a random blend, as the box version draws within a quarter of
+# each factor's range.
+_MIXTURE_REFINE_STEP = 0.25
+
+
+def _mixture_batch(
+    strategy: str,
+    valid_runs: list[ExperimentRun],
+    responses: dict[int, float],
+    resp: ResponseVar,
+    cfg: DOEConfig,
+    batch_size: int,
+    rng: np.random.Generator,
+    start_run_id: int,
+    feasible: Callable[[Mapping[str, str]], bool] | None,
+    seed: int | None,
+) -> list[ExperimentRun]:
+    """The next batch for a mixture design: every run a blend on the
+    simplex (each component >= 0, the proportions adding to 1), written in
+    the components' units as the design writes its runs (DOE-034 F18).
+
+    - ``refine``: blends drawn up to ``_MIXTURE_REFINE_STEP`` of the way
+      from the best observed blend towards a uniformly random blend;
+    - ``explore``: of uniformly random blends, the one farthest from the
+      blends run so far, one at a time;
+    - ``balanced``: half of each;
+    - ``model_guided``: the Scheffé model's optimum on the simplex
+      (``doe optimize``'s), then the blends where its prediction variance is
+      highest;
+    - ``bayesian``: a Gaussian process over the proportions and expected
+      improvement over random blends.
+
+    Each strategy that cannot use its model says so and explores instead.
+    """
+    from .design import _mixture_settings
+    from .mixture import proportions
+    names = [f.name for f in cfg.factors]
+    q = len(names)
+    known = np.array([proportions([float(r.factor_values[n]) for n in names], cfg.factors)
+                      for r in valid_runs])
+
+    def run(run_id: int, shares: np.ndarray) -> ExperimentRun:
+        return ExperimentRun(run_id=run_id, block_id=1,
+                             factor_values=_mixture_settings(cfg, list(shares)))
+
+    def explore(n: int, first_id: int) -> list[ExperimentRun]:
+        out = []
+        points = known
+        for i in range(n):
+            candidates = rng.dirichlet(np.ones(q), size=max(100, n * 20))
+            dists = np.min(np.linalg.norm(
+                candidates[:, None, :] - points[None, :, :], axis=2), axis=1)
+            order = np.argsort(-dists)
+            pick = int(order[0])
+            if feasible is not None:
+                pick = next((int(j) for j in order
+                             if feasible(_mixture_settings(cfg, list(candidates[j])))),
+                            pick)
+            out.append(run(first_id + i + 1, candidates[pick]))
+            points = np.vstack([points, candidates[pick]])
+        return out
+
+    def refine(n: int, first_id: int) -> list[ExperimentRun]:
+        centres = list(range(len(valid_runs)))
+        if feasible is not None:
+            centres = [i for i in centres if feasible(valid_runs[i].factor_values)] or centres
+        pick = min if resp.optimize == "minimize" else max
+        best = known[pick(centres, key=lambda i: responses[valid_runs[i].run_id])]
+        out = []
+        for i in range(n):
+            for _draw in range(_REDRAWS):
+                step = rng.uniform(0.0, _MIXTURE_REFINE_STEP)
+                shares = (1.0 - step) * best + step * rng.dirichlet(np.ones(q))
+                if feasible is None or feasible(_mixture_settings(cfg, list(shares))):
+                    break
+            out.append(run(first_id + i + 1, shares))
+        return out
+
+    if strategy == "refine":
+        return refine(batch_size, start_run_id)
+    if strategy == "explore":
+        return explore(batch_size, start_run_id)
+    if strategy == "model_guided":
+        return _mixture_model_guided(valid_runs, responses, resp, cfg, batch_size,
+                                     rng, start_run_id, known, run, explore)
+    if strategy == "bayesian":
+        from .bo import fit_gp
+        y = np.array([responses[r.run_id] for r in valid_runs], dtype=float)
+        try:
+            gp = fit_gp(known, y, seed=seed)
+            chosen = _propose_ei_batch(
+                gp, batch_size, lambda n, g: g.dirichlet(np.ones(q), size=n),
+                direction=resp.optimize, seed=seed)
+        except Exception as exc:
+            print(f"Note: bayesian could not fit its Gaussian process ({exc}); "
+                  "these runs come from the explore strategy instead.")
+            return explore(batch_size, start_run_id)
+        return [run(start_run_id + i + 1, shares) for i, shares in enumerate(chosen)]
+    # balanced
+    refine_n = max(1, batch_size // 2)
+    runs = refine(refine_n, start_run_id)
+    return runs + explore(max(1, batch_size - refine_n), start_run_id + len(runs))
+
+
+def _mixture_model_guided(
+    valid_runs: list[ExperimentRun],
+    responses: dict[int, float],
+    resp: ResponseVar,
+    cfg: DOEConfig,
+    batch_size: int,
+    rng: np.random.Generator,
+    start_run_id: int,
+    known: np.ndarray,
+    run: Callable[[int, np.ndarray], ExperimentRun],
+    explore: Callable[[int, int], list[ExperimentRun]],
+) -> list[ExperimentRun]:
+    """``model_guided`` for a mixture: the Scheffé model's optimum on the
+    simplex, then the random blends with the largest prediction variance
+    ``x'(X'X)^-1 x`` under that model, at least 0.2 apart."""
+    from .mixture import fit_scheffe, optimize_on_simplex, scheffe_form, scheffe_row
+    names = [f.name for f in cfg.factors]
+    model = fit_scheffe(valid_runs, responses, names, response_name=resp.name,
+                        model_form=scheffe_form(len(names), len(valid_runs)))
+    if model is None or model.not_estimable:
+        print("Note: model_guided has no Scheffé model that estimates every term "
+              "from these runs; these runs come from the explore strategy instead.")
+        return explore(batch_size, start_run_id)
+    opt = optimize_on_simplex(model, cfg.factors, resp.optimize)
+    runs = [run(start_run_id + 1, np.array(opt.proportions))]
+    X = np.array([scheffe_row(list(p), model.model_form) for p in known])
+    inverse = np.linalg.pinv(X.T @ X)
+    candidates = rng.dirichlet(np.ones(len(names)), size=max(200, batch_size * 50))
+    rows = np.array([scheffe_row(list(c), model.model_form) for c in candidates])
+    variance = np.einsum("ij,jk,ik->i", rows, inverse, rows)
+    chosen = [np.array(opt.proportions)]
+    for idx in np.argsort(-variance):
+        if len(runs) >= batch_size:
+            break
+        if all(np.linalg.norm(candidates[idx] - c) > 0.2 for c in chosen):
+            chosen.append(candidates[idx])
+            runs.append(run(start_run_id + len(runs) + 1, candidates[idx]))
+    if len(runs) < batch_size:
+        runs += explore(batch_size - len(runs), start_run_id + len(runs))
+    return runs[:batch_size]
 
 
 def _state_filename(state_name: str | None) -> str:

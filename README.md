@@ -10,7 +10,7 @@
 
 A Python CLI tool that automates the creation and analysis of experimental designs. It generates reproducible design matrices, creates executable runner scripts, and analyzes results using classical DOE techniques including ANOVA, response surface modeling, and multi-objective optimization.
 
-The project includes **220 worked use cases** spanning HPC, cloud infrastructure, networking, food science, agriculture, manufacturing, sports, and many more domains — each with a full configuration, simulated results, and analysis walkthrough. Browse them in [`doe/use_cases/`](https://github.com/MartinGallagher-code/design_of_experiments/tree/main/doe/use_cases).
+The project includes **220 worked use cases** spanning HPC, cloud infrastructure, networking, food science, agriculture, manufacturing, sports, and many more domains — each with a full configuration, a simulator (`sim.sh`) that produces results for it, and an analysis walkthrough; `01_reactor_optimization` also ships a set of simulated results. Browse them in [`doe/use_cases/`](https://github.com/MartinGallagher-code/design_of_experiments/tree/main/doe/use_cases).
 
 ## Installation
 
@@ -56,8 +56,9 @@ doe init --factors 3 --budget 30 --goal response_surface --with-test
 # 3. Generate the runner script (with optional sessions + parallelism).
 doe generate --config config.json --session baseline --parallel 4
 
-# 4. Run the experiments.
-bash run_experiments.sh
+# 4. Run the experiments (a --parallel runner is a Python script;
+#    `doe generate` prints the command that runs it).
+python3 run_experiments.py
 
 # 5. Analyse — produces a console report plus self-contained HTML.
 doe analyze --config config.json
@@ -115,7 +116,6 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 **Advanced**:
 - **[Adaptive strategies](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/docs/strategies.md)** — when to pick `refine` / `bayesian` / `multi_objective` etc.
 - **[Release process](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/docs/RELEASE.md)** — how to cut a release.
-- **[Project roadmap](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/ROADMAP.md)** — planned features and vision.
 
 ## Features
 
@@ -142,7 +142,7 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 - **ANOVA**: sequential sums of squares that add up for any design; five error paths chosen automatically (pooled / replicates with lack of fit / Lenth's method for saturated designs / split-plot two-error / blocked).
 - **Main effects**, two-factor interactions, ordinal trend decomposition (linear + quadratic for >2-level factors).
 - **Model adequacy**: PRESS / predicted R², Shapiro-Wilk normality, Durbin-Watson, run-order drift, leverage and Cook's distance with the `F(0.5, p, n-p)` cutoff.
-- **Stationary point** classification from Hessian eigenvalues — maximum / minimum / saddle / ridge / rising_ridge with the indeterminate axis surfaced.
+- **Stationary point** classification from Hessian eigenvalues — maximum / minimum / saddle / stationary_ridge / rising_ridge / falling_ridge with the indeterminate axis surfaced.
 - **Achieved power** from the actual residual MS — per-factor power and minimum detectable effect.
 - **Cross-validation**: k-fold predicted-vs-actual with RMSE / MAE / R²<sub>cv</sub>.
 - **Alias structure** for fractional-factorial / Plackett-Burman.
@@ -248,8 +248,8 @@ If omitted, defaults to a single response named `"response"`.
 | `optimize` | No | `maximize` (default) or `minimize` |
 | `unit` | No | Unit of measurement |
 | `description` | No | Human-readable description |
-| `weight` | No | Weight for multi-objective optimization (default: 1.0) |
-| `bounds` | No | `[low, high]` bounds for desirability function |
+| `weight` | No | Weight for multi-objective optimization, above 0 (default: 1.0) |
+| `bounds` | No | `[low, high]` bounds for desirability function, low below high |
 
 #### `runner` (optional)
 | Field | Default | Description |
@@ -279,7 +279,7 @@ If omitted, defaults to a single response named `"response"`.
 | `central_composite` | Response surface methodology (CCD) | Exactly 2 numeric levels per factor |
 | `box_behnken` | 3-level response surface design | At least 3 factors, exactly 2 numeric levels each |
 | `definitive_screening` | Modern 3-level screening design (Jones-Nachtsheim) built from a conference matrix: 2k+1 runs for an even k, 2k+3 for an odd k; main effects orthogonal to each other and to squares and 2FIs. A categorical factor has no middle, so it is kept at its two levels, and the centre run becomes two (one more run) | At least 3 factors, exactly 2 numeric levels each |
-| `taguchi` | Orthogonal array design with S/N ratios | Any factor types |
+| `taguchi` | Orthogonal array design, analysed like any other design (main effects, ANOVA); doe does not compute Taguchi signal-to-noise ratios | Any factor types |
 | `d_optimal` | Algorithmically optimized design (Fedorov exchange) | Any factor types; set `lhs_samples` for desired run count |
 | `mixture_simplex_lattice` | Simplex-lattice for mixture/formulation experiments | Components that sum to 1 |
 | `mixture_simplex_centroid` | Simplex-centroid for mixture/formulation experiments | Components that sum to 1 |
@@ -322,7 +322,7 @@ Computes main effects, interaction effects, ANOVA table, and generates plots inc
 | `--config` | Path to JSON config file (required) |
 | `--results-dir` | Override `out_directory` from config; `report.html` is then written there, beside the results |
 | `--no-plots` | Skip generating plot images |
-| `--csv` | Export results to CSV files in the specified directory |
+| `--csv` | Export every analysis table (main effects, ANOVA, interactions, summary statistics, ordinal trends, Lenth's method, model adequacy, achieved power, cross-validation, stationary point, alias structure) to CSV files in the specified directory |
 | `--partial` | Analyze only completed runs, skip missing results |
 
 ### `info` — Display design summary
@@ -460,9 +460,9 @@ Example output (`run_1.json`):
 The `analyze` command computes:
 
 - **ANOVA table**: Sequential (Type I) sums of squares from a least-squares fit, which add up to the total for any design, with F-tests and p-values for each factor, interaction and (for factors run at 3+ numeric levels) quadratic term. With replicates, the residual splits into lack of fit and pure error. A saturated design (no residual df) gets no F tests: its effects are judged by Lenth's pseudo-standard-error, margin of error and simultaneous margin on the effects. Terms aliased with earlier ones are named, not tested.
-- **Main effects**: For 2-level factors, `mean(high) - mean(low)`. For >2 levels, `max(means) - min(means)`.
-- **Interaction effects**: Two-factor interactions for all pairs of 2-level factors.
-- **Confidence intervals**: each 2-level effect's standard error and 95% CI, from the ANOVA's error estimate, using the t-distribution.
+- **Main effects**: For 2-level factors, `mean(high) - mean(low)`, where "low" is the first level and "high" the second: numbers in numeric order, text levels in the order the config lists them (`["low", "high"]` gives mean(high) - mean(low)). For >2 levels, `max(means) - min(means)`.
+- **Interaction effects**: Two-factor interactions for all pairs of 2-level factors, with the levels in the same order.
+- **Confidence intervals**: each 2-level effect's standard error and 95% CI, from the ANOVA's error estimate, using the t-distribution. In a split-plot design the whole-plot factor's comes from Whole-Plot Error, every other factor's from Subplot Error.
 - **Summary statistics**: Per-factor, per-level: count, mean, std, min, max.
 - **Model diagnostics**: Residuals vs fitted, normal probability plot of residuals, residuals vs run order, predicted vs actual. Includes PRESS statistic and predicted R².
 - **Pareto chart**: Horizontal bar chart of effect magnitudes with cumulative contribution line.
