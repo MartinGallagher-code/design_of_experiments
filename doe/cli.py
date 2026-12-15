@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 from importlib.abc import Traversable
-from typing import NoReturn, TextIO, TypedDict, cast
+from typing import TYPE_CHECKING, Any, NoReturn, TextIO, TypedDict, cast
 import csv
 import io
 import json
@@ -27,8 +27,12 @@ from doe.models import (
     DOEConfig,
     ExperimentRun,
     LenthAnalysis,
+    SignalToNoise,
     TrendReport,
 )
+
+if TYPE_CHECKING:  # pragma: no cover
+    from doe.suggest import Suggestion
 
 
 _MATRIX_FILENAME = "design_matrix.json"
@@ -927,26 +931,17 @@ def _dispatch(args: argparse.Namespace) -> None:
         for note in recommendation.notes:
             print(f"  Note: {note}")
         print()
-        print("  Sketch this into your config:")
-        snippet = (
-            '    "settings": {\n'
-            f'      "operation": "{recommendation.operation}",\n'
-        )
-        if recommendation.block_count > 1:
-            snippet += f'      "block_count": {recommendation.block_count},\n'
-        if recommendation.replicate_center:
-            snippet += f'      "replicate_center": {recommendation.replicate_center},\n'
-        if recommendation.min_resolution:
-            snippet += f'      "min_resolution": {recommendation.min_resolution},\n'
-        if recommendation.lhs_samples:
-            snippet += f'      "lhs_samples": {recommendation.lhs_samples},\n'
-        snippet += '      ...\n    }'
-        if recommendation.adaptive_strategy:
-            snippet += (
-                ',\n    "adaptive": { "strategy": "'
-                + recommendation.adaptive_strategy + '", "batch_size": 4 }'
-            )
-        print(snippet)
+        cfg_dict = _bootstrapped_config(
+            recommendation, n_factors=args.factors,
+            n_categorical=args.categorical, n_responses=args.responses,
+            budget=args.budget, goal=args.goal,
+            made_by="doe suggest --factors ... --budget ... --goal ...")
+        print("  A complete config: save it as config.json, rename the factors "
+              "and responses, then run 'doe scaffold-test --config config.json' "
+              "and 'doe generate --config config.json'")
+        print("  ('doe init' with the same options writes it, with the "
+              "template's notes on each setting):")
+        print(json.dumps(_without_notes(cfg_dict), indent=2, ensure_ascii=False))
 
     elif args.command == "sensitivity":
         cfg = load_config(args.config, strict=False)
@@ -1394,7 +1389,7 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
 
     from doe.suggest import check_counts, suggest
     check_counts(args.factors, args.responses, args.categorical)
-    from doe.codegen import generate_config_template, generate_test_scaffold
+    from doe.codegen import generate_test_scaffold
     from doe.config import load_config
 
     out_dir = args.output_dir or "."
@@ -1416,58 +1411,10 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
         budget=args.budget, goal=args.goal, factor_kinds=kinds,
     )
 
-    # Write a starter config and overlay the suggested operation / settings.
-    generate_config_template(config_path)
-    with open(config_path) as f:
-        cfg_dict = json.load(f)
-
-    # Replace the sample factors with the requested mix.
-    factors = _bootstrap_factors(
-        args.factors, args.categorical, continuous_levels=rec.continuous_levels,
-    )
-    cfg_dict["fixed_factors"] = {}
-    if rec.categorical_as_fixed:
-        # A numeric-only RSM: categorical factors are held at one level.
-        for fac in factors:
-            if fac["type"] == "categorical":
-                cfg_dict["fixed_factors"][fac["name"]] = "A"
-        factors = [fac for fac in factors if fac["type"] != "categorical"]
-    cfg_dict["factors"] = factors
-    cfg_dict["responses"] = [
-        {"name": f"response_{i + 1}",
-         "optimize": "maximize" if i % 2 == 0 else "minimize"}
-        for i in range(max(1, args.responses))
-    ]
-    cfg_dict["settings"]["operation"] = rec.operation
-    if rec.replicate_center:
-        cfg_dict["settings"]["replicate_center"] = rec.replicate_center
-    if rec.min_resolution:
-        cfg_dict["settings"]["min_resolution"] = rec.min_resolution
-    if rec.block_count > 1:
-        cfg_dict["settings"]["block_count"] = rec.block_count
-    if rec.lhs_samples:
-        cfg_dict["settings"]["lhs_samples"] = rec.lhs_samples
-    if rec.adaptive_strategy:
-        cfg_dict["adaptive"] = {
-            "strategy": rec.adaptive_strategy,
-            "batch_size": 4,
-            "stopping_max_phases": 5,
-        }
-        cfg_dict.pop("_adaptive", None)
-        cfg_dict.pop("_adaptive_help", None)
-    cfg_dict["metadata"] = {
-        "name": f"{args.goal.replace('_', ' ').title()} (bootstrapped)",
-        "description": (
-            f"Auto-generated for {args.factors} factor(s), {args.responses} "
-            f"response(s), budget {args.budget}, goal '{args.goal}'."
-        ),
-    }
-    cfg_dict["_help"] = (
-        "Bootstrapped by 'doe init --factors ... --budget ... --goal ...'. "
-        "Replace 'factor_1' / 'response_1' names with your own; tweak "
-        "levels and units. The suggester chose '"
-        + rec.operation + "' — see docs/strategies.md for alternatives."
-    )
+    cfg_dict = _bootstrapped_config(
+        rec, n_factors=args.factors, n_categorical=args.categorical,
+        n_responses=args.responses, budget=args.budget, goal=args.goal,
+        made_by="doe init --factors ... --budget ... --goal ...")
 
     with open(config_path, "w", encoding="utf-8") as f:
         json.dump(cfg_dict, f, indent=2, ensure_ascii=False)
@@ -1512,6 +1459,76 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
     else:
         print(f"  2. Edit the TODO block in {test_path}.")
         print(f"  3. doe generate --config {config_path}")
+
+
+def _bootstrapped_config(
+    rec: Suggestion, *, n_factors: int, n_categorical: int, n_responses: int,
+    budget: int, goal: str, made_by: str,
+) -> dict[str, Any]:
+    """The runnable config ``doe init --factors`` writes and ``doe suggest``
+    prints: the starter template with placeholder factors and responses and
+    the suggestion's operation and settings laid over it."""
+    from doe.codegen import _blank_config_template
+    cfg_dict = _blank_config_template()
+
+    # Replace the sample factors with the requested mix.
+    factors = _bootstrap_factors(
+        n_factors, n_categorical, continuous_levels=rec.continuous_levels,
+    )
+    cfg_dict["fixed_factors"] = {}
+    if rec.categorical_as_fixed:
+        # A numeric-only RSM: categorical factors are held at one level.
+        for fac in factors:
+            if fac["type"] == "categorical":
+                cfg_dict["fixed_factors"][fac["name"]] = "A"
+        factors = [fac for fac in factors if fac["type"] != "categorical"]
+    cfg_dict["factors"] = factors
+    cfg_dict["responses"] = [
+        {"name": f"response_{i + 1}",
+         "optimize": "maximize" if i % 2 == 0 else "minimize"}
+        for i in range(max(1, n_responses))
+    ]
+    cfg_dict["settings"]["operation"] = rec.operation
+    if rec.replicate_center:
+        cfg_dict["settings"]["replicate_center"] = rec.replicate_center
+    if rec.min_resolution:
+        cfg_dict["settings"]["min_resolution"] = rec.min_resolution
+    if rec.block_count > 1:
+        cfg_dict["settings"]["block_count"] = rec.block_count
+    if rec.lhs_samples:
+        cfg_dict["settings"]["lhs_samples"] = rec.lhs_samples
+    if rec.adaptive_strategy:
+        cfg_dict["adaptive"] = {
+            "strategy": rec.adaptive_strategy,
+            "batch_size": 4,
+            "stopping_max_phases": 5,
+        }
+        cfg_dict.pop("_adaptive", None)
+        cfg_dict.pop("_adaptive_help", None)
+    cfg_dict["metadata"] = {
+        "name": f"{goal.replace('_', ' ').title()} (bootstrapped)",
+        "description": (
+            f"Auto-generated for {n_factors} factor(s), {n_responses} "
+            f"response(s), budget {budget}, goal '{goal}'."
+        ),
+    }
+    cfg_dict["_help"] = (
+        f"Bootstrapped by '{made_by}'. "
+        "Replace 'factor_1' / 'response_1' names with your own; tweak "
+        "levels and units. The suggester chose '"
+        + rec.operation + "' — see docs/strategies.md for alternatives."
+    )
+    return cfg_dict
+
+
+def _without_notes(value: Any) -> Any:
+    """*value* without the ``_``-prefixed documentation keys the loader
+    ignores, so ``doe suggest`` prints only the settings themselves."""
+    if isinstance(value, dict):
+        return {k: _without_notes(v) for k, v in value.items() if not k.startswith("_")}
+    if isinstance(value, list):
+        return [_without_notes(v) for v in value]
+    return value
 
 
 def _bootstrap_factors(
@@ -2567,6 +2584,30 @@ def _print_lenth(lenth: LenthAnalysis) -> None:
         print(f"  {le.term:<23} {le.effect:>12.4f} {t_str:>10} {p_str:>10}  {verdict}")
 
 
+def _print_signal_to_noise(sn: SignalToNoise, resp_name: str) -> None:
+    """The S/N ratio of each setting and Taguchi's response table."""
+    from doe.taguchi import label
+    print(f"\n=== Signal-to-Noise ({label(sn.sn_type)}, dB): {resp_name} ===")
+    print(f"  {sn.formula}; higher is better.")
+    if sn.refusal:
+        print(f"  {sn.refusal}")
+        return
+    print(f"  {'Runs':<16} {'N':>4} {'Mean':>12} {'Std':>12} {'S/N (dB)':>10}")
+    print(f"  {'-' * 58}")
+    for st in sn.settings:
+        runs = ",".join(str(i) for i in st.run_ids)
+        std = f"{st.std:.4f}" if st.std is not None else "—"
+        print(f"  {runs:<16} {st.n:>4} {st.mean:>12.4f} {std:>12} {st.sn:>10.3f}")
+    print(f"\n  Response table (mean S/N at each level):")
+    print(f"  {'Factor':<20} {'Delta':>8} {'Rank':>5}  {'Best level':<14} Level means")
+    print(f"  {'-' * 76}")
+    for se in sn.effects:
+        means = ", ".join(f"{lv}={v:.3f}" for lv, v in se.level_means.items())
+        print(f"  {se.factor_name:<20} {se.delta:>8.3f} {se.rank:>5}  {se.best_level:<14} {means}")
+    for note in sn.notes:
+        print(f"  Note: {note}")
+
+
 def _print_report(report: AnalysisReport) -> None:
     if report.alias_structure:
         _print_alias_structure(report.alias_structure)
@@ -2644,6 +2685,9 @@ def _print_report(report: AnalysisReport) -> None:
             print(f"  {'-'*60}")
             for level, s in levels.items():
                 print(f"  {level:<15} {s['n']:>5} {s['mean']:>10.4f} {s['std']:>10.4f} {s['min']:>10.4f} {s['max']:>10.4f}")
+
+        if analysis.signal_to_noise:
+            _print_signal_to_noise(analysis.signal_to_noise, resp_name)
 
         if analysis.ordinal_trends:
             print(f"\n=== Ordinal Trends: {resp_name} ===")

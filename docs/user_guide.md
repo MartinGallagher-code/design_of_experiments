@@ -51,9 +51,16 @@ doe suggest --factors 4 --budget 30 --goal response_surface
 
 This prints a recommendation (the operation and its run count, and, where
 they apply, `min_resolution`, `lhs_samples` and an adaptive strategy, with
-the reasons) plus a sketch of the `settings` section to merge into
-`config.json`. The sketch is not complete JSON: its `...` stands for the
-rest of your settings, such as `test_script` and `out_directory`.
+the reasons) and then a complete config as JSON: placeholder factors and
+responses, and every setting, `block_count` and `replicate_center`
+included. Copy everything from the opening `{` to the end into
+`config.json`, rename the factors and responses, then
+`doe scaffold-test --config config.json` and
+`doe generate --config config.json`. The suggester recommends no blocks or
+extra centre runs of its own (a Box-Behnken or central composite design
+already holds its centre points), so those two settings are 1 and 0.
+`doe init` with the same options writes the same config, with the
+template's notes on each setting.
 
 The run count is the number of runs `doe generate` builds for the snippet:
 the suggester builds each candidate design on placeholder factors and counts

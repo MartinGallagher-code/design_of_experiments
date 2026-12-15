@@ -75,15 +75,11 @@ def _check_size(cfg: DOEConfig) -> None:
         base = 2 ** k + 2 * k + 8
     elif op == "mixture_simplex_centroid":
         base = 2 ** k - 1
-    elif op == "fractional_factorial" and max(0, cfg.min_resolution) > k:
-        # No fraction of k factors reaches a resolution above k (its
-        # defining word would need more letters than there are factors),
-        # so the design is the full 2^k factorial.
-        base = 2 ** k
-    elif op == "fractional_factorial" and cfg.min_resolution == k >= 3:
-        # Resolution k needs every defining word to hold all k letters, so
-        # there is only one: the half fraction.
-        base = 2 ** (k - 1)
+    elif op == "fractional_factorial" and cfg.min_resolution >= 3:
+        # The fewest runs any fraction of k factors at this resolution can
+        # have (the Griesmer bound): the full 2^k factorial above
+        # Resolution k, the half fraction at Resolution k.
+        base = 2 ** _min_fraction_exponent(k, cfg.min_resolution)
     elif op in ("latin_hypercube", "d_optimal"):
         base = cfg.lhs_samples
     else:
@@ -669,6 +665,30 @@ def _catalogue_generators(base_letters: list[str], n_factors: int) -> list[str] 
     return ["".join(base_letters[i] for i in range(k) if c >> i & 1) for c in columns]
 
 
+def _min_fraction_exponent(n_factors: int, min_res: int) -> int:
+    """The smallest m such that a fraction of *n_factors* factors in 2^m runs
+    can reach Resolution *min_res*, by the Griesmer bound.
+
+    A 2^(n - p) fraction's defining relation is a binary linear code of
+    length n (the factors), dimension p (the generators) and minimum weight
+    equal to the resolution. The Griesmer bound (Griesmer 1960; MacWilliams
+    and Sloane 1977, ch. 17) says such a code exists only if
+    n >= sum_{i < p} ceil(R / 2^i), so no fraction at Resolution R has
+    fewer than 2^(n - p) runs for the largest p meeting it. Above
+    Resolution n this gives the full factorial, at Resolution n the half
+    fraction. It is a lower bound: the search starts there and may need
+    more runs.
+    """
+    if min_res < 3:
+        return min(2, n_factors)
+    p, used = 0, 0
+    while True:
+        used += -(-min_res // 2 ** p)  # ceil(R / 2^p)
+        if used > n_factors:
+            return n_factors - p
+        p += 1
+
+
 def _fractional_factorial_matrix(
     n_factors: int, min_res: int, max_runs: int | None = None,
 ) -> np.ndarray | None:
@@ -689,12 +709,16 @@ def _fractional_factorial_matrix(
     # We try increasing k and search generator combinations; the first
     # k that satisfies the resolution target wins.
     matrix = None
-    # A fraction of n factors has a defining word of at most n letters, so a
-    # resolution above n is reached only by the full factorial: skip the
-    # search, which would build every smaller fraction first (DOE-034 F11).
-    # Resolution n itself needs the half fraction (one word, all n letters).
+    # No fraction smaller than the Griesmer bound reaches min_res: start the
+    # search there, and refuse at once when even that is over max_runs,
+    # rather than building every smaller fraction first (DOE-034 F11). A
+    # resolution above n is reached only by the full factorial, Resolution n
+    # only by the half fraction (one word, all n letters).
+    fewest = _min_fraction_exponent(n_factors, min_res)
+    if max_runs is not None and 2 ** fewest > max_runs:
+        return None
+    first_k = max(2, fewest)
     last_k = n_factors if min_res <= n_factors else 1
-    first_k = n_factors - 1 if min_res == n_factors >= 3 else 2
     for candidate_k in range(first_k, last_k + 1):
         if max_runs is not None and 2 ** candidate_k > max_runs:
             return None
@@ -742,8 +766,7 @@ def _fractional_factorial_matrix(
             break
 
     if matrix is None:
-        if max_runs is not None and 2 ** n_factors > max_runs:
-            return None
+        # (Over max_runs this was refused above or in the loop.)
         # min_resolution not achievable even with k = n_factors (full factorial).
         # Fall back to full factorial (the user gets Resolution >> requested).
         base_letters = [chr(ord('a') + i) for i in range(n_factors)]
@@ -997,26 +1020,70 @@ def _definitive_screening(cfg: DOEConfig) -> list[ExperimentRun]:
 def _dsd_with_categorical(matrix: np.ndarray, columns: list[int]) -> np.ndarray:
     """A definitive screening matrix with two-level categorical *columns*.
 
-    A categorical factor has no middle level, so it may not sit at 0
-    (Jones and Nachtsheim 2013, "Definitive Screening Designs with Added
-    Two-Level Categorical Factors"). In each such column the 0 of row i of
-    C becomes +1 and the 0 of its fold-over row in -C becomes -1, which
-    keeps the fold-over (every main effect orthogonal to every two-factor
-    interaction and squared term) and each column balanced. The one centre
-    run becomes two, the categorical factors at +1 in one and -1 in the
-    other, so the design has one run more.
+    Jones and Nachtsheim's (2013) "DSD-augment" construction ("Definitive
+    Screening Designs with Added Two-Level Categorical Factors", J. Quality
+    Technology 45(2), 121-129; the designs ``daewr::DefScreen`` tabulates):
+    a categorical factor has no middle level, so in each such column the 0
+    of row i of C becomes +1 or -1 and the 0 of its fold-over row in -C the
+    opposite sign, which keeps the fold-over (every main effect orthogonal
+    to every two-factor interaction and squared term) and each column
+    balanced. The one centre run becomes two, the categorical factors all
+    at +1 in one and all at -1 in the other, so the design has one run more.
+
+    The sign put in place of each 0 is free, and it sets how strongly the
+    categorical columns correlate with each other (each continuous column
+    correlates with a categorical one by 2 / n whatever the sign): the
+    signs chosen make as few categorical pairs as possible correlate by
+    6 / n rather than 2 / n.
     """
     import numpy as np
     body = np.array(matrix[:-1], dtype=float)
     half = len(body) // 2
+    zero_row = {j: int(np.flatnonzero(body[:half, j] == 0)[0]) for j in columns}
+    signs = _categorical_zero_signs(body[:half], columns, zero_row)
     for j in columns:
-        for i in range(half):
-            if body[i, j] == 0:
-                body[i, j] = 1.0
-                body[half + i, j] = -1.0
+        body[zero_row[j], j] = signs[j]
+        body[half + zero_row[j], j] = -signs[j]
     centre_hi = np.zeros(matrix.shape[1])
     centre_hi[columns] = 1.0
     return np.vstack([body, centre_hi, -centre_hi])
+
+
+def _categorical_zero_signs(
+    c: np.ndarray, columns: list[int], zero_row: dict[int, int],
+) -> dict[int, float]:
+    """Signs for the 0 of each categorical column of the conference rows *c*.
+
+    With sign s_j in row r_j of column j, the inner product of categorical
+    columns j and l over C, -C and the two centre runs is
+    2 (s_j C[r_j, l] + s_l C[r_l, j]) + 2: 2 when the bracket is 0 or -2,
+    6 when it is +2. Every assignment is tried for up to 12 categorical
+    columns (the first, lowest-scoring one wins), then single sign flips
+    are made while they help.
+    """
+    import itertools
+
+    def bad_pairs(signs: dict[int, float]) -> int:
+        return sum(
+            signs[j] * c[zero_row[j], l] + signs[l] * c[zero_row[l], j] > 0
+            for j, l in itertools.combinations(columns, 2))
+
+    if len(columns) <= 12:
+        return min((dict(zip(columns, combo))
+                    for combo in itertools.product((1.0, -1.0), repeat=len(columns))),
+                   key=bad_pairs)
+    signs = dict.fromkeys(columns, 1.0)
+    improved = True
+    while improved:
+        improved = False
+        for j in columns:
+            before = bad_pairs(signs)
+            signs[j] = -signs[j]
+            if bad_pairs(signs) < before:
+                improved = True
+            else:
+                signs[j] = -signs[j]
+    return signs
 
 
 def _taguchi_columns(column_levels: list[int], factor_levels: list[int]) -> list[int] | None:

@@ -21,6 +21,7 @@ from .models import (
     CrossValidation,
     AliasEntry,
     LenthAnalysis,
+    SignalToNoise,
 )
 from .analysis import analyze, _load_all_results, _compute_main_effects
 from .mixture import is_mixture_operation
@@ -851,6 +852,9 @@ def _build_results(
         # --- Cross-validation ---
         cv_html = _cross_validation_html(analysis.cross_validation)
 
+        # --- Taguchi signal-to-noise ---
+        sn_html = _signal_to_noise_html(analysis.signal_to_noise)
+
         sections.append(
             f'<details open id="results-{_anchor_id(resp_name)}">\n'
             f'  <summary><h2>Results: {safe_name}</h2></summary>\n'
@@ -859,6 +863,7 @@ def _build_results(
             f'{anova_html}'
             f'{interaction_html}'
             f'{summary_html}'
+            f'{sn_html}'
             f'{adequacy_html}'
             f'{stationary_html}'
             f'{achieved_html}'
@@ -1006,6 +1011,51 @@ def _stationary_point_html(sp: StationaryPoint | None) -> str:
         '    </tbody>\n'
         '  </table>\n'
         f'{notes_html}'
+    )
+
+
+def _signal_to_noise_html(sn: SignalToNoise | None) -> str:
+    """Taguchi S/N ratios: each setting's, then the response table."""
+    if sn is None:
+        return ""
+    from .taguchi import label
+    head = (f'  <h3>Signal-to-Noise Ratios ({html.escape(label(sn.sn_type))}, dB)</h3>\n'
+            f'  <p class="muted">{html.escape(sn.formula)}; higher is better.</p>\n')
+    if sn.refusal:
+        return head + f'  <p>{html.escape(sn.refusal)}</p>\n'
+    setting_rows = "".join(
+        "      <tr>"
+        f'<td class="mono">{html.escape(", ".join(str(i) for i in st.run_ids))}</td>'
+        f'<td class="mono">{st.n}</td>'
+        f'<td class="mono">{st.mean:.4f}</td>'
+        f'<td class="mono">{"—" if st.std is None else f"{st.std:.4f}"}</td>'
+        f'<td class="mono">{st.sn:.3f}</td>'
+        "</tr>\n"
+        for st in sn.settings)
+    effect_rows = "".join(
+        "      <tr>"
+        f"<td>{html.escape(se.factor_name)}</td>"
+        f'<td class="mono">{se.delta:.3f}</td>'
+        f'<td class="mono">{se.rank}</td>'
+        f"<td>{html.escape(se.best_level)}</td>"
+        f'<td class="mono">{html.escape(", ".join(f"{lv} = {v:.3f}" for lv, v in se.level_means.items()))}</td>'
+        "</tr>\n"
+        for se in sn.effects)
+    notes = "".join(f'  <p class="muted">{html.escape(n)}</p>\n' for n in sn.notes)
+    return (
+        head
+        + '  <table class="data-table">\n'
+        '    <thead><tr><th>Runs</th><th>N</th><th>Mean</th><th>Std</th>'
+        '<th>S/N (dB)</th></tr></thead>\n'
+        f'    <tbody>\n{setting_rows}    </tbody>\n'
+        '  </table>\n'
+        '  <h4>Response table (mean S/N at each level)</h4>\n'
+        '  <table class="data-table">\n'
+        '    <thead><tr><th>Factor</th><th>Delta</th><th>Rank</th>'
+        '<th>Best level</th><th>Level means</th></tr></thead>\n'
+        f'    <tbody>\n{effect_rows}    </tbody>\n'
+        '  </table>\n'
+        + notes
     )
 
 

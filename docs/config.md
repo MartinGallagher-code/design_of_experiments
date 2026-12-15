@@ -167,6 +167,7 @@ known key and is read as `fixed_factors`, but only when there is no
   "unit":        "%",
   "weight":      1.0,           // for multi-objective desirability; above 0
   "bounds":      [0, 100],      // optional [low, high], low below high
+  "sn_ratio":    "larger_the_better", // optional Taguchi S/N ratio, see below
   "description": "Mol % converted"
 }
 ```
@@ -175,6 +176,37 @@ known key and is read as `fixed_factors`, but only when there is no
 `doe next-batch`'s `refine` strategy (and `balanced`, and `model_guided`
 when it falls back to `refine`) samples near the lowest value measured for
 a response to minimise, and near the highest for one to maximise.
+
+### Taguchi signal-to-noise ratios (`sn_ratio`)
+
+`doe analyze` (console, HTML report and `--csv`) shows Taguchi's
+signal-to-noise ratio for each response of a `taguchi` design, and for a
+response of any design that sets `sn_ratio`. The runs at each distinct
+setting are its replicates (set `block_count` to 2 or more to repeat every
+row of the array, for instance once per noise condition), and each setting
+gets one S/N ratio in decibels from its n values y (Phadke 1989, *Quality
+Engineering Using Robust Design*, ch. 5; Montgomery, *Design and Analysis
+of Experiments*):
+
+| `sn_ratio` | S/N | Default for |
+|------------|-----|-------------|
+| `smaller_the_better` | −10 log10( (1/n) Σ y² ) | `"optimize": "minimize"` on a `taguchi` design |
+| `larger_the_better`  | −10 log10( (1/n) Σ 1/y² ) | `"optimize": "maximize"` on a `taguchi` design |
+| `nominal_the_best`   | 10 log10( ȳ² / s² ), s² the sample variance | never: set it |
+| `none`               | no S/N ratio | |
+
+Whatever the type, higher is better. Below the ratios is Taguchi's response
+table: for each factor the mean S/N at each of its levels, the difference
+between the largest and smallest of them (delta), the factors' rank by
+delta and the level with the highest mean S/N. `--csv` writes them to
+`sn_ratios_<response>.csv` and `sn_effects_<response>.csv`.
+
+No ratios are computed, and the section says why, when larger-the-better
+meets a value at or below 0, nominal-the-best has a setting run only once
+(it needs the variance of at least two replicates) or replicates that are
+all equal, or smaller-the-better a setting whose values are all 0. With one
+run per setting, smaller- and larger-the-better ratios are of single values
+and the section notes it.
 
 ## `constraints`
 
