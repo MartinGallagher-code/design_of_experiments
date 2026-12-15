@@ -61,7 +61,9 @@ in the first block too (`doe generate --replicate-center N`).
 `doe info --seed N` shows the design `doe generate --seed N` builds; without
 a seed its run order (and a Latin hypercube's points) changes on every call.
 `doe augment --seed N` randomises the new runs' order (they form one new
-block) repeatably.
+block) repeatably; without `--seed` it uses the seed the saved design was
+generated with, so only a design generated without a seed gets a fresh
+order on each call.
 
 `record`, `status`, `export-worksheet`, `export-data`, `simulate` and
 `calibrate` read the design `doe generate` saved in `design_matrix.json`.
@@ -107,7 +109,7 @@ have no results yet.
 | `doe report`   | Re-render the HTML report without the console summary. |
 | `doe optimize` | Recommend the optimum factor settings (single or multi-response). |
 | `doe predict` | The fitted model's value at settings you name, or over a grid of two factors, each with a prediction or confidence interval; as a table or JSON. |
-| `doe power`    | Prospective power analysis from `--sigma` and `--delta` (or sigma estimated from the results: pure error when there are replicates, else the main-effects residual). |
+| `doe power`    | Prospective power analysis from `--sigma` and `--delta` (or sigma estimated from the results: pure error when there are replicates, else the main-effects residual). The `Sigma` line says where sigma came from and with how many df; `df_error` is the error df of the design's main-effects F tests, which the power is for, whatever df sigma was estimated with. |
 | `doe sensitivity` | Sobol first-order + total-order indices on the fitted RSM. |
 | `doe knee` | (Via `doe analyze --knee`.) Detect saturation / breakpoints in response curves. |
 
@@ -299,7 +301,7 @@ the runs cannot determine.
 
 | Command      | What it does |
 |--------------|--------------|
-| `doe archive --session DIR --output FILE.tar.gz` | Bundle session + config + extras with a SHA-256 manifest. |
+| `doe archive --session DIR --output FILE.tar.gz` | Bundle session + config + extras with a SHA-256 manifest. With `--config FILE --strict` the config is loaded and checked first, and an unknown key (or a config that does not load) stops the archive; `--strict` without `--config` is an error. |
 | `doe serve --root results/` | Localhost stdlib HTTP server listing sessions and linking to their HTML reports. |
 
 ## Exit status

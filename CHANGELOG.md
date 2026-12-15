@@ -41,6 +41,49 @@ ticket DOE-029, part B).
   holds 11 or 12 factors in 256 runs (it built 1024 for 11) and 13 to 18 in
   512 (16384 for 15).
 
+## [0.8.7] — 2026-12-14
+
+The command and output faults found while updating the doehelper book to
+0.8.6 (shared_tools ticket DOE-029, part A: items 1, 2, 4 and 9 to 14).
+
+### Fixed
+
+- `doe optimize --steepest` on a mixture design is a refusal: it prints
+  `Error: steepest ascent is not defined for a mixture design ...` on stderr
+  and exits 1, as every other refusal does.
+- `doe power` says where sigma came from: `Sigma (given by --sigma)` or
+  `Sigma (estimated from pure error, 7 df)`, not `Sigma (sqrt residual MS)`,
+  and labels `df_error` as the error df of the design's main-effects F
+  tests, which the power is for.
+- Power (`doe power` and analyze's achieved power) counts the levels the
+  design runs, not the config's list: a Box-Behnken or central composite
+  factor given two levels shows its three or five, the main-effects error
+  df counts one per level beyond the first, and the runs per level are the
+  least-run level's, so the power stays a guaranteed figure for an
+  unbalanced design. Centre runs (every numeric factor at the midpoint of
+  its range, where that midpoint is not one of its levels) are not counted
+  as a level: a 2^3 with three centre runs has two levels per factor with
+  four runs each, and a Box-Behnken factor keeps its middle level from its
+  edge runs.
+- `doe augment` without `--seed` uses the seed the saved design was
+  generated with, so a seeded experiment's new block has the same run order
+  on every call. A design generated without a seed still gets a fresh order.
+- `main_effects_<R>.csv` leaves `ci_low`/`ci_high` blank when `std_error` is
+  blank (a factor of three or more levels), instead of writing 0.0.
+- Every row of `achieved_power_<R>.csv` has the header's six fields.
+- The missing-results message counts the result files: with some missing
+  it says which (`Results missing ... for 2 of 22 runs (run IDs: ...)`)
+  instead of "No results found", and with none it says none are completed.
+  Its commands name the config file used and the command run (`doe optimize
+  ... --partial`), not `config.json` and `doe analyze`. A file not found
+  that is not a result file is reported as an ordinary error.
+- The warning that `design_matrix.json` is missing tells the user to pass
+  `--seed` only on a command that takes one; analyze, optimize, report and
+  the others say to re-run `doe generate` instead.
+- `doe archive --config FILE --strict` loads and checks the config before
+  archiving (an unknown key is an error); `--strict` without `--config` is
+  an error. It was accepted and did nothing.
+
 ## [0.8.6] — 2026-12-14
 
 Seven gaps found while merging DOE-010 to DOE-027 (shared_tools ticket

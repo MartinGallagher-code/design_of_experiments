@@ -196,7 +196,14 @@ For each response, `analyze` reports:
 - **Achieved power** — per-factor power at δ = 2σ (from the actual
   residual MS) and minimum detectable effect at 80% power. δ is the
   difference between two level means and the non-centrality is
-  r·δ²/(2σ²) with r runs per level. Not shown when the error term is
+  r·δ²/(2σ²) with r the runs at the factor's least-run level. The levels
+  are the ones the design runs (three for a Box-Behnken factor given two
+  in the config), so the main-effects parameters count one per level
+  beyond the first. Centre runs (every numeric factor at the midpoint of
+  its range) are left out of the levels and their counts: they add to the
+  error and the curvature check, not to a main effect. So a 2^3 with
+  centre points has two levels per factor, while a Box-Behnken factor
+  keeps its middle level, which its edge runs also set. Not shown when the error term is
   Lenth's pseudo standard error (an unreplicated design with no residual
   df), since that has no real error degrees of freedom; the error df used
   is never more than the runs minus the main-effects parameters.

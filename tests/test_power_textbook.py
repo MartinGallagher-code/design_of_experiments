@@ -86,7 +86,13 @@ class TestErrorDf:
 
     def test_saturated_screen_gives_no_power(self):
         # 8 runs, 7 two-level factors: a Lenth-style df of 9 must not be used.
+        # The 2^(7-4) design: X3..X6 are products of X0..X2, so every factor
+        # runs both its levels (the levels power counts are the design's).
         matrix, factors = _two_level_matrix(7, 8)
+        for run in matrix.runs:
+            a, b, c = (int(run.factor_values[n]) for n in ("X0", "X1", "X2"))
+            for name, value in (("X3", a ^ b), ("X4", a ^ c), ("X5", b ^ c), ("X6", a ^ b ^ c)):
+                run.factor_values[name] = str(value)
         assert achieved_power(matrix, factors, residual_ms=1.0, df_error=9) is None
 
     def test_df_capped_at_runs_minus_parameters(self):
