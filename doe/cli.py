@@ -2138,31 +2138,39 @@ def _handle_sensitivity(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
         raise CommandError(f"--n-samples must be at most {MAX_BASE_SAMPLES:,}, "
                            f"got {args.n_samples:,}.")
     from doe.analysis import _load_all_results, _coerce_response_value
-    from doe.rsm import _factor_range, fit_rsm
-    from doe.sensitivity import sobol_indices, make_rsm_predictor, SensitivityResult
+    from doe.rsm import _build_design_matrix, _factor_range, _is_numeric_coded, fit_rsm
+    from doe.sensitivity import (
+        sobol_indices, make_level_predictor, make_rsm_predictor, SensitivityResult,
+    )
     import csv
 
     factor_names = matrix.factor_names
     factor_map = {f.name: f for f in cfg.factors}
 
     # Numeric factors with a numeric range: their lowest level to their
-    # highest, the range the fit codes them over.
+    # highest, the range the fit codes them over. A factor coded by its
+    # levels (categorical, or levels that are not numbers) is sampled
+    # uniformly over its levels, rather than left out (DOE-034 follow-up).
     numeric_names: list[str] = []
     bounds: list[tuple[float, float]] = []
+    categorical: dict[str, list[str]] = {}
     for fname in factor_names:
         f = factor_map[fname]
-        if f.type not in ("continuous", "ordinal"):
+        if not _is_numeric_coded(f):
+            levels = list(dict.fromkeys(f.levels))
+            if len(levels) > 1:
+                categorical[fname] = levels
             continue
-        try:
-            low, high = _factor_range(f)
-        except (TypeError, ValueError):
-            continue
+        low, high = _factor_range(f)
         if low == high:
             continue
         numeric_names.append(fname)
         bounds.append((low, high))
-    if not numeric_names:
-        raise CommandError("no numeric factors with a usable range; nothing to analyse.")
+    if not numeric_names and not categorical:
+        raise CommandError("no factors with more than one setting; nothing to analyse.")
+    names = numeric_names + list(categorical)
+    bounds += [(0.0, float(len(levels))) for levels in categorical.values()]
+    factors = [factor_map[n_] for n_ in names]
 
     target_responses = (
         [r for r in cfg.responses if r.name == args.response]
@@ -2172,8 +2180,10 @@ def _handle_sensitivity(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
         raise CommandError(f"response '{args.response}' not found in config.")
 
     all_data = _load_all_results(matrix.runs, results_dir, partial=args.partial)
-    k = len(numeric_names)
-    n_quad_params = 1 + 2 * k + k * (k - 1) // 2
+    # The surrogate's terms: one column per numeric factor, k - 1 per factor
+    # with k levels, and for the quadratic their products and squares.
+    n_lin_params = len(_build_design_matrix(matrix.runs[:1], names, factors, "linear")[1])
+    n_quad_params = len(_build_design_matrix(matrix.runs[:1], names, factors, "quadratic")[1])
 
     csv_rows: list[tuple[str, str, float, float, float]] = []
     html_results: list[SensitivityResult] = []
@@ -2185,26 +2195,28 @@ def _handle_sensitivity(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
             if value is not None:
                 responses[run.run_id] = value
         # Quadratic when there is a run more than its terms, else linear
-        # (the intercept and one term per factor) when there is for that.
+        # when there is a run more than the linear model's terms.
         model_type = "quadratic" if len(responses) >= n_quad_params + 1 else "linear"
-        if len(responses) < k + 2:
+        if len(responses) < n_lin_params + 1:
             print(f"\n=== Sensitivity: {resp.name} ===")
             print("  Skipped: not enough observations to fit a linear surrogate.")
             continue
         valid_runs = [r for r in matrix.runs if r.run_id in responses]
         try:
-            model = fit_rsm(valid_runs, responses, numeric_names,
-                             [factor_map[n_] for n_ in numeric_names],
-                             model_type=model_type)
+            model = fit_rsm(valid_runs, responses, names, factors, model_type=model_type)
         except Exception as e:
             print(f"\n=== Sensitivity: {resp.name} ===")
             print(f"  Skipped: surrogate fit failed ({e}).")
             continue
 
-        predictor = make_rsm_predictor(model.coefficients, numeric_names, bounds)
+        if categorical:
+            predictor = make_level_predictor(model.coefficients, model_type, names,
+                                             factors, categorical)
+        else:
+            predictor = make_rsm_predictor(model.coefficients, numeric_names, bounds)
         result = sobol_indices(
             predictor=predictor,
-            factor_names=numeric_names,
+            factor_names=names,
             bounds=bounds,
             response_name=resp.name,
             n_base_samples=max(8, args.n_samples),
@@ -2218,6 +2230,8 @@ def _handle_sensitivity(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str,
         if not result.indices:
             continue
         print(f"  Surrogate: {model_type}, evaluations: {result.n_evaluations}")
+        if categorical:
+            print(f"  Sampled uniformly over their levels: {', '.join(categorical)}")
         print(f"  {'Factor':<24} {'S_i (first order)':>18} "
               f"{'S_T (total)':>14} {'interaction':>12}")
         print(f"  {'-' * 24} {'-' * 18} {'-' * 14} {'-' * 12}")

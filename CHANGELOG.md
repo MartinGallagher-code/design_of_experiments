@@ -5,6 +5,54 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.22] — 2026-12-15
+
+Follow-up fixes after the adversarial review's five slices merged
+(shared_tools ticket DOE-034, follow-ups).
+
+### Fixed
+
+- The response surface coded a text factor's levels alphabetically, while
+  `doe analyze` takes them in the config's order (F2/F53): for levels
+  `["low", "high"]` the RSM coefficient had the opposite sign to the main
+  effect. The fit, `predict`, `optimize`, `--steepest`, `next-batch` and the
+  report now take a categorical factor's levels in the order the config
+  lists them: the first is coded -1 (or has no column when there are more
+  than two), so a coefficient has the sign of the effect. Predictions and
+  optimum levels are unchanged; coefficient signs and `name[level]` column
+  names follow the new order.
+- `doe compare` and `doe trend` sorted text levels alphabetically too, so a
+  per-factor effect delta or slope drift could have the opposite sign to
+  `doe analyze`'s effect. They now use the config's order.
+- `doe compare` and `doe trend` regenerated the design without a seed for
+  a session with no `design_matrix.json`, so results could be paired with
+  another run's settings. Such a session now uses the design saved in
+  `out_directory` (with a note on stderr), and with neither the command
+  stops with an error.
+- `doe sensitivity` silently left out categorical factors. A factor coded
+  by its levels is now sampled uniformly over them and gets its own Sobol
+  indices; the output names the factors sampled that way.
+- A negative whole number in the config was reported as "must be 0 or
+  more, not a whole number (-3)". A value out of range now reads "must be
+  0 or more, not -3"; `adaptive.batch_size` and `stopping_max_phases`
+  check the type and the range separately.
+- `doe calibrate` with a simulator that returns something other than a
+  dict ended in a TypeError traceback. It is now one `Error:` line and
+  exit status 1.
+- The bash and Python runners' progress line divided the run ID by the
+  batch size ("Run 9 / 3" for a next batch). It now reads "Run 9 (1 of 3)".
+- `doe info --seed` (and `generate`, `augment`, `next-batch`) printed
+  "Constraints removed ..." on stdout. It now goes to stderr.
+- One helper now turns a mixture proportion into a component setting
+  (`design._mixture_level`); `_mixture_settings` (augment, next-batch) uses
+  it. No change for numeric levels.
+
+### Checked
+
+- `doe optimize` with fewer runs than mixture components (3 components,
+  2 runs) already reports the Scheffé terms as not estimable and gives no
+  optimum (F25); a test now guards it.
+
 ## [0.8.21] — 2026-12-15
 
 The mutation testing finished (shared_tools ticket DOE-040).

@@ -133,16 +133,17 @@ def test_two_level_decode_is_bit_for_bit_what_it_was():
         assert _decode_factor_value(coded, f) == before
 
 
-def test_decode_categorical_is_the_fit_s_sorted_order():
+def test_decode_categorical_is_the_fit_s_config_order():
+    # The levels in the order the config lists them (DOE-034 follow-up).
     two = _factor("rw", ["seqread", "randread"], type="categorical", dtype="")
-    assert _encode_factor_value("seqread", two) == 1.0  # sorted second
-    assert _decode_categorical(0.7, two) == "seqread"
-    assert _decode_categorical(-0.7, two) == "randread"
+    assert _encode_factor_value("seqread", two) == -1.0  # listed first
+    assert _decode_categorical(0.7, two) == "randread"
+    assert _decode_categorical(-0.7, two) == "seqread"
     three = _factor("io", ["sync", "aio", "uring"], type="categorical", dtype="")
     for level in three.levels:
         assert _decode_categorical(_encode_factor_value(level, three), three) == level
     assert _decode_categorical(5.0, three) == "uring"     # clamped to the ends
-    assert _decode_categorical(-5.0, three) == "aio"
+    assert _decode_categorical(-5.0, three) == "sync"
     one = _factor("only", ["x"], type="categorical", dtype="")
     assert _decode_categorical(0.9, one) == "x"
 
@@ -201,22 +202,22 @@ def test_a_two_level_factor_written_high_first_decodes_like_the_fit():
 
 
 def test_categorical_optimum_and_path_take_the_fit_s_level():
-    """Levels not in sorted order: the fit codes "seqread" +1, so it is the one
-    a positive coefficient favours. It was decoded as the second level written.
-    A three-level factor has effect-coded columns (DOE-014): "uring" has the
-    largest effect here."""
+    """Levels not in sorted order: the fit codes "randread", the second level
+    written, +1 (the config's order, DOE-034 follow-up), so it is the one a
+    positive coefficient favours. A three-level factor has effect-coded
+    columns (DOE-014): "uring" has the largest effect here."""
     factors = [_factor("rw", ["seqread", "randread"], type="categorical", dtype=""),
                _factor("io", ["sync", "aio", "uring"], type="categorical", dtype="")]
     model = _model({"intercept": 0.0, "rw": 1.0, "io[sync]": 0.0, "io[uring]": 1.0})
     r = optimize_surface(model, ["rw", "io"], factors)
-    assert r["optimal_settings"] == {"rw": "seqread", "io": "uring"}
+    assert r["optimal_settings"] == {"rw": "randread", "io": "uring"}
     # Both are held at that level on every step of a path over a numeric
     # factor (DOE-034 F20: a categorical factor is never stepped).
     factors.append(_factor("bs", ["4", "64"]))
     model.coefficients["bs"] = 1.0
     path = steepest_ascent(model, ["rw", "io", "bs"], factors, n_steps=2)
     assert [(p["settings"]["rw"], p["settings"]["io"]) for p in path] == [
-        ("seqread", "uring")] * 3
+        ("randread", "uring")] * 3
 
 
 # ---------------------------------------------------------------------------
@@ -321,9 +322,9 @@ def test_decoded_run_spans_the_whole_range():
     factors = _repro_factors() + [
         _factor("rw", ["seqread", "randread"], type="categorical", dtype="")]
     run = _decoded_run(1, np.array([1.0, -1.0, 0.5]), names, factors)
-    assert run.factor_values == {"iodepth": "32", "numjobs": "1", "rw": "seqread"}
+    assert run.factor_values == {"iodepth": "32", "numjobs": "1", "rw": "randread"}
     run = _decoded_run(2, np.array([0.0, 0.0, -0.5]), names, factors)
-    assert run.factor_values == {"iodepth": "16.5", "numjobs": "4.5", "rw": "randread"}
+    assert run.factor_values == {"iodepth": "16.5", "numjobs": "4.5", "rw": "seqread"}
 
 
 def test_gp_encoder_bounds_are_the_whole_range():

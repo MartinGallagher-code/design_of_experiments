@@ -11,7 +11,8 @@ RSM squared the index, as if the alphabetical order of the levels meant
 something.
 
 Now a factor coded by its levels with k > 2 levels has k - 1 effect-coded
-columns (``name[level]`` for every level but the first sorted), no squared
+columns (``name[level]`` for every level but the first; since the DOE-034
+follow-up, the first the config lists rather than the first sorted), no squared
 term, and an interaction column with each column of every other factor. A
 two-level one keeps its single -1/+1 column, now without the square that
 was the intercept again.
@@ -71,11 +72,12 @@ def _model(coefficients):
 def test_three_levels_are_two_effect_coded_columns():
     f = _factor("sched", SCHEDULER)
     assert _is_indicator_coded(f)
-    # Sorted: bfq, mq-deadline, none. bfq, the first, has no column.
-    assert _factor_columns(f) == ["sched[mq-deadline]", "sched[none]"]
-    assert _encode_columns("bfq", f) == [-1.0, -1.0]
-    assert _encode_columns("mq-deadline", f) == [1.0, 0.0]
-    assert _encode_columns("none", f) == [0.0, 1.0]
+    # In the config's order: mq-deadline, none, bfq. mq-deadline, the
+    # first, has no column (DOE-034 follow-up; it was bfq, first sorted).
+    assert _factor_columns(f) == ["sched[none]", "sched[bfq]"]
+    assert _encode_columns("mq-deadline", f) == [-1.0, -1.0]
+    assert _encode_columns("none", f) == [1.0, 0.0]
+    assert _encode_columns("bfq", f) == [0.0, 1.0]
     # Each column sums to zero over the levels; a value that is no level is
     # the average of them.
     assert np.sum([_encode_columns(lv, f) for lv in SCHEDULER], axis=0).tolist() == [0.0, 0.0]
@@ -86,8 +88,9 @@ def test_numeric_and_two_level_factors_keep_one_column():
     two = _factor("rw", ["write", "read"])
     assert not _is_indicator_coded(two)
     assert _factor_columns(two) == ["rw"]
-    assert _encode_columns("read", two) == [-1.0]
-    assert _encode_columns("write", two) == [1.0]
+    # The first level the config lists is -1.
+    assert _encode_columns("write", two) == [-1.0]
+    assert _encode_columns("read", two) == [1.0]
     x = _factor("x", ["10", "20", "30"], type="continuous", dtype="float")
     assert _factor_columns(x) == ["x"] and _encode_columns("30", x) == [1.0]
     # Numbers a categorical factor is given are still labels.
@@ -103,13 +106,13 @@ def test_quadratic_matrix_has_indicator_interactions_and_no_categorical_square()
     runs = _runs(names, [("10", "none", "write"), ("0", "bfq", "read")])
     X, cols = _build_design_matrix(runs, names, factors, "quadratic")
     assert cols == [
-        "intercept", "x", "sched[mq-deadline]", "sched[none]", "rw",
-        "x*sched[mq-deadline]", "x*sched[none]", "x*rw",
-        "sched[mq-deadline]*rw", "sched[none]*rw",
+        "intercept", "x", "sched[none]", "sched[bfq]", "rw",
+        "x*sched[none]", "x*sched[bfq]", "x*rw",
+        "sched[none]*rw", "sched[bfq]*rw",
         "x^2",
     ]
-    assert X[0].tolist() == [1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1]
-    assert X[1].tolist() == [1, -1, -1, -1, -1, 1, 1, 1, 1, 1, 1]
+    assert X[0].tolist() == [1, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1]
+    assert X[1].tolist() == [1, -1, 0, 1, -1, 0, -1, 1, 0, -1, 1]
 
 
 # ---------------------------------------------------------------------------
@@ -195,8 +198,8 @@ def test_quadratic_fit_recovers_a_curve_per_level():
     model = fit_rsm(runs, responses, names, factors, model_type="quadratic")
     assert model.r_squared == pytest.approx(1.0)
     assert "sched^2" not in model.coefficients
-    assert set(model.coefficients) >= {"sched[mq-deadline]", "sched[none]",
-                                       "x*sched[mq-deadline]", "x*sched[none]", "x^2"}
+    assert set(model.coefficients) >= {"sched[none]", "sched[bfq]",
+                                       "x*sched[none]", "x*sched[bfq]", "x^2"}
     cv = compute_cross_validation(runs, responses, names, factors, "quadratic", k_folds=9)
     assert cv is not None and cv.rmse == pytest.approx(0.0, abs=1e-8)
 
@@ -251,8 +254,8 @@ def test_optimum_keeps_the_interactions_between_the_other_factors():
 
 def test_optimum_with_only_categorical_factors_is_the_best_combination():
     factors = [_factor("sched", SCHEDULER), _factor("fs", ["ext4", "xfs", "btrfs"])]
-    model = _model({"intercept": 10.0, "sched[mq-deadline]": 2.0, "sched[none]": -0.5,
-                    "fs[ext4]": 0.5, "fs[xfs]": 3.0})
+    model = _model({"intercept": 10.0, "sched[none]": -0.5, "sched[bfq]": -1.5,
+                    "fs[xfs]": 3.0, "fs[btrfs]": -3.5})
     best = optimize_surface(model, ["sched", "fs"], factors)
     # By hand: sched effects bfq -1.5, mq-deadline 2, none -0.5; fs effects
     # btrfs -3.5, ext4 0.5, xfs 3. Best: mq-deadline and xfs, 10 + 2 + 3.
@@ -294,8 +297,8 @@ def test_stationary_point_leaves_out_a_multi_level_categorical():
 def test_steepest_ascent_holds_a_multi_level_categorical_at_its_best_level(direction, level):
     factors = [_factor("x", ["0", "10"], type="continuous", dtype="float"),
                _factor("sched", SCHEDULER)]
-    # Effects: bfq -(0.5 + 2) = -2.5, mq-deadline 0.5, none 2.
-    model = _model({"intercept": 1.0, "x": 1.0, "sched[mq-deadline]": 0.5, "sched[none]": 2.0})
+    # Effects: bfq -2.5, none 2, mq-deadline -(2 - 2.5) = 0.5.
+    model = _model({"intercept": 1.0, "x": 1.0, "sched[none]": 2.0, "sched[bfq]": -2.5})
     path = steepest_ascent(model, ["x", "sched"], factors, direction=direction, n_steps=2)
     assert {step["settings"]["sched"] for step in path} == {level}
     effect = {"none": 2.0, "bfq": -2.5}[level]

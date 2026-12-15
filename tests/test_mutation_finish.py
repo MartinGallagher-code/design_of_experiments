@@ -183,7 +183,10 @@ class TestPlanNextBatchRecords:
         matrix, cfg = test_mutation_adaptive.TestPlanNextBatch()._study(tmp_path, constraints=["A + B <= 0"])
         acfg = AdaptiveConfig(strategy="model_guided", batch_size=3, stopping_max_phases=10)
         new, _ = plan_next_batch(matrix, cfg, acfg, seed=4)
-        assert capsys.readouterr().out == (
+        # The note goes to stderr (DOE-034 follow-ups), leaving stdout clean.
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == (
             "Constraints removed 2 proposed run(s) that broke them; 1 feasible run(s) "
             "kept (no feasible replacement found for the other 2).\n")
         assert [r.factor_values for r in new.runs] == [{"A": "0", "B": "0"}]

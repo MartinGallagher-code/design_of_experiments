@@ -243,7 +243,11 @@ runs than factors):
 doe sensitivity --config config.json --n-samples 1024 --csv sobol.csv
 ```
 
-`--n-samples` is the Sobol base sample count, at most 100,000.
+`--n-samples` is the Sobol base sample count, at most 100,000. A
+categorical factor (or any factor whose levels are not numbers) is part of
+the surrogate with its level columns and is sampled uniformly over its
+levels, so its indices measure the effect of switching level; the output
+names the factors sampled that way.
 
 ---
 
@@ -293,6 +297,13 @@ session-as-factor regression that splits the change into a uniform
 intercept shift versus per-factor slope shifts. `trend` regresses across
 ≥ 2 sessions and reports per-session means + intercept / slope drift
 per session step. Both can write HTML (`--html`) and CSV (`--csv`).
+Each session's run IDs are read against the `design_matrix.json` in that
+session's directory (the runner copies one into every session); a directory
+without one uses the design saved in `out_directory`, and with neither the
+command stops with an error rather than regenerate the design, whose new
+random run order would pair results with the wrong settings. A text level's
+effect is "last level minus first" in the order the config lists the
+levels, as in `doe analyze`, so the two print effects of the same sign.
 
 ### Calibrating a parametric simulator
 

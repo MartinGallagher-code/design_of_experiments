@@ -479,8 +479,8 @@ class TestDecodedRun:
             Factor(name="cat2", levels=["x", "y"], type="categorical"),
         ]
         run = _decoded_run(1, np.array([0.8, 0.5]), ["bad", "cat2"], factors)
-        # sorted(["lo","hi"]) == ["hi","lo"]; cv=0.8>0 -> "lo"
-        assert run.factor_values["bad"] == "lo"
+        # The config's order, ["lo", "hi"]; cv=0.8>0 -> "hi"
+        assert run.factor_values["bad"] == "hi"
         assert run.factor_values["cat2"] == "y"
 
     def test_two_level_snap_negative(self):

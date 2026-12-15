@@ -678,6 +678,8 @@ def test_sensitivity(tmp_path, monkeypatch, capsys):
 
 
 def test_sensitivity_no_numeric(tmp_path, monkeypatch, capsys):
+    """Only categorical factors: each is sampled over its levels (DOE-034
+    follow-up; it was refused as "no numeric factors")."""
     out_dir = str(tmp_path / "results")
     factors = [
         {"name": "A", "type": "categorical", "levels": ["x", "y"]},
@@ -685,11 +687,16 @@ def test_sensitivity_no_numeric(tmp_path, monkeypatch, capsys):
     ]
     cfg = _write_config(tmp_path, _config_dict(factors=factors, out_directory=out_dir))
     cfg_obj = load_config(cfg, strict=False)
-    matrix = generate_design(cfg_obj)
+    matrix = generate_design(cfg_obj, seed=1)
     doe.cli._save_matrix(matrix, out_dir)
-    _run_fails(monkeypatch, ["sensitivity", "--config", cfg, "--results-dir", out_dir])
-    out = capsys.readouterr().err
-    assert "no numeric factors" in out
+    for run in matrix.runs:
+        y = 5.0 * (run.factor_values["A"] == "y") + 1.0 * (run.factor_values["B"] == "q")
+        with open(os.path.join(out_dir, f"run_{run.run_id}.json"), "w") as fh:
+            json.dump({r["name"]: y for r in _config_dict()["responses"]}, fh)
+    _run(monkeypatch, ["sensitivity", "--config", cfg, "--results-dir", out_dir])
+    out = capsys.readouterr().out
+    assert "Sampled uniformly over their levels: A, B" in out
+    assert "no numeric factors" not in out
 
 
 # ---------------------------------------------------------------------------

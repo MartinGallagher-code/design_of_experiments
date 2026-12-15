@@ -149,8 +149,17 @@ def _is_scalar(value: object) -> bool:
 
 
 def _need(ok: bool, where: str, wanted: str, value: object) -> None:
+    """Refuse a value of the wrong JSON type: names the type it has."""
     if not ok:
         raise ValueError(f"{where} must be {wanted}, not {_what(value)}")
+
+
+def _need_value(ok: bool, where: str, wanted: str, value: object) -> None:
+    """Refuse a value of the right type that is out of range: names the
+    value alone ("must be 0 or more, not -3"), not its type, which is the
+    one asked for."""
+    if not ok:
+        raise ValueError(f"{where} must be {wanted}, not {json.dumps(value)[:60]}")
 
 
 def _check_types(raw: dict[str, Any]) -> None:
@@ -220,7 +229,7 @@ def _check_types(raw: dict[str, Any]) -> None:
         if "weight" in item:
             _need(_is_number(item["weight"]), f"{where}'s 'weight'", "a number",
                   item["weight"])
-            _need(item["weight"] > 0, f"{where}'s 'weight'", "a number above 0",
+            _need_value(item["weight"] > 0, f"{where}'s 'weight'", "a number above 0",
                   item["weight"])
         bounds = item.get("bounds")
         if bounds is not None:
@@ -228,7 +237,7 @@ def _check_types(raw: dict[str, Any]) -> None:
                   and all(_is_number(b) for b in bounds),
                   f"{where}'s 'bounds'", "a list of two numbers [low, high]",
                   bounds)
-            _need(bounds[0] < bounds[1], f"{where}'s 'bounds'",
+            _need_value(bounds[0] < bounds[1], f"{where}'s 'bounds'",
                   "[low, high] with low below high", bounds)
 
     settings = raw.get("settings", {})
@@ -241,7 +250,7 @@ def _check_types(raw: dict[str, Any]) -> None:
         if key in settings:
             _need(_is_int(settings[key]), f"settings.{key}", "a whole number",
                   settings[key])
-            _need(settings[key] >= 0, f"settings.{key}", "0 or more",
+            _need_value(settings[key] >= 0, f"settings.{key}", "0 or more",
                   settings[key])
     runner = raw.get("runner", {})
     if "arg_style" in runner:
@@ -260,8 +269,10 @@ def _check_types(raw: dict[str, Any]) -> None:
               "a string", adaptive["response_name"])
     for key in ("batch_size", "stopping_max_phases"):
         if key in adaptive:
-            _need(_is_int(adaptive[key]) and adaptive[key] >= 1,
-                  f"adaptive.{key}", "a whole number of 1 or more", adaptive[key])
+            _need(_is_int(adaptive[key]), f"adaptive.{key}", "a whole number",
+                  adaptive[key])
+            _need_value(adaptive[key] >= 1, f"adaptive.{key}", "1 or more",
+                        adaptive[key])
     for key in ("stopping_effect_threshold", "stopping_power_threshold"):
         if key in adaptive:
             _need(_is_number(adaptive[key]), f"adaptive.{key}", "a number",

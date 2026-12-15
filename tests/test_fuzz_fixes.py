@@ -119,7 +119,7 @@ TYPE_CASES = [
     (_edit(["adaptive"], []), "'adaptive' must be an object or null"),
     (_edit(["adaptive"], {"strategy": 1}), "adaptive.strategy must be a string"),
     (_edit(["adaptive"], {"response_name": 2}), "adaptive.response_name must be a string"),
-    (_edit(["adaptive"], {"batch_size": 0}), "adaptive.batch_size must be a whole number of 1"),
+    (_edit(["adaptive"], {"batch_size": 0}), "adaptive.batch_size must be 1 or more, not 0"),
     (_edit(["adaptive"], {"stopping_max_phases": "3"}), "adaptive.stopping_max_phases"),
     (_edit(["adaptive"], {"stopping_power_threshold": None}),
      "adaptive.stopping_power_threshold must be a number"),
