@@ -5274,7 +5274,7 @@ class TestSlurmRunner:
             session_prefix="experiment-a",
         )
         assert "DOE_SESSION_DIR" in body
-        assert 'SESSION_NAME="experiment-a-' in body
+        assert 'SESSION_NAME=experiment-a"-job${JOB_ID}"' in body
 
     def test_slurm_unknown_executor_raises(self, tmp_path):
         from doe.codegen import generate_script

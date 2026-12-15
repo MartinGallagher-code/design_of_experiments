@@ -11,6 +11,7 @@ from typing import Any
 from jinja2 import Environment, PackageLoader
 
 from .models import DesignMatrix, DOEConfig
+from .runner import env_var_name
 
 
 def generate_script(
@@ -104,6 +105,7 @@ def generate_test_scaffold(cfg: DOEConfig, output_path: str, language: str = "py
 
     env = _jinja_env()
     template = env.get_template(template_map[language])
+    _env_names(cfg)  # refuse names that clash as environment variables
     context = {
         "factor_names": [f.name for f in cfg.factors],
         "fixed_factor_names": list(cfg.fixed_factors.keys()),
@@ -126,6 +128,9 @@ def _jinja_env() -> Environment:
     env.filters["tojson"] = _tojson
     env.filters["py_ident"] = _py_ident
     env.filters["sh_var"] = _sh_var
+    env.filters["shq"] = _shq
+    env.filters["one_line"] = _one_line
+    env.filters["py_doc"] = _py_doc
     return env
 
 
@@ -290,9 +295,46 @@ def _py_ident(name: str) -> str:
 
 def _sh_var(name: str) -> str:
     """Sanitize a name into an uppercase shell variable name."""
-    out = "".join(c if c.isalnum() or c == "_" else "_" for c in name).upper()
-    if not out or out[0].isdigit():
-        out = "_" + out
+    return env_var_name(name)
+
+
+def _shq(value: Any) -> str:
+    """Quote *value* as one literal shell word: no $, backtick, quote or
+    newline in a config value can run or change anything (DOE-034 F27/F41)."""
+    import shlex
+    return shlex.quote(str(value))
+
+
+def _one_line(value: Any) -> str:
+    """*value* with its line breaks turned into spaces, for a comment line
+    (a newline would end the comment and start a command)."""
+    return " ".join(str(value).splitlines())
+
+
+def _py_doc(value: Any) -> str:
+    """*value* on one line, escaped to sit inside a Python string literal."""
+    import json
+    return json.dumps(_one_line(value))[1:-1]
+
+
+def _env_names(cfg: DOEConfig) -> dict[str, str]:
+    """The environment variable each factor and fixed factor is passed in.
+
+    With ``arg_style`` ``env``, two names that map to the same variable
+    (``a-b`` and ``a_b`` both give ``A_B``) are refused: the test script
+    could only ever see one of them.
+    """
+    names = [f.name for f in cfg.factors] + list(cfg.fixed_factors)
+    out = {name: env_var_name(name) for name in names}
+    if cfg.runner.arg_style == "env":
+        seen: dict[str, str] = {}
+        for name, var in out.items():
+            if var in seen:
+                raise ValueError(
+                    f"factors '{seen[var]}' and '{name}' would both be passed "
+                    f"as environment variable {var} (arg_style env); "
+                    f"rename one of them.")
+            seen[var] = name
     return out
 
 
@@ -313,6 +355,7 @@ def _build_template_context(
     test_script = str(Path(cfg.test_script).resolve()) if cfg.test_script else ""
     base_out_directory = str(Path(cfg.out_directory or "results").resolve())
     return {
+        "env_names": _env_names(cfg),
         "runs": runs_data,
         "test_script": test_script,
         "fixed_factors": cfg.fixed_factors,

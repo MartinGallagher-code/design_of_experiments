@@ -73,13 +73,17 @@ def _coerce_response_value(
     if isinstance(raw, str) and raw.strip() == "":
         return None
     try:
-        return float(cast("str | float", raw))
+        value = float(cast("str | float", raw))
     except (TypeError, ValueError):
+        value = math.nan
+    if not math.isfinite(value):
+        # NaN / inf would turn every effect and SS into nan (DOE-034 F48).
         path = os.path.join(results_dir, f"run_{run_id}.json")
         raise ValueError(
             f"Invalid value for response '{resp_name}' in '{path}': {raw!r}. "
-            f"Expected a number. Edit the file or re-record the run."
+            f"Expected a finite number. Edit the file or re-record the run."
         ) from None
+    return value
 
 
 def analyze(

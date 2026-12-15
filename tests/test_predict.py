@@ -573,7 +573,7 @@ def test_cli_response_values(tmp_path, monkeypatch, capsys):
     assert json.loads(out)["runs"] == 15
     first.write_text(json.dumps({"y": "NaN"}))
     status, out, err = _predict(monkeypatch, capsys, ["--config", cfg, "--at", "A=1"])
-    assert status == 1 and "value for 'y' is nan, not a finite number" in err
+    assert status == 1 and "'NaN'. Expected a finite number" in err
     first.write_text(json.dumps({"y": "lots"}))
     status, out, err = _predict(monkeypatch, capsys, ["--config", cfg, "--at", "A=1"])
     assert status == 1 and "Invalid value for response 'y'" in err

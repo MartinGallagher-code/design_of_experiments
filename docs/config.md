@@ -269,6 +269,14 @@ inside each whole plot.
 |----------------|--------|---------------|-------|
 | `arg_style`    | string | `double-dash` | `double-dash` (`--name value`), `env` (`NAME=value`), `positional`. |
 
+With `env` the variable is the factor's name in upper case with each
+character other than a letter, digit or `_` replaced by `_` (`batch-size`
+is `BATCH_SIZE`; a name starting with a digit gets a leading `_`), in every
+runner, and `doe.runner.parse_factors` reads that name. Two factors (or fixed
+factors) whose names give the same variable, such as `a-b` and `a_b`, are an
+error. With `double-dash` a value may start with `-` (`-O2`):
+`parse_factors` takes the token after `--name` as its value.
+
 Results are always read from `run_<id>.json`. Configs written by doehelper
 0.7.0 and earlier carry a `result_file` key here. It is no longer a known
 key: loading such a config prints `Warning: unknown key 'result_file' in

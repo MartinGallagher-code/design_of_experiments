@@ -56,8 +56,9 @@ doe init --factors 3 --budget 30 --goal response_surface --with-test
 # 3. Generate the runner script (with optional sessions + parallelism).
 doe generate --config config.json --session baseline --parallel 4
 
-# 4. Run the experiments.
-bash run_experiments.sh
+# 4. Run the experiments (a --parallel runner is a Python script;
+#    `doe generate` prints the command that runs it).
+python3 run_experiments.py
 
 # 5. Analyse — produces a console report plus self-contained HTML.
 doe analyze --config config.json
