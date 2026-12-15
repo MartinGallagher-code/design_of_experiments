@@ -641,7 +641,8 @@ def main() -> None:
 
     if not args.command:
         parser.print_help()
-        raise SystemExit(1)
+        # The failure says so on stderr, like every other (DOE-033).
+        _exit_error("no command given; choose one of the commands above.")
 
     import doe.config
     doe.config.STRICT_KEYS = bool(getattr(args, "strict", False))
@@ -661,9 +662,9 @@ def main() -> None:
     except PermissionError as e:
         _exit_error(str(e))
     except OSError as e:
-        if "No such file or directory" in str(e):
-            _exit_error(str(e))
-        raise
+        # A path that is a directory, a full disk, a name too long: each
+        # is the user's to fix, so a message, not a traceback (DOE-033).
+        _exit_error(str(e))
 
 
 def _dispatch(args: argparse.Namespace) -> None:
@@ -823,12 +824,8 @@ def _dispatch(args: argparse.Namespace) -> None:
                             output_path=args.output, partial=args.partial)
 
     elif args.command == "suggest":
-        from doe.suggest import suggest
-        if args.categorical < 0 or args.categorical > args.factors:
-            raise ValueError(
-                f"--categorical ({args.categorical}) must be between "
-                f"0 and --factors ({args.factors})."
-            )
+        from doe.suggest import check_counts, suggest
+        check_counts(args.factors, args.responses, args.categorical)
         kinds = ["categorical"] * args.categorical + (
             ["continuous"] * (args.factors - args.categorical)
         )
@@ -1042,6 +1039,11 @@ def _dispatch(args: argparse.Namespace) -> None:
             if args.batch_size < 1:
                 raise ValueError(f"--batch-size must be at least 1, got {args.batch_size}.")
             adaptive_cfg.batch_size = args.batch_size
+        from doe.design import MAX_RUNS
+        if adaptive_cfg.batch_size > MAX_RUNS:
+            # A batch of billions ran until memory ran out (DOE-033).
+            raise ValueError(f"the batch size {adaptive_cfg.batch_size:,} is more "
+                             f"runs than doe builds ({MAX_RUNS:,}).")
         try:
             new_matrix, state = plan_next_batch(
                 matrix, cfg, adaptive_cfg,
@@ -1093,7 +1095,8 @@ def _no_results_message(cfg: DOEConfig, matrix: DesignMatrix,
 def _print_no_results(cfg: DOEConfig, matrix: DesignMatrix,
                       searched_dir: str | None = None,
                       args: argparse.Namespace | None = None) -> None:
-    """Print the missing-results guidance.
+    """Print the missing-results guidance, its first line an ``Error:`` line
+    like every other failure's (DOE-033).
 
     Counts the result files there are, so the message tells "none yet" from
     "some missing", and names the config file and command actually used.
@@ -1110,12 +1113,12 @@ def _print_no_results(cfg: DOEConfig, matrix: DesignMatrix,
                if not os.path.exists(os.path.join(directory, f"run_{r.run_id}.json"))]
     n_done = n_runs - len(missing)
     if n_done == 0:
-        print(f"No results found in '{directory}/'.")
+        print(f"Error: No results found in '{directory}/'.")
         print()
         print(f"This experiment has {n_runs} runs, none of them completed yet.")
     else:
         shown = ", ".join(str(m) for m in missing[:20]) + (", ..." if len(missing) > 20 else "")
-        print(f"Results missing in '{directory}/' for {len(missing)} of {n_runs} runs "
+        print(f"Error: Results missing in '{directory}/' for {len(missing)} of {n_runs} runs "
               f"(run IDs: {shown}).")
         print()
         print(f"{n_done} of {n_runs} runs have results; the other {len(missing)} "
@@ -1289,13 +1292,9 @@ def _handle_init_bootstrap(args: argparse.Namespace) -> None:
         raise CommandError("--budget is required when bootstrapping with --factors.")
     if args.factors < 1 or args.budget < 1:
         raise CommandError("--factors and --budget must both be positive.")
-    if args.categorical < 0 or args.categorical > args.factors:
-        raise CommandError(
-            f"--categorical ({args.categorical}) must be between "
-            f"0 and --factors ({args.factors})."
-        )
 
-    from doe.suggest import suggest
+    from doe.suggest import check_counts, suggest
+    check_counts(args.factors, args.responses, args.categorical)
     from doe.codegen import generate_config_template, generate_test_scaffold
     from doe.config import load_config
 

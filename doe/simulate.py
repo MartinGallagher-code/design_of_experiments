@@ -135,6 +135,10 @@ def _resolve_target(target: str) -> Callable[..., Any]:
     directory first and then the user's PYTHONPATH, as ``python -m`` would;
     file-path form via spec-from-file so ad-hoc scripts work without
     sys.path tweaking.
+
+    A target that cannot be resolved is a ValueError, which the CLI prints
+    as an ``Error:`` line: a module that does not import, a name it lacks,
+    or a name that is not a function each used to be a traceback (DOE-033).
     """
     if ":" not in target:
         raise ValueError(
@@ -149,7 +153,7 @@ def _resolve_target(target: str) -> Callable[..., Any]:
             )
         spec = importlib.util.spec_from_file_location("__doe_simulator__", module_part)
         if spec is None or spec.loader is None:
-            raise ImportError(f"Could not load simulator from '{module_part}'")
+            raise ValueError(f"Could not load simulator from '{module_part}'")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     else:
@@ -162,17 +166,21 @@ def _resolve_target(target: str) -> Callable[..., Any]:
             sys.path.insert(0, cwd)
         try:
             module = importlib.import_module(module_part)
+        except ImportError as e:
+            raise ValueError(
+                f"Could not import simulator module '{module_part}': {e}"
+            ) from None
         finally:
             if added:
                 sys.path.remove(cwd)
 
     if not hasattr(module, func_name):
-        raise AttributeError(
+        raise ValueError(
             f"Simulator module has no '{func_name}' attribute."
         )
     func: Callable[..., Any] = getattr(module, func_name)
     if not callable(func):
-        raise TypeError(f"Simulator target '{target}' is not callable.")
+        raise ValueError(f"Simulator target '{target}' is not callable.")
     return func
 
 

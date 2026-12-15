@@ -5,7 +5,7 @@ from __future__ import annotations
 import itertools
 import math
 import random
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .levels import format_level, is_whole_number
 from .models import DOEConfig, DesignMatrix, ExperimentRun, Factor
@@ -32,7 +32,77 @@ def _can_sweep(factor: Factor) -> bool:
         return False
 
 
+#: The most runs a design may have. A config past it (64 two-level factors
+#: in a full factorial, a factor with 100,000 levels, replicate_center of a
+#: million) used to run until it exhausted memory (DOE-033).
+MAX_RUNS = 100_000
+
+#: The most work the D-optimal row exchange may do, as candidate points
+#: times runs: about 30 seconds (8 two-level continuous factors, 3^8
+#: candidates by 16 runs). Its time grows with the product, so a larger
+#: one used to look like a hang.
+MAX_D_OPTIMAL_WORK = 120_000
+
+
+def _sweep_count(factor: Factor, n_points: int, operation: str) -> int:
+    """How many levels a sweep gives *factor* (see _linear_sweep/_log_sweep)."""
+    if not _can_sweep(factor):
+        return len(factor.levels)
+    if operation == "linear_sweep" and (factor.dtype or "").strip().lower() == "int":
+        low, high = float(factor.levels[0]), float(factor.levels[1])
+        if not (math.isfinite(low) and math.isfinite(high)):
+            raise ValueError(
+                f"Factor '{factor.name}' has levels {factor.levels}: a sweep "
+                f"needs finite numbers.")
+        return max(0, int(round(high)) - int(round(low)) + 1)
+    return n_points
+
+
+def _check_size(cfg: DOEConfig) -> None:
+    """Refuse, before building it, a design too big to build or run."""
+    k = len(cfg.factors)
+    counts = [len(f.levels) for f in cfg.factors]
+    op = cfg.operation
+    if op == "full_factorial":
+        base = math.prod(counts)
+    elif op == "split_plot":
+        base = math.prod(counts) * max(1, cfg.whole_plot_replicates)
+    elif op in ("linear_sweep", "log_sweep"):
+        n_points = cfg.sweep_points if cfg.sweep_points > 0 else (
+            cfg.lhs_samples if cfg.lhs_samples > 0 else 8)
+        base = math.prod(_sweep_count(f, n_points, op) for f in cfg.factors)
+    elif op == "central_composite":
+        base = 2 ** k + 2 * k + 8
+    elif op == "mixture_simplex_centroid":
+        base = 2 ** k - 1
+    elif op in ("latin_hypercube", "d_optimal"):
+        base = cfg.lhs_samples
+    else:
+        base = k + 1  # every other design has at least k + 1 runs
+    total = (base + max(0, cfg.replicate_center)) * max(1, cfg.block_count)
+    if total > MAX_RUNS:
+        raise ValueError(
+            f"This {op} design would have {total:,} runs, more than doe builds "
+            f"({MAX_RUNS:,}). Use fewer factors, levels, blocks or replicates, "
+            f"or a design that grows more slowly (fractional_factorial, "
+            f"plackett_burman, latin_hypercube, d_optimal).")
+    if op == "d_optimal":
+        candidates = math.prod(
+            3 if f.type in ("continuous", "ordinal") and _can_sweep(f) else n
+            for f, n in zip(cfg.factors, counts))
+        from .rsm import _factor_columns
+        n_columns = sum(len(_factor_columns(f)) for f in cfg.factors)
+        n_runs = cfg.lhs_samples if cfg.lhs_samples > 0 else max(n_columns + 2, 2 * n_columns)
+        if candidates > n_runs and candidates * n_runs > MAX_D_OPTIMAL_WORK:
+            raise ValueError(
+                f"A d_optimal design here searches {candidates:,} candidate "
+                f"points for {n_runs} runs, too many to finish in reasonable "
+                f"time (doe stops at {MAX_D_OPTIMAL_WORK:,} candidates x runs). "
+                f"Use fewer factors or levels, or latin_hypercube.")
+
+
 def generate_design(cfg: DOEConfig, seed: int | None = None) -> DesignMatrix:
+    _check_size(cfg)
     if cfg.operation == "full_factorial":
         base_runs = _full_factorial(cfg)
     elif cfg.operation == "plackett_burman":
@@ -135,6 +205,23 @@ def _full_factorial(cfg: DOEConfig) -> list[ExperimentRun]:
     return runs
 
 
+def _pb_matrix(pyDOE3: Any, n_factors: int) -> Any:
+    """pyDOE3's Plackett-Burman matrix for *n_factors* factors.
+
+    pbdesign builds only 2^k, 12*2^k and 20*2^k runs and fails an assertion
+    for a factor count those sizes do not fit directly (24-27, 32-35, 40,
+    48, 64 and more). Ask for more factors until it succeeds and keep the
+    first *n_factors* columns: unused columns of a Plackett-Burman design
+    are the usual dummy factors, and the design stays orthogonal (DOE-033).
+    """
+    n = n_factors
+    while True:  # ends by n = 2^k - 1 at the latest, which always works
+        try:
+            return pyDOE3.pbdesign(n)[:, :n_factors]
+        except AssertionError:
+            n += 1
+
+
 def _plackett_burman(cfg: DOEConfig) -> list[ExperimentRun]:
     try:
         import pyDOE3
@@ -145,7 +232,7 @@ def _plackett_burman(cfg: DOEConfig) -> list[ExperimentRun]:
         )
 
     n_factors = len(cfg.factors)
-    matrix = pyDOE3.pbdesign(n_factors)
+    matrix = _pb_matrix(pyDOE3, n_factors)
     factor_names = [f.name for f in cfg.factors]
 
     runs = []
@@ -827,31 +914,30 @@ def _taguchi(cfg: DOEConfig) -> list[ExperimentRun]:
     n_factors = len(cfg.factors)
     levels_per_factor = [len(f.levels) for f in cfg.factors]
 
-    # Try to find a suitable orthogonal array
-    try:
-        available = pyDOE3.list_orthogonal_arrays()
-        # Find smallest OA that accommodates all factors
-        best_oa = None
-        best_runs = float('inf')
-        for oa_name in available:
-            try:
-                oa = pyDOE3.get_orthogonal_array(oa_name)
-                if oa.shape[1] >= n_factors:
-                    max_level_in_oa = int(oa.max()) + 1
-                    if max_level_in_oa >= max(levels_per_factor) and oa.shape[0] < best_runs:
-                        best_runs = oa.shape[0]
-                        best_oa = oa_name
-            except Exception:
-                continue
+    # Find the smallest orthogonal array that accommodates all factors.
+    best_oa = None
+    best_runs = float('inf')
+    for oa_name in pyDOE3.list_orthogonal_arrays():
+        try:
+            oa = pyDOE3.get_orthogonal_array(oa_name)
+            if oa.shape[1] >= n_factors:
+                max_level_in_oa = int(oa.max()) + 1
+                if max_level_in_oa >= max(levels_per_factor) and oa.shape[0] < best_runs:
+                    best_runs = oa.shape[0]
+                    best_oa = oa_name
+        except Exception:
+            continue
 
-        if best_oa:
-            matrix = pyDOE3.get_orthogonal_array(best_oa)[:, :n_factors]
-        else:
-            # Fallback: use taguchi_design directly
-            matrix = pyDOE3.taguchi_design(levels_per_factor)
-    except (AttributeError, TypeError):
-        # Older pyDOE3 versions may not have list_orthogonal_arrays
-        matrix = pyDOE3.taguchi_design(levels_per_factor)
+    if best_oa is None:
+        # pyDOE3's taguchi_design needs an array name too, so there is no
+        # fallback: the old call raised a TypeError (DOE-033).
+        raise ValueError(
+            f"No Taguchi orthogonal array has room for {n_factors} factor(s) "
+            f"with up to {max(levels_per_factor)} levels (the largest arrays are "
+            f"L64(2^31), L64(4^21) and L81(3^40)). Use fewer factors or levels, "
+            f"or another design such as d_optimal or latin_hypercube."
+        )
+    matrix = pyDOE3.get_orthogonal_array(best_oa)[:, :n_factors]
 
     factor_names = [f.name for f in cfg.factors]
     runs = []
@@ -1207,6 +1293,9 @@ def augment_design(
         n_center = _AUGMENT_CENTRE_RUNS.get(augment_type, 0)
     if n_center < 0:
         raise ValueError(f"the number of centre runs cannot be negative ({n_center})")
+    if n_center > MAX_RUNS:
+        raise ValueError(f"--center {n_center:,} is more runs than doe builds "
+                         f"({MAX_RUNS:,}).")
 
     if seed is None:
         # Without --seed, a design built with a seed is augmented with the

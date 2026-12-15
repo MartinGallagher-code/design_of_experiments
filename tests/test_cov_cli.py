@@ -180,15 +180,17 @@ def test_main_oserror_no_such_file(tmp_path, monkeypatch, capsys):
     assert "Error" in out
 
 
-def test_main_oserror_other_reraises(tmp_path, monkeypatch):
+def test_main_oserror_other_is_an_error(tmp_path, monkeypatch, capsys):
+    """Any OSError is an 'Error:' line and exit 1, not a traceback: it used
+    to be re-raised unless it said 'No such file or directory' (DOE-033)."""
     cfg = _write_config(tmp_path, _config_dict())
 
     def _raise(*a, **k):
         raise OSError("disk exploded")
 
     monkeypatch.setattr(doe.cli, "load_config", _raise)
-    with pytest.raises(OSError):
-        _run(monkeypatch, ["info", "--config", cfg])
+    _run_fails(monkeypatch, ["info", "--config", cfg])
+    assert "Error: disk exploded" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------

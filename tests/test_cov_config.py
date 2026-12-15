@@ -350,7 +350,7 @@ class TestResolveTargetCov:
         # line 150 -- a path with no import loader (.txt suffix).
         p = tmp_path / "sim.txt"
         p.write_text("def sim(f):\n    return {}\n")
-        with pytest.raises(ImportError, match="Could not load simulator"):
+        with pytest.raises(ValueError, match="Could not load simulator"):
             _resolve_target(f"{p}:sim")
 
     def test_plain_module_import(self):
@@ -360,13 +360,18 @@ class TestResolveTargetCov:
 
     def test_missing_attribute(self):
         # line 157
-        with pytest.raises(AttributeError, match="no 'definitely_absent'"):
+        with pytest.raises(ValueError, match="no 'definitely_absent'"):
             _resolve_target("math:definitely_absent")
 
     def test_non_callable_target(self):
         # line 162
-        with pytest.raises(TypeError, match="is not callable"):
+        with pytest.raises(ValueError, match="is not callable"):
             _resolve_target("math:pi")
+
+    def test_module_that_does_not_import(self):
+        # DOE-033: '--func 1:2:3' raised ModuleNotFoundError.
+        with pytest.raises(ValueError, match="Could not import simulator module '1:2'"):
+            _resolve_target("1:2:3")
 
 
 class TestUpdateLatestSymlinkCov:

@@ -18,6 +18,16 @@ an error instead (every one is listed, on stderr, and the command exits
 with status 1). `metadata` and `fixed_factors` are
 free-form, so their keys are not checked.
 
+Each value must also have its JSON type: a section (`settings`, `runner`,
+`metadata`, `fixed_factors`) an object, `factors` and `responses` lists, a
+level a string or number, a name a non-empty string, a count in `settings`
+a whole number of 0 or more, a constraint a string. Anything else is an
+error that names the key and what it holds, for example:
+
+```
+Error: settings.block_count must be a whole number, not a string ("2")
+```
+
 ## Top level
 
 ```json
@@ -198,6 +208,20 @@ Banned: attribute access, function calls, imports.
 | `test_script`         | string | `""`               | Path to the script the runner calls. |
 | `out_directory`       | string | `""`               | Where `run_*.json` go (and `design_matrix.json`). Left empty, `results` is used. |
 | `processed_directory` | string | `""`               | Where `analyze` writes its plots and `report.html`. Left empty, the results directory is used. |
+
+A design may have at most 100,000 runs, counting blocks and centre points:
+a larger one (a full factorial of 30 two-level factors, a factor with
+100,000 levels, `replicate_center` of a million) is refused before it is
+built, with the run count, instead of running until memory runs out. A
+`d_optimal` design is also refused when its search would take too long:
+when its candidate points (three per two-level numeric factor, the levels
+of any other) times its runs pass 120,000, about eight two-level factors.
+A `taguchi` design needs an orthogonal array with room for its factors and
+levels; the largest are L64(2^31), L64(4^21) and L81(3^40), and a config
+past them is an error. A `plackett_burman` design takes any number of
+factors: where pyDOE3 has no array of the next size up (24 to 27 factors,
+for example), the next array that it has is used and its extra columns
+left out.
 
 ### Split-plot designs (`split_plot`)
 
