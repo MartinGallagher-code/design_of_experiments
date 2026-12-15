@@ -1778,7 +1778,10 @@ def export_csv(report: AnalysisReport, output_dir: str) -> list[str]:
             writer = csv.writer(f)
             writer.writerow(["factor_name", "main_effect", "std_error", "pct_contribution", "ci_low", "ci_high"])
             for e in analysis.effects:
-                writer.writerow([e.factor_name, e.main_effect, e.std_error, e.pct_contribution, e.ci_low, e.ci_high])
+                # No standard error (a 3+ level range of means), no interval:
+                # blank, as std_error is, not a false 0.0 to 0.0 (DOE-029).
+                ci = ([e.ci_low, e.ci_high] if e.std_error is not None else ["", ""])
+                writer.writerow([e.factor_name, e.main_effect, e.std_error, e.pct_contribution, *ci])
         created.append(effects_path)
 
         # Summary stats CSV
@@ -1827,14 +1830,13 @@ def export_csv(report: AnalysisReport, output_dir: str) -> list[str]:
                 writer = csv.writer(f)
                 writer.writerow(["scope", "factor", "n_levels", "power_at_delta", "mde_at_target",
                                  "error_term"])
-                writer.writerow(["__summary__", "", "", "", ""])
-                writer.writerow(["n_runs", "", "", ap.n_runs, ""])
-                writer.writerow(["df_error", "", "", ap.df_error, ""])
-                writer.writerow(["sigma", "", "", ap.sigma, ""])
-                writer.writerow(["residual_ms", "", "", ap.residual_ms, ""])
-                writer.writerow(["alpha", "", "", ap.alpha, ""])
-                writer.writerow(["delta", "", "", ap.delta, ""])
-                writer.writerow(["target_power", "", "", ap.target_power, ""])
+                # Every row has the header's six fields (DOE-029).
+                writer.writerow(["__summary__", "", "", "", "", ""])
+                for key, value in (("n_runs", ap.n_runs), ("df_error", ap.df_error),
+                                   ("sigma", ap.sigma), ("residual_ms", ap.residual_ms),
+                                   ("alpha", ap.alpha), ("delta", ap.delta),
+                                   ("target_power", ap.target_power)):
+                    writer.writerow([key, "", "", value, "", ""])
                 for power_entry in ap.per_factor:
                     mde = power_entry.mde_at_target if power_entry.mde_at_target != float("inf") else ""
                     writer.writerow(["per_factor", power_entry.factor_name, power_entry.n_levels,

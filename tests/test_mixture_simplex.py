@@ -362,8 +362,9 @@ def _cli(monkeypatch, capsys, argv):
 def test_steepest_is_refused_for_a_mixture(tmp_path, monkeypatch, capsys):
     cfg, _, _ = _experiment(tmp_path)
     status, out, err = _cli(monkeypatch, capsys, ["optimize", "--config", cfg, "--steepest"])
-    assert status == 0, err
-    assert "Steepest ascent is not defined for a mixture design" in out
+    # A refusal (DOE-029): exit status 1, the reason on stderr.
+    assert status == 1, err
+    assert "Error: steepest ascent is not defined for a mixture design" in err
     assert "Predicted" not in out
 
 

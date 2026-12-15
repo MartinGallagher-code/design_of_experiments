@@ -110,7 +110,8 @@ def achieved_power(
     so the report always has a "power at a generic 2σ effect" column.
 
     ``df_error`` is capped at the runs left after the main-effects model
-    (``n_runs - 1 - sum(levels - 1)``) so no error df is ever invented.
+    (``n_runs - 1 - sum(levels - 1)``, counting the levels the design
+    runs) so no error df is ever invented.
     Returns ``None`` when that leaves no error degrees of freedom (a
     saturated design with no estimable error term).
 
@@ -122,7 +123,7 @@ def achieved_power(
     ``n_runs`` runs with variance ``MS_wp``.
     """
     n_runs = len(matrix.runs)
-    df_error = min(int(df_error), main_effects_error_df(n_runs, factors))
+    df_error = min(int(df_error), main_effects_error_df(n_runs, factors, matrix.runs))
     if df_error < 1:
         return None
     sigma = float(residual_ms) ** 0.5
@@ -130,9 +131,15 @@ def achieved_power(
 
     entries: list[AchievedPowerEntry] = []
     for f in factors:
-        n_levels = len(f.levels)
+        # The levels the design runs, not the config's list: a surface
+        # design runs three or five levels of a factor given two (DOE-029).
+        counts = level_counts(matrix.runs, f)
+        n_levels = len(counts)
         if n_levels < 2:
             continue
+        # The smallest level's runs: more runs at any level can only raise
+        # the non-centrality, so the power stays a guaranteed figure.
+        per_level = min(counts) * n_levels
         if whole_plot is not None and f.name == whole_plot[0]:
             wp_ms, wp_df = float(whole_plot[1]), int(whole_plot[2])
             wp_sigma = wp_ms ** 0.5
@@ -142,9 +149,9 @@ def achieved_power(
                 wp_power, wp_mde = 0.0, float("inf")
             else:
                 wp_power = power_for_factor(
-                    n_runs, n_levels, wp_df, chosen_delta, wp_sigma, alpha)
+                    per_level, n_levels, wp_df, chosen_delta, wp_sigma, alpha)
                 wp_mde = mde_for_factor(
-                    n_runs, n_levels, wp_df, wp_sigma, target_power, alpha)
+                    per_level, n_levels, wp_df, wp_sigma, target_power, alpha)
             entries.append(AchievedPowerEntry(
                 factor_name=f.name,
                 n_levels=n_levels,
@@ -155,8 +162,8 @@ def achieved_power(
                 error_df=wp_df,
             ))
             continue
-        p = power_for_factor(n_runs, n_levels, df_error, chosen_delta, sigma, alpha)
-        mde = mde_for_factor(n_runs, n_levels, df_error, sigma, target_power, alpha)
+        p = power_for_factor(per_level, n_levels, df_error, chosen_delta, sigma, alpha)
+        mde = mde_for_factor(per_level, n_levels, df_error, sigma, target_power, alpha)
         entries.append(AchievedPowerEntry(
             factor_name=f.name,
             n_levels=n_levels,
@@ -176,9 +183,33 @@ def achieved_power(
     )
 
 
-def main_effects_error_df(n_runs: int, factors: list[Factor]) -> int:
-    """Error df left after the intercept and every factor's main effect."""
-    return n_runs - 1 - sum(max(0, len(f.levels) - 1) for f in factors)
+def level_counts(runs: list[ExperimentRun], factor: Factor) -> list[int]:
+    """How many of *runs* are at each level of *factor* that they run.
+
+    The config's levels when no run sets the factor (a design not built
+    from this config's factors).
+    """
+    counts: dict[str, int] = {}
+    for run in runs:
+        if factor.name in run.factor_values:
+            value = str(run.factor_values[factor.name])
+            counts[value] = counts.get(value, 0) + 1
+    if not counts:
+        return [max(1, len(runs) // max(1, len(factor.levels)))] * len(factor.levels)
+    return list(counts.values())
+
+
+def main_effects_error_df(n_runs: int, factors: list[Factor],
+                          runs: list[ExperimentRun] | None = None) -> int:
+    """Error df left after the intercept and every factor's main effect.
+
+    Each factor's main effect has one df per level beyond the first: the
+    levels *runs* (the design) sets, else the config's.
+    """
+    def n_levels(f: Factor) -> int:
+        return len(level_counts(runs, f)) if runs is not None else len(f.levels)
+
+    return n_runs - 1 - sum(max(0, n_levels(f) - 1) for f in factors)
 
 
 @dataclass
