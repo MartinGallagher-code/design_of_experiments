@@ -5,6 +5,51 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.12] — 2026-12-14
+
+Definitive screening designs built from conference matrices (shared_tools
+ticket DOE-038).
+
+### Fixed
+
+- A definitive screening design is built from a real conference matrix:
+  the runs C, -C and one centre run (Jones and Nachtsheim 2011; Xiao, Lin
+  and Bai 2012). Before, the signs were drawn at random and the diagonal
+  was +1, not 0: each factor sat at its middle level only in the centre
+  run, and the main effects were correlated (in the 5-factor design two
+  of them completely, correlation -1, and two others -0.6). Now, for every
+  number of factors,
+  each main effect is orthogonal to every other, to every squared term and
+  to every two-factor interaction.
+- The run count is the textbook one: 2m + 1 for an even number of factors
+  m and 2m + 3 for an odd m (the conference matrix of order m + 1 with its
+  last column dropped). It was the other way round: 2m + 1 for odd m and
+  2m + 3 (two extra centre runs) for even m. So 3 factors take 9 runs
+  (were 7), 4 take 9 (were 11), 5 take 13 (were 11), 6 take 13 (were 15).
+  `doe suggest` and `doe init` report the new counts, which equal the runs
+  `doe generate` makes. Where no conference matrix of the order is built
+  (22, 34, 36, 46, ...), the next order is used: 21 and 22 factors take 49
+  runs.
+- The matrices come from Paley's construction over GF(q), q an odd prime
+  or prime power (orders 4, 6, 8, 10, 12, 14, 18, 20, 24, 26, 28, 30, ...),
+  and from doubling an antisymmetric one (16, 40, ...), in the new module
+  `doe/conference.py`.
+- Shipped templates whose design changes (`doe generate --seed 42`, all
+  220 compared): 301_laser_cutting_parameters (5 factors), 13 runs instead
+  of 11; its README says so. No other template uses definitive screening.
+
+### Tests
+
+- For 3 to 50 factors: main effects orthogonal to each other and to every
+  squared and two-factor-interaction column, the run count, and three zeros
+  per factor. Every conference matrix built for orders 4 to 100 is checked.
+- Against daewr's `DefScreen` (Jones and Nachtsheim's published designs,
+  `tests/reference/daewr_dsd.json`, written by `tests/reference/r/dsd.R`):
+  for 4, 6, 8 and 10 factors doehelper's design is theirs up to
+  relabelling factors, switching signs and reordering runs; their designs
+  for 5, 7, 9, 11 and 12 factors are not orthogonal, doehelper's are.
+  `docs/validation.md` has the row and the regeneration command.
+
 ## [0.8.11] — 2026-12-14
 
 Differential and property-based tests of doehelper against statsmodels,

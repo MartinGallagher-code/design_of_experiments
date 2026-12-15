@@ -32,6 +32,7 @@ are matched to the precision they are printed with; R's to a relative
 | Power and sample size | (in `r_values.json`) | Montgomery, Section 3.7.1 (the least favourable non-centrality); Cohen (1988), Exercise 8.1, p. 357 | power and the minimum detectable effect against R `pwr.anova.test` and `pwr.t.test` for 2, 3 and 4 levels; Cohen's exercise, 0.51 |
 | Fraction choice and resolution | (in `r_values.json`) | FrF2's catalogue of minimum-aberration designs (Chen, Sun and Wu, 1993) | runs, resolution and word-length pattern of the fraction built for 4 to 11 factors at Resolution III, IV and V; and (`frf2_catalogue.json`) for 4 to 32 factors at Resolution III to VII up to 128 runs |
 | Plackett-Burman aliasing | (in `r_values.json`) | the 12-run design's known +-1/3 correlation of each main effect with every 2FI not containing it, checked with DoE.base `pb(12)` | the alias report's correlations |
+| Definitive screening designs | (in `daewr_dsd.json`) | Jones and Nachtsheim (2011), *J. Quality Technology* 43(1), 1-15, as stored in daewr's `DefScreen` | for 4, 6, 8 and 10 factors the design is theirs (the same runs once factors are relabelled, signs switched and runs reordered); for every factor count from 3 to 50, main effects orthogonal to each other and to every squared and two-factor-interaction column (`tests/test_definitive_screening.py`) |
 | The command line | `montgomery_ex6_2_filtration` | as above | `doe generate` then `doe analyze`: the printed ANOVA table and main effects |
 
 The data for the Montgomery examples are as transcribed in the
@@ -103,6 +104,19 @@ and the tests check them that way.
   always minimum aberration. (Before 0.8.10 the 9- and 10-factor
   Resolution IV fractions in 32 runs had 10 and 16 words of length four,
   against the catalogue's 6 and 10.)
+- **Definitive screening designs are conference-matrix designs.**
+  doehelper builds a DSD as C, -C and a centre run from a conference
+  matrix C (Paley's construction, or the doubling of an antisymmetric
+  one), so its main effects are exactly orthogonal to each other and to
+  the second-order terms: 2m + 1 runs for an even number of factors m,
+  2m + 3 for an odd m (the matrix of order m + 1 with a column dropped,
+  Xiao, Lin and Bai 2012). Jones and Nachtsheim's designs for an odd m
+  and for 12 factors came from a computer search and have 2m + 1 runs
+  but slightly correlated main effects, so doehelper's differ there. Where
+  doehelper cannot build a conference matrix of the order needed (22 and
+  34 do not exist; 36 and 46 need other constructions), it uses the next
+  order it can: 21 and 22 factors take 49 runs, 33 to 36 take 77 and 45
+  and 46 take 97.
 - **Power is for the least favourable arrangement.** `doe power` and the
   achieved-power table take a difference delta between two level means and
   give the power for the arrangement of means that is hardest to detect
@@ -153,4 +167,17 @@ docker run --rm -v "$PWD:/repo" rocker/r-ver:4.4 bash -c '
   Rscript -e "install.packages(c(\"jsonlite\",\"FrF2\"),
               repos=\"https://cloud.r-project.org\")" >/dev/null &&
   Rscript /repo/tests/reference/r/ma_catalogue.R /repo'
+```
+
+The published definitive screening designs (`tests/reference/daewr_dsd.json`)
+come from daewr's `DefScreen`, made with daewr 1.2.11. The script is read
+from standard input and the JSON written to standard output, so nothing is
+mounted:
+
+```bash
+docker run --rm -i rocker/r-ver:4.4 bash -c '
+  Rscript -e "install.packages(c(\"jsonlite\",\"daewr\"),
+              repos=\"https://cloud.r-project.org\")" >/dev/null 2>&1 &&
+  cat > /tmp/dsd.R && Rscript /tmp/dsd.R' \
+  < tests/reference/r/dsd.R > tests/reference/daewr_dsd.json
 ```

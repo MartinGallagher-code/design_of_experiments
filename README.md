@@ -278,7 +278,7 @@ If omitted, defaults to a single response named `"response"`.
 | `latin_hypercube` | Space-filling design for continuous factors | Any factor types; continuous factors are interpolated |
 | `central_composite` | Response surface methodology (CCD) | Exactly 2 numeric levels per factor |
 | `box_behnken` | 3-level response surface design | At least 3 factors, exactly 2 numeric levels each |
-| `definitive_screening` | Modern 3-level screening design (Jones-Nachtsheim) | At least 3 factors, exactly 2 numeric levels each |
+| `definitive_screening` | Modern 3-level screening design (Jones-Nachtsheim) built from a conference matrix: 2k+1 runs for an even k, 2k+3 for an odd k; main effects orthogonal to each other and to squares and 2FIs | At least 3 factors, exactly 2 numeric levels each |
 | `taguchi` | Orthogonal array design with S/N ratios | Any factor types |
 | `d_optimal` | Algorithmically optimized design (Fedorov exchange) | Any factor types; set `lhs_samples` for desired run count |
 | `mixture_simplex_lattice` | Simplex-lattice for mixture/formulation experiments | Components that sum to 1 |
