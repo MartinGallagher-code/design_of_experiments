@@ -27,7 +27,9 @@ CLI::
 
 from __future__ import annotations
 
+import inspect
 import json
+import math
 import os
 from dataclasses import dataclass, field, asdict
 from collections.abc import Callable
@@ -96,6 +98,11 @@ def calibrate(
 
     if not params:
         raise ValueError("calibrate requires at least one parameter.")
+    names = [p.name for p in params]
+    repeated = sorted({n for n in names if names.count(n) > 1})
+    if repeated:
+        raise ValueError(f"parameter(s) given more than once: {', '.join(repeated)}")
+    _check_signature(sim, names)
 
     weights = response_weights or {}
     runs_with_data = [r for r in runs if r.run_id in observed]
@@ -158,6 +165,13 @@ def calibrate(
     rmse_after, per_resp_after = _residual_metrics(
         sim, runs_with_data, observed, response_names, fitted_params, weights,
     )
+    if not math.isfinite(rmse_after):
+        # A fit that produced nothing is a failure, not a result (DOE-034 F32).
+        raise ValueError(
+            f"the calibration gave no finite residuals (RMSE {rmse_after}): the "
+            f"simulator returned NaN or infinite values, or failed, at the "
+            f"fitted parameters {fitted_params}."
+        )
 
     return CalibrationResult(
         fitted_params=fitted_params,
@@ -169,6 +183,41 @@ def calibrate(
         n_iterations=n_iters,
         per_response_rmse=per_resp_after,
     )
+
+
+def _check_signature(sim: Callable[..., dict[str, float]], names: list[str]) -> None:
+    """Refuse --params that the simulator does not take, or that miss one it
+    needs.
+
+    The simulator is called as ``sim(factors, **params)``. A wrong name used
+    to end in a ``TypeError`` traceback on the first call (DOE-034 F32). A
+    callable whose signature cannot be read is not checked.
+    """
+    try:
+        sig = inspect.signature(sim)
+    except (TypeError, ValueError):
+        return
+    plist = list(sig.parameters.values())
+    positional = (inspect.Parameter.POSITIONAL_ONLY,
+                  inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    if plist and plist[0].kind in positional:
+        plist = plist[1:]  # the factor dict
+    var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in plist)
+    takes = [p.name for p in plist if p.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)]
+    needs = [p.name for p in plist if p.name in takes and p.default is p.empty]
+    extra = [] if var_kw else [n for n in names if n not in takes]
+    missing = [n for n in needs if n not in names]
+    problems = []
+    if extra:
+        problems.append(f"it takes no parameter {', '.join(extra)}")
+    if missing:
+        problems.append(f"it needs {', '.join(missing)}, which --params does not give")
+    if problems:
+        raise ValueError(
+            f"--params do not match the simulator {getattr(sim, '__name__', sim)}"
+            f"{sig}: " + "; ".join(problems)
+        )
 
 
 def _weighted_sse(
@@ -239,8 +288,17 @@ def parse_param_spec(spec: str) -> CalibrationParam:
             f"Param spec must be 'name:low:high' or 'name:initial:low:high', "
             f"got {spec!r}"
         )
+    if not name:
+        raise ValueError(f"Param spec {spec!r} has no name")
+    # Infinite or NaN bounds made the starting value NaN, and the fit
+    # reported NaN with status 0 (DOE-034 F32).
+    if not (math.isfinite(low_f) and math.isfinite(high_f) and math.isfinite(initial)):
+        raise ValueError(f"Param {name!r} needs finite numbers, got {spec!r}")
     if low_f > high_f:
         raise ValueError(f"Param {name!r} bounds reversed: low={low_f} > high={high_f}")
+    if not low_f <= initial <= high_f:
+        raise ValueError(f"Param {name!r} initial value {initial:g} is outside "
+                         f"its bounds [{low_f:g}, {high_f:g}]")
     return CalibrationParam(name=name, initial=initial, low=low_f, high=high_f)
 
 

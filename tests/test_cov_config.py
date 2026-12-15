@@ -205,7 +205,7 @@ class TestConfigValidation:
             test_script="/no/such/script/at/all.sh",
         )
         _validate_config(cfg, strict=True)
-        out = capsys.readouterr().out
+        out = capsys.readouterr().err
         assert "does not exist" in out
 
 

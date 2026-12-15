@@ -666,7 +666,7 @@ Effect:    ████████████ ██████    ███�
 
 **The 80% rule:** Factors whose cumulative contribution reaches 80% are the "vital few" — focus your attention on these. The rest can usually be fixed at convenient values.
 
-> **The Pareto threshold is configurable** in this tool. If 80% is too aggressive for your application, adjust it.
+> **The Pareto threshold is 80%** on the command line and in reports. It can be changed only from Python, with the `pareto_threshold` argument of `doe.analysis.analyze()`; there is no CLI flag or config key for it.
 
 ### Interaction Effects
 

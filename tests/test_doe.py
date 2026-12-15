@@ -1750,7 +1750,7 @@ class TestLogSweep:
     def test_log_sweep_passes_through_non_numeric_levels(self, tmp_path):
         """Non-numeric 2-level factors are not swept, just passed through."""
         cfg_dict = _make_config_dict(
-            factors=[{"name": "x", "levels": ["low", "high"], "type": "continuous"}],
+            factors=[{"name": "x", "levels": ["low", "high"], "type": "ordinal"}],
             operation="log_sweep",
         )
         path = _write_config(tmp_path, cfg_dict)
