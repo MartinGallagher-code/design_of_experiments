@@ -16,7 +16,7 @@ You are tuning an InfiniBand HDR (200 Gb/s) network fabric for a latency-sensiti
 |--------|-----|------|------|------|-------------|
 | mtu | 2048 | 4096 | continuous | bytes | Maximum transmission unit |
 | queue_depth | 64 | 512 | continuous | | Send/receive queue depth |
-| rdma_cm | on | off | categorical | | RDMA connection manager |
+| rdma_cm | 0 | 1 | continuous | | RDMA connection manager (0 = off, 1 = on) |
 
 **Fixed:** ib_speed = HDR, ports = 1
 

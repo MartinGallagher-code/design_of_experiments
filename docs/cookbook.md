@@ -200,7 +200,10 @@ doe generate --config config.json \
 sbatch run_experiments.sh   # arrays as 1-N%8
 ```
 
-The runner is an `sbatch --array` script. With `--session PREFIX`, every
+The runner is an `sbatch --array` script. Each array task's
+`SLURM_ARRAY_TASK_ID` is the run ID it runs, and the `--array` list names
+exactly the design's run IDs (`1-N` for a fresh design), so
+`sbatch --array=7 run_experiments.sh` runs run 7 again. With `--session PREFIX`, every
 array task of one submission writes to the same `results/PREFIX-job<ARRAY_JOB_ID>/`.
 To share a session across multiple submissions, name it yourself:
 
