@@ -250,6 +250,7 @@ If omitted, defaults to a single response named `"response"`.
 | `description` | No | Human-readable description |
 | `weight` | No | Weight for multi-objective optimization, above 0 (default: 1.0) |
 | `bounds` | No | `[low, high]` bounds for desirability function, low below high |
+| `sn_ratio` | No | Taguchi signal-to-noise ratio for `doe analyze`: `smaller_the_better`, `larger_the_better`, `nominal_the_best` or `none` (default: from `optimize` on a `taguchi` design, none on others) |
 
 #### `runner` (optional)
 | Field | Default | Description |
@@ -279,7 +280,7 @@ If omitted, defaults to a single response named `"response"`.
 | `central_composite` | Response surface methodology (CCD) | Exactly 2 numeric levels per factor |
 | `box_behnken` | 3-level response surface design | At least 3 factors, exactly 2 numeric levels each |
 | `definitive_screening` | Modern 3-level screening design (Jones-Nachtsheim) built from a conference matrix: 2k+1 runs for an even k, 2k+3 for an odd k; main effects orthogonal to each other and to squares and 2FIs. A categorical factor has no middle, so it is kept at its two levels, and the centre run becomes two (one more run) | At least 3 factors, exactly 2 numeric levels each |
-| `taguchi` | Orthogonal array design, analysed like any other design (main effects, ANOVA); doe does not compute Taguchi signal-to-noise ratios | Any factor types |
+| `taguchi` | Orthogonal array design; `doe analyze` adds Taguchi signal-to-noise ratios (smaller-, larger- or nominal-the-best, `sn_ratio`) and their response table to the main effects and ANOVA | Any factor types |
 | `d_optimal` | Algorithmically optimized design (Fedorov exchange) | Any factor types; set `lhs_samples` for desired run count |
 | `mixture_simplex_lattice` | Simplex-lattice for mixture/formulation experiments | Components that sum to 1 |
 | `mixture_simplex_centroid` | Simplex-centroid for mixture/formulation experiments | Components that sum to 1 |

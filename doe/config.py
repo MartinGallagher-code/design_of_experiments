@@ -45,7 +45,8 @@ _TOP_KEYS = (
     "constraints", "settings", "runner", "adaptive",
 )
 _FACTOR_KEYS = ("name", "levels", "type", "description", "unit", "dtype", "role")
-_RESPONSE_KEYS = ("name", "optimize", "unit", "description", "weight", "bounds")
+_RESPONSE_KEYS = ("name", "optimize", "unit", "description", "weight", "bounds",
+                  "sn_ratio")
 _SETTINGS_KEYS = (
     "operation", "block_count", "test_script", "out_directory",
     "processed_directory", "lhs_samples", "sweep_points", "min_resolution",
@@ -218,7 +219,7 @@ def _check_types(raw: dict[str, Any]) -> None:
         _need(isinstance(name, str) and name != "", f"{where}'s 'name'",
               "a non-empty string", name)
         where = f"response '{name}'"
-        for key in ("optimize", "unit", "description"):
+        for key in ("optimize", "unit", "description", "sn_ratio"):
             if key in item:
                 _need(isinstance(item[key], str), f"{where}'s '{key}'",
                       "a string", item[key])
@@ -464,6 +465,7 @@ def _parse_responses(raw: list[Any]) -> list[ResponseVar]:
                 description=item.get("description", ""),
                 weight=float(item.get("weight", 1.0)),
                 bounds=item.get("bounds"),
+                sn_ratio=item.get("sn_ratio"),
             ))
         elif isinstance(item, str):
             responses.append(ResponseVar(name=item))
@@ -708,6 +710,14 @@ def _validate_config(cfg: DOEConfig, strict: bool = True) -> None:
             raise ValueError(
                 f"Response '{r.name}' has invalid optimize='{r.optimize}'. "
                 f"Choose from: {sorted(valid_optimize)}"
+            )
+
+    from .taguchi import SN_CHOICES
+    for r in cfg.responses:
+        if r.sn_ratio is not None and r.sn_ratio not in SN_CHOICES:
+            raise ValueError(
+                f"Response '{r.name}' has invalid sn_ratio='{r.sn_ratio}'. "
+                f"Choose from: {', '.join(SN_CHOICES)}"
             )
 
     if cfg.adaptive is not None:

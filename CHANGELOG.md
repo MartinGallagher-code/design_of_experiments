@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] — 2026-12-15
+
+Follow-ups to the adversarial review (shared_tools ticket DOE-034): Taguchi
+signal-to-noise ratios, a complete config from `doe suggest`, the
+definitive screening design with categorical factors checked against its
+paper, and an immediate refusal of a fraction too big to build.
+
+### Added
+
+- F58: `doe analyze` (console, HTML report, `--csv`) computes Taguchi
+  signal-to-noise ratios: for each distinct setting, over its replicates,
+  smaller-the-better −10 log10(mean y²), larger-the-better
+  −10 log10(mean 1/y²) or nominal-the-best 10 log10(ȳ²/s²) (Phadke 1989),
+  and the response table of mean S/N per factor level, delta, rank and
+  best level. A response's new `sn_ratio` key picks the type; on a
+  `taguchi` design it defaults from `optimize`. Larger-the-better with a
+  value at or below 0, and nominal-the-best without replicates, are
+  refused with the reason and the rest of the analysis goes on.
+
+### Changed
+
+- F61: `doe suggest` prints a complete config as valid JSON (the one
+  `doe init` writes with the same options, without its notes), with
+  `block_count` and `replicate_center`, that `doe generate` runs as it
+  stands, in place of a settings sketch ending in `...`.
+- A definitive screening design with categorical factors, checked against
+  Jones and Nachtsheim's (2013) DSD-augment construction (run counts,
+  zeros replaced by ±1 in fold-over pairs, two centre runs): it was that
+  construction. The sign put in place of each zero is now chosen so that
+  as few pairs of categorical factors as possible correlate by 6/n rather
+  than 2/n (4 continuous and 2 categorical factors: 0.43 before, 0.14 now).
+
+### Fixed
+
+- A `fractional_factorial` that no fraction within the run limit can reach
+  (18 factors at Resolution 17) was refused only after a search of about
+  a minute. The Griesmer bound on the defining relation gives the fewest
+  runs any fraction at that resolution can have, so such a design is
+  refused at once and the search for a possible one starts there.
+
 ## [0.8.22] — 2026-12-15
 
 Follow-up fixes after the adversarial review's five slices merged

@@ -121,7 +121,7 @@ have no results yet.
 
 | Command        | What it does |
 |----------------|--------------|
-| `doe analyze`  | Console summary + `report.html` (effects, ANOVA, interactions, model adequacy, stationary point, achieved power, cross-validation, alias structure). |
+| `doe analyze`  | Console summary + `report.html` (effects, ANOVA, interactions, Taguchi signal-to-noise ratios, model adequacy, stationary point, achieved power, cross-validation, alias structure). |
 | `doe report`   | Re-render the HTML report without the console summary. Takes `--no-rsm` and `--cv-folds K` as `doe analyze` does. |
 | `doe optimize` | Recommend the optimum factor settings (single or multi-response). |
 | `doe predict` | The fitted model's value at settings you name, or over a grid of two factors, each with a prediction or confidence interval; as a table or JSON. |

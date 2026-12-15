@@ -285,6 +285,14 @@ def analyze(
             except Exception:
                 achieved_power_result = None
 
+        # Taguchi signal-to-noise ratios: on a taguchi design by default, on
+        # any design whose response sets sn_ratio.
+        from .taguchi import compute_signal_to_noise, sn_type_for
+        sn_type = sn_type_for(resp, cfg.operation)
+        signal_to_noise = (compute_signal_to_noise(
+            valid_runs, responses, factor_names, cfg.factors, sn_type)
+            if sn_type else None)
+
         results_by_response[resp.name] = ResponseAnalysis(
             response_name=resp.name,
             effects=effects,
@@ -297,6 +305,7 @@ def analyze(
             achieved_power=achieved_power_result,
             cross_validation=cross_validation,
             scheffe_model=scheffe,
+            signal_to_noise=signal_to_noise,
         )
 
         if not no_plots:
@@ -2031,6 +2040,30 @@ def export_csv(report: AnalysisReport, output_dir: str) -> list[str]:
                             abs(pred - actual),
                         ])
             created.append(cv_path)
+
+        # Taguchi S/N CSVs: one row per setting, then the response table.
+        sn = analysis.signal_to_noise
+        if sn is not None and sn.refusal is None:
+            sn_path = os.path.join(output_dir, f"sn_ratios_{safe}.csv")
+            names = list(sn.settings[0].settings)
+            with open(sn_path, "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["run_ids", *names, "n", "mean", "std", "sn_ratio_db"])
+                for st in sn.settings:
+                    writer.writerow([";".join(str(i) for i in st.run_ids),
+                                     *(st.settings[k] for k in names),
+                                     st.n, st.mean, _blank(st.std), st.sn])
+            created.append(sn_path)
+            sn_eff_path = os.path.join(output_dir, f"sn_effects_{safe}.csv")
+            with open(sn_eff_path, "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["sn_type", "factor", "level", "mean_sn_db",
+                                 "delta", "rank", "best_level"])
+                for se in sn.effects:
+                    for level, value in se.level_means.items():
+                        writer.writerow([sn.sn_type, se.factor_name, level, value,
+                                         se.delta, se.rank, se.best_level])
+            created.append(sn_eff_path)
 
         # Stationary point CSV
         if analysis.stationary_point:

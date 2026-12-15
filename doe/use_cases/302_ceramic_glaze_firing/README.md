@@ -2,10 +2,11 @@
 
 ## Scenario
 
-You are firing ceramic pieces in an electric kiln and need to achieve smooth glaze surfaces with accurate color reproduction across different clay bodies, glaze thicknesses, peak temperatures, soak times, and cooling schedules. These five factors have mixed levels (some at 2, some at 3) and kiln firing results are sensitive to uncontrollable batch-to-batch variation in atmosphere and element aging. A Taguchi orthogonal array is the right approach because it handles the mixed-level structure efficiently. (doe analyses it with main effects and ANOVA; it does not compute Taguchi signal-to-noise ratios, so a robustness study would compute those from the exported data, `doe export-data`.)
+You are firing ceramic pieces in an electric kiln and need to achieve smooth glaze surfaces with accurate color reproduction across different clay bodies, glaze thicknesses, peak temperatures, soak times, and cooling schedules. These five factors have mixed levels (some at 2, some at 3) and kiln firing results are sensitive to uncontrollable batch-to-batch variation in atmosphere and element aging. A Taguchi orthogonal array is the right approach because it handles the mixed-level structure efficiently. `doe analyze` reports main effects and ANOVA and, for a Taguchi design, each response's signal-to-noise ratio: larger-the-better for surface smoothness (maximised), smaller-the-better for colour deviation (minimised), with the response table that ranks the factors by their effect on it. Set `block_count` to 2 or more to fire every row of the array more than once (for instance in different kiln loads), so that each S/N ratio measures the batch-to-batch variation.
 
 **This use case demonstrates:**
 - Taguchi design
+- Taguchi signal-to-noise ratios (larger- and smaller-the-better)
 - Multi-response analysis (surface_smoothness, color_accuracy)
 - Interactive HTML report generation
 

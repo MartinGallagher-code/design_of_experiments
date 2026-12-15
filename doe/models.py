@@ -30,6 +30,9 @@ class ResponseVar:
     description: str = ""
     weight: float = 1.0
     bounds: list[float] | None = None  # [low, high] for desirability
+    # Taguchi signal-to-noise ratio: smaller_the_better | larger_the_better |
+    # nominal_the_best | none; None = from optimize on a taguchi design.
+    sn_ratio: str | None = None
 
 
 @dataclass
@@ -263,6 +266,43 @@ class AchievedPower:
 
 
 @dataclass
+class SNSetting:
+    """One distinct factor setting and the S/N ratio of its replicates."""
+    run_ids: list[int]
+    settings: dict[str, str]
+    n: int
+    mean: float
+    std: float | None   # sample standard deviation; None with one run
+    sn: float
+
+
+@dataclass
+class SNEffect:
+    """A factor's row of the S/N response table (Phadke 1989)."""
+    factor_name: str
+    level_means: dict[str, float]   # mean S/N at each level, lowest level first
+    delta: float                    # largest level mean minus smallest
+    rank: int                       # 1 = the largest delta
+    best_level: str                 # the level with the highest mean S/N
+
+
+@dataclass
+class SignalToNoise:
+    """Taguchi signal-to-noise ratios of a response and their main effects.
+
+    ``refusal`` says why none were computed (a value at or below 0 for
+    larger-the-better, no replicates for nominal-the-best, ...); then
+    ``settings`` and ``effects`` are empty.
+    """
+    sn_type: str                    # smaller_the_better | larger_the_better | nominal_the_best
+    formula: str
+    settings: list[SNSetting] = field(default_factory=list)
+    effects: list[SNEffect] = field(default_factory=list)
+    refusal: str | None = None
+    notes: list[str] = field(default_factory=list)
+
+
+@dataclass
 class ResponseAnalysis:
     response_name: str
     effects: list[EffectResult]
@@ -275,6 +315,7 @@ class ResponseAnalysis:
     achieved_power: AchievedPower | None = None
     cross_validation: CrossValidation | None = None
     scheffe_model: ScheffeModel | None = None
+    signal_to_noise: SignalToNoise | None = None
 
 
 @dataclass
