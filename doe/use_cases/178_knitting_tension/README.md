@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are knitting a garment in merino wool stockinette and need to hit a target stitch gauge while maximizing fabric drape by adjusting needle diameter, yarn weight category, and tension dial setting. Gauge and drape respond nonlinearly to these parameters -- a slightly larger needle can dramatically open up fabric hand, but too large creates holes. A central composite design lets you model these curved relationships and even predict behavior at axial points beyond the initial factor ranges.
+You are knitting a garment in merino wool stockinette and need to hit a target stitch gauge while maximizing fabric drape by adjusting needle diameter, yarn weight category, and tension dial setting. Gauge and drape respond nonlinearly to these parameters -- a slightly larger needle can dramatically open up fabric hand, but too large creates holes. A central composite design lets you model these curved relationships and even predict behavior at axial points out to the edges of the initial factor ranges.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are knitting a garment in merino wool stockinette and need to hit a target s
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are restoring Rhizophora mangroves in an estuary and need to maximize one-year seedling survival and height growth by varying planting density, tidal zone placement, and sediment nutrient amendment. Planting too densely in low tidal zones with heavy amendment can waterlog roots, while sparse high-zone plantings may desiccate -- the optimum lies somewhere in between. A central composite design lets you fit a quadratic response surface to capture these curved survival relationships and predict performance beyond the original factor ranges.
+You are restoring Rhizophora mangroves in an estuary and need to maximize one-year seedling survival and height growth by varying planting density, tidal zone placement, and sediment nutrient amendment. Planting too densely in low tidal zones with heavy amendment can waterlog roots, while sparse high-zone plantings may desiccate -- the optimum lies somewhere in between. A central composite design lets you fit a quadratic response surface to capture these curved survival relationships and predict performance out to the edges of the original factor ranges.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are restoring Rhizophora mangroves in an estuary and need to maximize one-ye
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

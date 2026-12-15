@@ -221,7 +221,7 @@ def test_fractional_factorial_alias_info_list(monkeypatch):
     """An alias map returned as a bare list is stored directly."""
     from doe import aliasing
 
-    monkeypatch.setattr(aliasing, "fracfact_alias_map", lambda mat: ["a=bcd", "b=acd"])
+    monkeypatch.setattr(aliasing, "fracfact_alias_map", lambda mat, names=None: ["a=bcd", "b=acd"])
     cfg = _cfg([Factor(n, ["1", "2"]) for n in "ABCD"], "fractional_factorial")
     _fractional_factorial(cfg)
     assert cfg._alias_structure == ["a=bcd", "b=acd"]

@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are refining free throw mechanics from 4.6 m with a size 7 basketball and want to maximize shooting accuracy while improving arc consistency by adjusting release angle, release height, and backspin rate. The optimal arc is a nonlinear function of all three parameters -- a high release angle with low backspin produces a soft but inconsistent trajectory, while a flat release with heavy spin reduces the effective hoop opening. A central composite design models this curved accuracy surface and its axial points help explore release mechanics slightly beyond the player's initial comfort zone.
+You are refining free throw mechanics from 4.6 m with a size 7 basketball and want to maximize shooting accuracy while improving arc consistency by adjusting release angle, release height, and backspin rate. The optimal arc is a nonlinear function of all three parameters -- a high release angle with low backspin produces a soft but inconsistent trajectory, while a flat release with heavy spin reduces the effective hoop opening. A central composite design models this curved accuracy surface and its axial points help explore release mechanics out to the edges of the player's initial comfort zone.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are refining free throw mechanics from 4.6 m with a size 7 basketball and wa
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

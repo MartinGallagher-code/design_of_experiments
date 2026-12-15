@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are optimizing an injection molding process for a 45g part in a P20 steel mold, balancing four competing quality responses: surface finish, dimensional accuracy, cycle time, and warpage deflection. Melt temperature, injection pressure, and cooling time interact nonlinearly -- higher melt temperature improves flow and surface finish but increases cycle time and warpage risk, while excessive pressure causes flash and residual stress. A central composite design fits the quadratic response surfaces needed to navigate this four-response trade-off space, with axial points that explore conditions beyond the nominal process window.
+You are optimizing an injection molding process for a 45g part in a P20 steel mold, balancing four competing quality responses: surface finish, dimensional accuracy, cycle time, and warpage deflection. Melt temperature, injection pressure, and cooling time interact nonlinearly -- higher melt temperature improves flow and surface finish but increases cycle time and warpage risk, while excessive pressure causes flash and residual stress. A central composite design fits the quadratic response surfaces needed to navigate this four-response trade-off space, with axial points that explore conditions out to the edges of the nominal process window.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -32,7 +32,7 @@ You are optimizing an injection molding process for a 45g part in a P20 steel mo
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

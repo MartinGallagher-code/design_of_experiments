@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are operating a froth flotation circuit to separate chalcopyrite from a 75 um ground ore and need to maximize copper recovery and concentrate grade by adjusting xanthate collector dosage, frother dosage, and pulp pH. Recovery and grade are inherently opposed -- higher collector dosage improves recovery but drags gangue into the froth, reducing grade, while pH shifts the mineral surface chemistry nonlinearly. A central composite design maps these curved metallurgical responses and its axial points let you probe reagent dosages and pH values slightly beyond the initial range to find the optimal selectivity window.
+You are operating a froth flotation circuit to separate chalcopyrite from a 75 um ground ore and need to maximize copper recovery and concentrate grade by adjusting xanthate collector dosage, frother dosage, and pulp pH. Recovery and grade are inherently opposed -- higher collector dosage improves recovery but drags gangue into the froth, reducing grade, while pH shifts the mineral surface chemistry nonlinearly. A central composite design maps these curved metallurgical responses and its axial points let you probe reagent dosages and pH values out to the edges of the initial range to find the optimal selectivity window.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are operating a froth flotation circuit to separate chalcopyrite from a 75 u
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

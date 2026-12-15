@@ -75,17 +75,29 @@ def _check_size(cfg: DOEConfig) -> None:
         base = 2 ** k + 2 * k + 8
     elif op == "mixture_simplex_centroid":
         base = 2 ** k - 1
+    elif op == "fractional_factorial" and max(0, cfg.min_resolution) > k:
+        # No fraction of k factors reaches a resolution above k (its
+        # defining word would need more letters than there are factors),
+        # so the design is the full 2^k factorial.
+        base = 2 ** k
+    elif op == "fractional_factorial" and cfg.min_resolution == k >= 3:
+        # Resolution k needs every defining word to hold all k letters, so
+        # there is only one: the half fraction.
+        base = 2 ** (k - 1)
     elif op in ("latin_hypercube", "d_optimal"):
         base = cfg.lhs_samples
     else:
         base = k + 1  # every other design has at least k + 1 runs
     total = (base + max(0, cfg.replicate_center)) * max(1, cfg.block_count)
     if total > MAX_RUNS:
+        hint = ("Ask for a lower min_resolution, or use fewer factors, blocks "
+                "or replicates." if op == "fractional_factorial" else
+                "Use fewer factors, levels, blocks or replicates, or a design "
+                "that grows more slowly (fractional_factorial, plackett_burman, "
+                "latin_hypercube, d_optimal).")
         raise ValueError(
             f"This {op} design would have {total:,} runs, more than doe builds "
-            f"({MAX_RUNS:,}). Use fewer factors, levels, blocks or replicates, "
-            f"or a design that grows more slowly (fractional_factorial, "
-            f"plackett_burman, latin_hypercube, d_optimal).")
+            f"({MAX_RUNS:,}). {hint}")
     if op == "d_optimal":
         candidates = math.prod(
             3 if f.type in ("continuous", "ordinal") and _can_sweep(f) else n
@@ -141,6 +153,7 @@ def generate_design(cfg: DOEConfig, seed: int | None = None) -> DesignMatrix:
     if n_center_replicates > 0:
         runs = _add_center_point_replicates(
             runs, cfg.factors, n_center_replicates, cfg.block_count,
+            cfg.operation,
         )
 
     # Apply user-supplied constraints (e.g. "x + y <= 1"). Filtering before
@@ -183,16 +196,42 @@ def generate_design(cfg: DOEConfig, seed: int | None = None) -> DesignMatrix:
         "seed": seed,
     }
 
-    # Include alias structure for fractional factorial designs
-    if cfg._alias_structure is not None:
-        metadata["alias_structure"] = cfg._alias_structure
-
-    return DesignMatrix(
+    matrix = DesignMatrix(
         runs=runs,
         factor_names=factor_names,
         operation=cfg.operation,
         metadata=metadata,
     )
+    # Include alias structure for fractional factorial designs
+    if cfg._alias_structure is not None and constraints and dropped:
+        # The regular alias map describes the runs before the constraints
+        # removed some; describe the runs that are left (DOE-034 F10).
+        metadata["alias_structure"] = _constrained_alias_lines(matrix, len(dropped))
+    elif cfg._alias_structure is not None:
+        metadata["alias_structure"] = cfg._alias_structure
+    return matrix
+
+
+def _constrained_alias_lines(matrix: DesignMatrix, n_dropped: int) -> list[object]:
+    """The alias structure ``doe info`` shows for a fractional factorial
+    some of whose runs the constraints removed: no longer the regular
+    fraction's alias map but the partial aliasing of the runs left."""
+    from .aliasing import compute_alias_structure
+    n_left = len(matrix.runs)
+    lines: list[object] = [
+        f"Constraints removed {n_dropped} of {n_dropped + n_left} runs, so this "
+        f"is no longer a regular fraction; for the {n_left} runs left:"]
+    alias = compute_alias_structure(matrix)
+    if alias is None:
+        lines.append("(no alias structure: some factor is not at exactly "
+                     "two levels in them)")
+        return lines
+    lines.extend(alias.notes)
+    for entry in alias.main_effects + alias.two_factor_interactions:
+        if entry.aliased_with:
+            partners = ", ".join(f"{p} ({r:.2f})" for p, r in entry.aliased_with)
+            lines.append(f"{entry.effect} ~ {partners}")
+    return lines
 
 
 def _full_factorial(cfg: DOEConfig) -> list[ExperimentRun]:
@@ -650,7 +689,13 @@ def _fractional_factorial_matrix(
     # We try increasing k and search generator combinations; the first
     # k that satisfies the resolution target wins.
     matrix = None
-    for candidate_k in range(2, n_factors + 1):
+    # A fraction of n factors has a defining word of at most n letters, so a
+    # resolution above n is reached only by the full factorial: skip the
+    # search, which would build every smaller fraction first (DOE-034 F11).
+    # Resolution n itself needs the half fraction (one word, all n letters).
+    last_k = n_factors if min_res <= n_factors else 1
+    first_k = n_factors - 1 if min_res == n_factors >= 3 else 2
+    for candidate_k in range(first_k, last_k + 1):
         if max_runs is not None and 2 ** candidate_k > max_runs:
             return None
         # Need candidate_k + interactions >= n_factors columns
@@ -720,13 +765,18 @@ def _fractional_factorial(cfg: DOEConfig) -> list[ExperimentRun]:
     n_factors = len(cfg.factors)
     factor_names = [f.name for f in cfg.factors]
     min_res = max(0, int(getattr(cfg, "min_resolution", 0) or 0))
-    matrix = _fractional_factorial_matrix(n_factors, min_res)
-    assert matrix is not None  # no max_runs, so a design always comes back
+    matrix = _fractional_factorial_matrix(n_factors, min_res, max_runs=MAX_RUNS)
+    if matrix is None:
+        raise ValueError(
+            f"This fractional_factorial design needs more than {MAX_RUNS:,} "
+            f"runs to reach Resolution {min_res} with {n_factors} factors, "
+            f"more than doe builds. Ask for a lower min_resolution or use "
+            f"fewer factors.")
 
     # Compute alias structure
     try:
         from .aliasing import fracfact_alias_map
-        alias_info = fracfact_alias_map(matrix)
+        alias_info = fracfact_alias_map(matrix, names=factor_names)
         if isinstance(alias_info, tuple) and len(alias_info) >= 1:
             # alias_info may be (alias_map, alias_vectors) or just alias_map
             cfg._alias_structure = alias_info[0] if isinstance(alias_info[0], list) else list(alias_info[0])
@@ -822,37 +872,56 @@ def _split_plot(cfg: DOEConfig) -> list[ExperimentRun]:
     return runs
 
 
+def _numeric_levels(factor: Factor) -> bool:
+    """True if *factor* has at least two levels and every one is a number."""
+    if len(factor.levels) < 2:
+        return False
+    try:
+        [float(lv) for lv in factor.levels]
+    except ValueError:
+        return False
+    return True
+
+
 def _add_center_point_replicates(
     runs: list[ExperimentRun],
     factors: list[Factor],
     n_per_block: int,
     block_count: int,
+    operation: str = "",
 ) -> list[ExperimentRun]:
     """Append N center-point runs to each block.
 
-    A center point sits at the numeric midpoint of every factor with
-    exactly 2 numeric levels. Factors with non-numeric levels or more
-    than 2 levels keep their first level (deterministic but not the
-    classical "0" coded centre — not all factor types have a meaningful
-    centre). Bails out with a no-op when no factor has a numeric range,
-    since center points would be indistinguishable from the corners.
+    A center point puts every continuous or ordinal factor with numeric
+    levels at the middle of its whole range, as ``augment`` does
+    (``_centre_setting``): a factor with three or more levels is centred
+    between its lowest and highest, not left at its first level. A
+    categorical factor has no middle, even when its levels are numbers, so
+    it is held at its first level; so is a factor whose levels are not
+    numbers. In a mixture design the centre point is the overall centroid,
+    every component at proportion 1/q, so that it lies on the simplex like
+    the other runs (Cornell, *Experiments with Mixtures*, ch. 2). Bails out
+    with a no-op when no factor has a numeric range, since center points
+    would be indistinguishable from the corners.
     """
     centre_values: dict[str, str] = {}
     has_numeric_range = False
+    from .mixture import is_mixture_operation
+    if is_mixture_operation(operation):
+        q = len(factors)
+        for f in factors:
+            centre_values[f.name] = _mixture_level(f, 1.0 / q)
+        has_numeric_range = True
     for f in factors:
-        if len(f.levels) == 2:
-            try:
-                low = float(f.levels[0])
-                high = float(f.levels[1])
-                mid = (low + high) / 2.0
-                # %g (no trailing zeros), or a whole number for a
-                # whole-number factor.
-                centre_values[f.name] = format_level(f, mid)
-                has_numeric_range = True
-                continue
-            except (TypeError, ValueError):
-                pass
-        # Fallback: keep the first level for non-numeric / multi-level factors.
+        if f.name in centre_values:
+            continue
+        if f.type in ("continuous", "ordinal") and _numeric_levels(f):
+            # %g (no trailing zeros), or a whole number for a
+            # whole-number factor.
+            centre_values[f.name] = _centre_setting(f)
+            has_numeric_range = True
+            continue
+        # Fallback: keep the first level for categorical / non-numeric factors.
         centre_values[f.name] = f.levels[0] if f.levels else ""
 
     if not has_numeric_range:
@@ -910,14 +979,44 @@ def _definitive_screening(cfg: DOEConfig) -> list[ExperimentRun]:
     from .conference import definitive_screening_matrix
 
     matrix = definitive_screening_matrix(len(cfg.factors))
+    categorical = [j for j, f in enumerate(cfg.factors) if f.type == "categorical"]
+    if categorical:
+        matrix = _dsd_with_categorical(matrix, categorical)
     runs = []
     for i, row in enumerate(matrix):
         factor_values = {
-            cfg.factors[j].name: _decode_coded_value(float(code), cfg.factors[j])
+            cfg.factors[j].name: (
+                cfg.factors[j].levels[0 if code < 0 else 1] if j in categorical
+                else _decode_coded_value(float(code), cfg.factors[j]))
             for j, code in enumerate(row)
         }
         runs.append(ExperimentRun(run_id=i + 1, block_id=1, factor_values=factor_values))
     return runs
+
+
+def _dsd_with_categorical(matrix: np.ndarray, columns: list[int]) -> np.ndarray:
+    """A definitive screening matrix with two-level categorical *columns*.
+
+    A categorical factor has no middle level, so it may not sit at 0
+    (Jones and Nachtsheim 2013, "Definitive Screening Designs with Added
+    Two-Level Categorical Factors"). In each such column the 0 of row i of
+    C becomes +1 and the 0 of its fold-over row in -C becomes -1, which
+    keeps the fold-over (every main effect orthogonal to every two-factor
+    interaction and squared term) and each column balanced. The one centre
+    run becomes two, the categorical factors at +1 in one and -1 in the
+    other, so the design has one run more.
+    """
+    import numpy as np
+    body = np.array(matrix[:-1], dtype=float)
+    half = len(body) // 2
+    for j in columns:
+        for i in range(half):
+            if body[i, j] == 0:
+                body[i, j] = 1.0
+                body[half + i, j] = -1.0
+    centre_hi = np.zeros(matrix.shape[1])
+    centre_hi[columns] = 1.0
+    return np.vstack([body, centre_hi, -centre_hi])
 
 
 def _taguchi_columns(column_levels: list[int], factor_levels: list[int]) -> list[int] | None:
@@ -1682,6 +1781,20 @@ def _log_sweep(cfg: DOEConfig) -> list[ExperimentRun]:
     return runs
 
 
+def _mixture_level(factor: Factor, proportion: float) -> str:
+    """A mixture component's setting at *proportion*: ``levels[0] + p *
+    (levels[1] - levels[0])`` when its first two levels are numbers
+    (``mixture.component_span``), else the proportion itself."""
+    if len(factor.levels) >= 2:
+        try:
+            low = float(factor.levels[0])
+            high = float(factor.levels[1])
+            return f"{low + proportion * (high - low):.6g}"
+        except ValueError:
+            pass
+    return f"{proportion:.4f}"
+
+
 def _mixture_simplex_lattice(cfg: DOEConfig) -> list[ExperimentRun]:
     """Generate a simplex-lattice design for mixture experiments.
 
@@ -1712,18 +1825,7 @@ def _mixture_simplex_lattice(cfg: DOEConfig) -> list[ExperimentRun]:
     for i, point in enumerate(points):
         factor_values = {}
         for j, proportion in enumerate(point):
-            factor = cfg.factors[j]
-            # Map proportion [0,1] to factor levels
-            if len(factor.levels) >= 2:
-                try:
-                    low = float(factor.levels[0])
-                    high = float(factor.levels[1])
-                    val = low + proportion * (high - low)
-                    factor_values[factor_names[j]] = f"{val:.6g}"
-                except ValueError:
-                    factor_values[factor_names[j]] = f"{proportion:.4f}"
-            else:
-                factor_values[factor_names[j]] = f"{proportion:.4f}"
+            factor_values[factor_names[j]] = _mixture_level(cfg.factors[j], proportion)
         runs.append(ExperimentRun(run_id=i + 1, block_id=1, factor_values=factor_values))
     return runs
 
@@ -1773,17 +1875,7 @@ def _mixture_simplex_centroid(cfg: DOEConfig) -> list[ExperimentRun]:
     for i, point in enumerate(points):
         factor_values = {}
         for j, proportion in enumerate(point):
-            factor = cfg.factors[j]
-            if len(factor.levels) >= 2:
-                try:
-                    low = float(factor.levels[0])
-                    high = float(factor.levels[1])
-                    val = low + proportion * (high - low)
-                    factor_values[factor_names[j]] = f"{val:.6g}"
-                except ValueError:
-                    factor_values[factor_names[j]] = f"{proportion:.4f}"
-            else:
-                factor_values[factor_names[j]] = f"{proportion:.4f}"
+            factor_values[factor_names[j]] = _mixture_level(cfg.factors[j], proportion)
         runs.append(ExperimentRun(run_id=i + 1, block_id=1, factor_values=factor_values))
     return runs
 
@@ -1794,8 +1886,11 @@ def evaluate_design(matrix: DesignMatrix, cfg: DOEConfig) -> dict[str, float]:
     Returns dict with metric names and values.
     """
     import numpy as np
+    from .mixture import is_mixture_operation
     from .rsm import _build_design_matrix
 
+    if is_mixture_operation(matrix.operation):
+        return _evaluate_mixture_design(matrix, cfg)
     X, col_names = _build_design_matrix(matrix.runs, matrix.factor_names, cfg.factors, model_type="linear")
     n = X.shape[0]  # number of runs
     p = X.shape[1]  # number of parameters
@@ -1822,8 +1917,14 @@ def evaluate_design(matrix: DesignMatrix, cfg: DOEConfig) -> dict[str, float]:
         except np.linalg.LinAlgError:
             metrics["a_efficiency"] = 0.0
 
-        # G-efficiency: p / (n * max(h_ii)) * 100
+        # G-efficiency: p / (n * max(h_ii)) * 100. With fewer independent
+        # runs than parameters the leverages no longer add up to p and the
+        # ratio can pass 100% (300% for one run of a three-parameter
+        # model), so a rank-deficient design scores 0, as D and A do
+        # (DOE-034 F38).
         try:
+            if np.linalg.matrix_rank(X) < p:
+                raise np.linalg.LinAlgError("rank-deficient design")
             XtX_inv = np.linalg.pinv(XtX)
             H = X @ XtX_inv @ X.T
             max_leverage = float(np.max(np.diag(H)))
@@ -1836,6 +1937,65 @@ def evaluate_design(matrix: DesignMatrix, cfg: DOEConfig) -> dict[str, float]:
         metrics["a_efficiency"] = 0.0
         metrics["g_efficiency"] = 0.0
 
+    return metrics
+
+
+def _evaluate_mixture_design(matrix: DesignMatrix, cfg: DOEConfig) -> dict[str, float]:
+    """D- and G-efficiency of a mixture design for the Scheffé model.
+
+    The components add to 1, so the intercept-plus-linear model the other
+    designs are scored on is singular here (DOE-034 F12). The design is
+    scored instead on the Scheffé form ``doe analyze`` fits for it
+    (``mixture.scheffe_form``), in proportions. D-efficiency is relative to
+    the D-optimal design for that form on the simplex, |M|^(1/p) /
+    |M*|^(1/p) with M = X'X/n: the vertices for the linear form and the
+    {q, 2} simplex lattice for the quadratic one (Kiefer 1961; Cornell,
+    *Experiments with Mixtures*, ch. 2), so the lattice scores 100%.
+    G-efficiency is p / (n max h_ii) as for any design. A-efficiency is
+    left out (no ``a_efficiency`` key): the A-optimal quadratic design has
+    unequal weights, so there is no simple reference to score it against.
+    The returned ``scheffe_terms`` is p, the number of terms.
+    """
+    import numpy as np
+    from itertools import combinations_with_replacement
+    from .mixture import scheffe_form, scheffe_row
+
+    q = len(cfg.factors)
+    props = []
+    for run in matrix.runs:
+        row = []
+        for f in cfg.factors:
+            value = float(run.factor_values[f.name])
+            try:
+                low, high = float(f.levels[0]), float(f.levels[1])
+                row.append((value - low) / (high - low))
+            except (ValueError, IndexError, ZeroDivisionError):
+                row.append(value)
+        props.append(row)
+    form = scheffe_form(q, len(props))
+    X = np.array([scheffe_row(x, form) for x in props])
+    if form == "linear":
+        reference = [list(e) for e in np.eye(q)]
+    else:
+        reference = []
+        for combo in combinations_with_replacement(range(q), 2):
+            point = [0.0] * q
+            for idx in combo:
+                point[idx] += 0.5
+            reference.append(point)
+    R = np.array([scheffe_row(x, form) for x in reference])
+    n, p = X.shape
+    metrics: dict[str, float] = {"scheffe_terms": float(p)}
+    if np.linalg.matrix_rank(X) < p:
+        metrics["d_efficiency"] = 0.0
+        metrics["g_efficiency"] = 0.0
+        return metrics
+    M = X.T @ X / n
+    M_ref = R.T @ R / len(R)
+    ratio = np.linalg.det(M) / np.linalg.det(M_ref)
+    metrics["d_efficiency"] = float(ratio ** (1.0 / p) * 100)
+    leverage = np.diag(X @ np.linalg.inv(X.T @ X) @ X.T)
+    metrics["g_efficiency"] = float(p / (n * leverage.max()) * 100)
     return metrics
 
 

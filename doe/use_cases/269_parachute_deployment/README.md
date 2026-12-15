@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are tuning the deployment sequence of a ram-air parachute canopy for a 90kg load, balancing reliable opening against peak opening shock force measured in g. Deployment altitude, reefing line restriction, and slider opening percentage interact nonlinearly -- aggressive slider settings reduce shock but risk delayed inflation at low altitudes. A central composite design maps the curved relationship between these parameters, including axial points that explore conditions slightly beyond the nominal range to find a robust operating envelope.
+You are tuning the deployment sequence of a ram-air parachute canopy for a 90kg load, balancing reliable opening against peak opening shock force measured in g. Deployment altitude, reefing line restriction, and slider opening percentage interact nonlinearly -- aggressive slider settings reduce shock but risk delayed inflation at low altitudes. A central composite design maps the curved relationship between these parameters, including axial points that explore conditions out to the edges of the nominal range to find a robust operating envelope.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are tuning the deployment sequence of a ram-air parachute canopy for a 90kg 
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

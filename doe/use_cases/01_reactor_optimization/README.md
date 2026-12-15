@@ -33,7 +33,7 @@ You are optimizing a batch chemical reactor. You can control three continuous pr
 - We have 3 continuous factors — the minimum for Box-Behnken
 - We want to avoid testing extreme corners (e.g., max temperature + max pressure + max catalyst simultaneously) for safety reasons
 - We want to fit a quadratic model to find the true optimum, not just compare high vs. low
-- Box-Behnken gives us 15 runs (vs. 18 for CCD), all within the safe operating region
+- Box-Behnken gives us 15 runs (vs. 22 for CCD), all within the safe operating region
 
 ## Running the Demo
 

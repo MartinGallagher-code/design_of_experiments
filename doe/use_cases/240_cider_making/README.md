@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are fermenting a mixed-apple cider with champagne yeast and want to maximize apple flavor clarity and ABV by adjusting yeast pitch rate, fermentation temperature, and supplemental sugar addition. Temperature and pitch rate interact nonlinearly -- low pitch rates at warm temperatures stress yeast into producing off-flavors, while high sugar with cold fermentation risks stuck fermentation. A central composite design maps these curved fermentation surfaces and its axial points help you explore temperatures and pitch rates slightly beyond your initial range to find the best balance of flavor and alcohol.
+You are fermenting a mixed-apple cider with champagne yeast and want to maximize apple flavor clarity and ABV by adjusting yeast pitch rate, fermentation temperature, and supplemental sugar addition. Temperature and pitch rate interact nonlinearly -- low pitch rates at warm temperatures stress yeast into producing off-flavors, while high sugar with cold fermentation risks stuck fermentation. A central composite design maps these curved fermentation surfaces and its axial points help you explore temperatures and pitch rates out to the edges of your initial range to find the best balance of flavor and alcohol.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are fermenting a mixed-apple cider with champagne yeast and want to maximize
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

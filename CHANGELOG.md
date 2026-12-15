@@ -5,6 +5,56 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.20] — 2026-12-15
+
+Design generation and aliasing faults found by the adversarial review
+(shared_tools ticket DOE-034, design slice).
+
+### Fixed
+
+- F8: `replicate_center` on a mixture design added runs at the middle of
+  every component's range (A = B = C = 0.5, adding to 1.5), off the simplex.
+  A mixture design's centre point is now the overall centroid, every
+  component at proportion 1/q.
+- F9: a categorical factor with numeric labels got an invented middle
+  level (`cat=1.5`) in centre-point replicates and in a definitive
+  screening design. Centre points now hold a categorical factor at its
+  first level, as `doe augment` does; a definitive screening design keeps
+  it at its two levels (Jones and Nachtsheim 2013), with the centre run
+  split in two, one run more.
+- F10: after constraints removed runs from a fractional factorial,
+  `doe info` printed the alias map of the runs before the constraints, and
+  `doe analyze` called the runs left Resolution V with "main effects and
+  2FIs all estimable" from 12 runs of rank 12. Now both report the partial
+  aliasing of the runs left, give no resolution, and say when the runs
+  cannot estimate every main effect and two-factor interaction. Two
+  identical factor columns are now Resolution II, not "V or higher".
+- F11: a `fractional_factorial` whose `min_resolution` could not be met
+  short of a design over 100,000 runs (17 factors at Resolution 18)
+  skipped the run limit and built 131,072 runs. It is refused before it is
+  built, at once.
+- F12: `doe info` scored a mixture design on the intercept-plus-linear
+  model, singular when the components add to 1: D 0%, A 0%, G 95%. A
+  mixture design is now scored on the Scheffé model `doe analyze` fits,
+  D-efficiency relative to the D-optimal mixture design (the {q, 2}
+  lattice scores 100%), A-efficiency shown as n/a.
+- F13: a centre point put a factor with three or more numeric levels at
+  its first level (B = 0 for levels 0, 5, 10); it now goes to the middle of
+  the whole range, as `doe augment` centres it.
+- F14, F55: the fundamentals guide gave central composite run counts of
+  13/20/31 and star points beyond the factorial range, and Box-Behnken 46
+  runs at 5 factors, and 50 use cases promised star points beyond the
+  range. `central_composite` builds the face-centred CCD (alpha = 1, 8
+  centre points: 16/22/32/50 runs) and Box-Behnken has 3 centre points (43
+  at 5 factors); the docs now say so.
+- F15: `central_composite` with one factor ended in a pyDOE3 traceback;
+  it is now a config error, "requires at least 2 factors".
+- F16: the alias structure in `doe info` used letters a, b, c with no key
+  and printed the defining relation as a bare word; it now uses the factor
+  names (`temp = press*cat*dur`) and writes `I = temp*press*cat*dur`.
+- F38: G-efficiency of a rank-deficient design could pass 100% (300% for a
+  one-run design); it is now 0, as D and A are.
+
 ## [0.8.19] — 2026-12-15
 
 CLI and documentation fixes from the adversarial review (shared_tools
