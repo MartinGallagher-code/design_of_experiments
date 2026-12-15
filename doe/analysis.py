@@ -731,14 +731,30 @@ def _compute_split_plot_anova(
     )
     df_htc = max(0, len(htc_levels) - 1)
 
-    # Whole-plot error = between whole plots within an HTC level.
-    ss_wp_error = max(0.0, ss_plots - ss_htc)
-    df_wp_error = max(0, df_plots - df_htc)
+    # Blocks (block_count > 1 replicates every whole plot in each block)
+    # are whole-plot contrasts: their SS comes out of the whole-plot
+    # stratum, as the replicates' does in Montgomery's split-plot ANOVA,
+    # rather than being left in the whole-plot error.
+    by_block: dict[int, list[float]] = {}
+    for r in valid_runs:
+        by_block.setdefault(r.block_id, []).append(responses[r.run_id])
+    ss_block = sum(
+        len(v) * (sum(v) / len(v) - grand_mean) ** 2 for v in by_block.values()
+    )
+    df_block = len(by_block) - 1
+
+    # Whole-plot error = between whole plots within an HTC level (and block).
+    ss_wp_error = max(0.0, ss_plots - ss_block - ss_htc)
+    df_wp_error = max(0, df_plots - df_block - df_htc)
     ms_wp_error = ss_wp_error / df_wp_error if df_wp_error > 0 else 0.0
 
     # Subplot stratum: every other factor, computed as in _compute_anova
     # using level means against the grand mean.
     rows: list[AnovaRow] = []
+    if df_block > 0:
+        rows.append(AnovaRow(
+            source="Block", df=df_block, ss=ss_block, ms=ss_block / df_block,
+        ))
     if df_htc > 0:
         ms_htc = ss_htc / df_htc
         f_htc = ms_htc / ms_wp_error if ms_wp_error > 0 else None
@@ -818,7 +834,8 @@ def _compute_split_plot_anova(
     # F-tests for subplot terms
     if ms_sp_error > 0:
         for row in rows:
-            if row.source in (f"{htc_factor.name} (whole-plot)", "Whole-Plot Error"):
+            if row.source in (f"{htc_factor.name} (whole-plot)", "Whole-Plot Error",
+                              "Block"):
                 continue
             row.f_value = row.ms / ms_sp_error
             if _has_scipy and df_sp_error > 0:
@@ -893,7 +910,12 @@ def _compute_anova(
     # to a least-squares fit of the terms before it, so the rows plus the
     # residual add up to the total for any design, orthogonal or not.
     terms = _anova_model_terms(valid_runs, factor_names, factors)
-    fits, basis = _sequential_fit(terms, y)
+    # The fit is of the deviations from the mean: every term's columns are
+    # orthogonal to the intercept, so this changes no sum of squares, but it
+    # keeps a large common offset in the data (NIST StRD SmLs07: 1e12 + 0.4)
+    # from swamping the contrasts in rounding.
+    y_dev = y - grand_mean
+    fits, basis = _sequential_fit(terms, y_dev)
 
     anova_rows: list[AnovaRow] = []
     aliased_terms: list[str] = []
@@ -910,7 +932,7 @@ def _compute_anova(
     df_error = n - 1 - df_model
     # Residual SS straight from the fit's residuals (not total minus the
     # model terms), so nothing is clamped to hide an over-count.
-    resid = y - basis @ (basis.T @ y)
+    resid = y_dev - basis @ (basis.T @ y_dev)
     ss_error = float(resid @ resid)
 
     error_method = "pooled"
