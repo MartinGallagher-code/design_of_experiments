@@ -4,6 +4,8 @@
 
 Sessions are matched by the canonical tuple of factor values, not by
 ``run_id``, so a re-randomised execution order still pairs correctly.
+Replicated settings are paired replicate by replicate, in run-id order
+(``runs_by_key``), so every run counts.
 Both per-run paired deltas (with paired t-test + Cohen's d) and per-factor
 main-effect deltas are reported. Sessions that don't share factor names
 or levels are rejected; sessions where some runs only exist on one side
@@ -45,9 +47,9 @@ def compare_sessions(
     factor_names = [f.name for f in cfg.factors]
     notes: list[str] = []
 
-    # Pair runs by canonical factor-value tuple.
-    base_by_key = {_run_key(r, factor_names): r for r in baseline_runs}
-    cand_by_key = {_run_key(r, factor_names): r for r in candidate_runs}
+    # Pair runs by canonical factor-value tuple, replicate by replicate.
+    base_by_key = runs_by_key(baseline_runs, factor_names)
+    cand_by_key = runs_by_key(candidate_runs, factor_names)
     base_keys, cand_keys = set(base_by_key), set(cand_by_key)
     matched_keys = sorted(base_keys & cand_keys)
     if not matched_keys:
@@ -149,6 +151,29 @@ def _validate_factor_alignment(cfg: DOEConfig, names_in_matrix: Iterable[str], s
 def _run_key(run: ExperimentRun, factor_names: Iterable[str]) -> str:
     """Canonical key for matching a run across sessions."""
     return ";".join(f"{n}={run.factor_values.get(n, '')}" for n in factor_names)
+
+
+REPLICATE_TOKEN = "#replicate"
+
+
+def runs_by_key(runs: list[ExperimentRun], factor_names: list[str]) -> dict[str, ExperimentRun]:
+    """Each run under a key that pairs it with its counterpart in another
+    session: its settings (``_run_key``), and for the second and later
+    runs at the same settings (replicates, block copies, centre runs), in
+    run-id order, a ``;#replicate=k`` token. So every replicate is paired
+    with the same replicate of the other session, none overwrites another,
+    and the means and tests use every run (DOE-034 F52). The token is not a
+    factor's, so it is ignored where a key is read back into settings.
+    """
+    out: dict[str, ExperimentRun] = {}
+    seen: dict[str, int] = {}
+    for run in sorted(runs, key=lambda r: r.run_id):
+        key = _run_key(run, factor_names)
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] > 1:
+            key = f"{key};{REPLICATE_TOKEN}={seen[key]}"
+        out[key] = run
+    return out
 
 
 def _load_results(runs: list[ExperimentRun], session_dir: str) -> dict[int, dict[str, object]]:

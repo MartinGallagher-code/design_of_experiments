@@ -20,7 +20,7 @@ from __future__ import annotations
 import datetime
 import importlib
 import importlib.util
-import json
+import math
 import os
 import shutil
 import sys
@@ -28,6 +28,7 @@ from typing import Any
 from collections.abc import Callable
 
 from .models import DesignMatrix, DOEConfig
+from .runner import write_json_atomic
 
 
 def simulate(
@@ -37,6 +38,7 @@ def simulate(
     output_dir: str | None = None,
     session_prefix: str | None = None,
     overwrite: bool = False,
+    fail_on_error: bool = False,
 ) -> str:
     """Evaluate ``func`` once per run and persist the JSON result files.
 
@@ -61,6 +63,9 @@ def simulate(
         string) and ``<base>/latest`` is repointed.
     overwrite
         Re-evaluate runs whose result file already exists.
+    fail_on_error
+        After the summary, raise ``ValueError`` naming the runs whose
+        simulator call raised (``doe simulate`` does, so it exits 1).
     """
     if isinstance(func, str):
         func_callable = _resolve_target(func)
@@ -112,19 +117,26 @@ def simulate(
                 raise ValueError(
                     f"Run {run.run_id}: response '{key}'={value!r} is not numeric."
                 ) from None
+            if not math.isfinite(coerced[key]):
+                raise ValueError(
+                    f"Run {run.run_id}: response '{key}'={value!r} is not a "
+                    f"finite number."
+                )
         if response_names:
             missing = response_names - set(coerced)
             if missing:
                 raise ValueError(
                     f"Run {run.run_id}: simulator did not return: {sorted(missing)}"
                 )
-        with open(out_path, "w") as f:
-            json.dump(coerced, f, indent=2)
+        write_json_atomic(out_path, coerced)
         n_done += 1
 
     print(f"Simulated {n_done} run(s); skipped {n_skipped} already-complete; "
           f"failed {len(n_failed)}{f' ({n_failed})' if n_failed else ''}.")
     print(f"Results in: {session_dir}")
+    if fail_on_error and n_failed:
+        raise ValueError(f"the simulator raised for {len(n_failed)} run(s): "
+                         f"{n_failed}.")
     return session_dir
 
 

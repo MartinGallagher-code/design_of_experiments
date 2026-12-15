@@ -223,7 +223,7 @@ class CrossValidation:
 @dataclass
 class StationaryPoint:
     """Characterization of the stationary point of a quadratic RSM."""
-    nature: str                                    # "maximum" | "minimum" | "saddle" | "ridge" | "rising_ridge" | "flat"
+    nature: str                                    # "maximum" | "minimum" | "saddle" | "stationary_ridge" | "rising_ridge" | "falling_ridge" | "flat"
     coded_location: dict[str, float]               # in [-1, 1] coded space
     natural_location: dict[str, str]               # decoded into factor units
     predicted_value: float

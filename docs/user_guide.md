@@ -191,8 +191,14 @@ For each response, `analyze` reports:
   two-level design with centre points estimates only together count as
   one curvature term.
 - **Stationary point** when a quadratic RSM fits — classified as
-  maximum / minimum / saddle / ridge / rising_ridge from the Hessian
-  eigenvalues, decoded into natural factor units. Categorical factors are
+  maximum / minimum / saddle / stationary_ridge / rising_ridge /
+  falling_ridge from the Hessian
+  eigenvalues, decoded into natural factor units. An eigenvalue under 5%
+  of the largest makes a ridge: a `stationary_ridge` when the stationary
+  point along it lies in the design region (a line of near-equal maxima or
+  minima), a `rising_ridge` (or `falling_ridge`, for minima) when it lies
+  outside, so the response keeps rising (falling) along it; the location
+  is then the point of the ridge nearest the centre. Categorical factors are
   left out (averaged over their levels, with a note). It is
   `not determined`, with the reason, when the runs cannot estimate each
   squared term (a two-level design, with or without centre points).
@@ -278,7 +284,9 @@ doe compare --config config.json --baseline results/v1 --candidate results/lates
 doe trend   --config config.json --sessions results/v1 results/v2 results/v3
 ```
 
-`compare` reports paired-run deltas with a t-test and Cohen's d, plus a
+Runs are paired by their factor settings; replicated settings (blocks,
+centre points) are paired replicate by replicate in run-id order, so every
+run counts. `compare` reports paired-run deltas with a t-test and Cohen's d, plus a
 session-as-factor regression that splits the change into a uniform
 intercept shift versus per-factor slope shifts. `trend` regresses across
 ≥ 2 sessions and reports per-session means + intercept / slope drift
@@ -332,7 +340,7 @@ Archives include a `manifest.json` with SHA-256 sums for every entry.
 |-----------------------------------------------|-----------------------------------------------------|
 | `could not convert string to float: ''`       | Empty value in a `run_*.json`. Use `--partial` or fix the file. |
 | Significant main effect that flips on retest  | Resolution III aliasing — check the alias structure section. |
-| `MS_error` is tiny / ~0                       | Fewer params + perfect-fit residuals; pure error needs replicates. |
+| `MS_error` is tiny / ~0                       | Fewer params + perfect-fit residuals; pure error needs replicates. A residual below 1e-20 of the total sum of squares is taken as an exact fit: Error SS 0, no F tests, and no Durbin-Watson, drift, normality or Cook's distance findings on rounding noise. |
 | Predicted optimum is outside the design region | The response is increasing toward the boundary. Run an `--executor` follow-up to extend. |
 | `doe optimize` prints `Surface optimum not found` | The optimiser did not converge and the point it stopped at fails doe's optimality check; the line under it says why. The best observed run and the optimum at the observed points are still printed. |
 | `doe optimize` says `Model quality: Significant lack of fit` with a high R² | The replicated runs scatter less than the model misses them by (lack-of-fit F test, p < 0.05), so the model leaves out real structure, often curvature. Its surface predictions are not reliable, however high R² is; fit more levels or a higher-order design. With no replicates there is no test, and the verdict is R²'s alone. |

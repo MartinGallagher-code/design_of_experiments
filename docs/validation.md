@@ -263,7 +263,7 @@ is DOE-032's tests and fixes, run before the branch took in 0.8.9 to 0.8.14
 | **all eight** | 13171 | 72.4% | 13180 | 10283 | 1494 | 1403 | 87.3% |
 
 DOE-040: a fresh `mutants/` directory on 0.8.15's code with DOE-040's tests
-and fix (0.8.16). It ran in passes, in the time the ticket had: first the
+and fix. It ran in passes, in the time the ticket had: first the
 functions DOE-032 left open and all of `optimize`, then every mutant that
 had survived or come out suspicious there again with the newest tests (a
 test added later cannot revive a killed mutant, so a kill stands), then
@@ -332,7 +332,7 @@ DOE-032's faults are fixed in 0.8.15 with a test that fails on the old code:
   design (orthogonality, the three centre settings per factor, the fold-over)
   run against it.
 
-DOE-040's fault is fixed in 0.8.16 with a test that fails on 0.8.15:
+DOE-040's fault is fixed in 0.8.19 with a test that fails on 0.8.15:
 
 - **`doe optimize --multi` with a response that has no data** searched no
   grid at all. The response was skipped for the observed runs, as the

@@ -126,7 +126,7 @@ def scheffe_lack_of_fit_p(
         x = [float(run.factor_values[name]) for name in factor_names]
         resid = responses[run.run_id] - float(scheffe_row(x, model.model_form) @ coefs)
         ss_res += resid ** 2
-    return _lack_of_fit_p(ss_res, len(model.terms), valid_runs, responses,
+    return _lack_of_fit_p(ss_res, model.n_parameters, valid_runs, responses,
                           factor_names)
 
 
@@ -158,6 +158,12 @@ def _lack_of_fit_p(
     ss_lof = max(0.0, ss_res - ss_pe)
     f_value = (ss_lof / df_lof) / (ss_pe / df_pe)
     return float(f_dist.sf(f_value, df_lof, df_pe))
+
+
+# A squared or interaction term that moves the response by less than this
+# share of its observed range across the design region is negligible in
+# ``doe optimize``'s curvature and interaction notes.
+NOTABLE_SHARE = 0.025
 
 
 def model_quality(r_squared: float, lof_p: float | None = None) -> str:
@@ -262,57 +268,70 @@ def recommend(
                     valid_runs, responses, matrix.factor_names, cfg.factors,
                     model_type="quadratic", direction=direction, feasible=feasible,
                 )
-                rsm_quad.response_name = resp.name
+            except Exception as exc:  # e.g. a singular matrix
+                # Said, not swallowed: only the fit is guarded, so a fault in
+                # the analysis below is not hidden as a failed fit.
+                print(f"Note: the quadratic model could not be fitted ({exc}); "
+                      "the linear model is used.")
+                print()
+        if rsm_quad is not None:
+            rsm_quad.response_name = resp.name
 
-                print(f"RSM Model (quadratic, R² = {rsm_quad.r_squared:.4f}, Adj R² = {rsm_quad.adj_r_squared:.4f}):")
-                print("  Coefficients:")
-                shown = rsm_quad.reported_coefficients()
-                for name, coef in shown.items():
-                    sign = "+" if coef >= 0 else ""
-                    print(f"    {name:30s} {sign}{coef:.4f}")
+            print(f"RSM Model (quadratic, R² = {rsm_quad.r_squared:.4f}, Adj R² = {rsm_quad.adj_r_squared:.4f}):")
+            print("  Coefficients:")
+            shown = rsm_quad.reported_coefficients()
+            for name, coef in shown.items():
+                sign = "+" if coef >= 0 else ""
+                print(f"    {name:30s} {sign}{coef:.4f}")
+            print()
+
+            # Curvature analysis. A term is judged by how far it moves
+            # the response across the design region (a coded squared or
+            # interaction coefficient is that change) against the
+            # response's observed range, so the verdict does not depend
+            # on the response's units (DOE-034 F23).
+            observed = [responses[r.run_id] for r in valid_runs]
+            spread = max(observed) - min(observed)
+            # A response that never changes has no term worth noting.
+            notable = NOTABLE_SHARE * spread if spread > 0 else float("inf")
+            quad_terms = {k: v for k, v in shown.items() if "^2" in k}
+            if quad_terms:
+                print("  Curvature analysis:")
+                for term, coef in sorted(quad_terms.items(), key=lambda x: abs(x[1]), reverse=True):
+                    if "+" in term:
+                        # One curvature for all of them: its sign says
+                        # whether the centre is above the corners, not
+                        # where a maximum or minimum is.
+                        factor = "total curvature"
+                        shape = ("centre above the corners" if coef < 0
+                                 else "centre below the corners")
+                    else:
+                        factor = term.replace("^2", "")
+                        if abs(coef) < notable:
+                            shape = "negligible curvature"
+                        elif coef < 0:
+                            shape = "concave (has a maximum)"
+                        else:
+                            shape = "convex (has a minimum)"
+                    print(f"    {factor:30s} coef={coef:+.4f}  {shape}")
+                if rsm_quad.curvature_note():
+                    print(f"    Note: {rsm_quad.curvature_note()}.")
+                print()
+            elif rsm_quad.curvature_note():
+                print(f"  Note: {rsm_quad.curvature_note()}.")
                 print()
 
-                # Curvature analysis
-                quad_terms = {k: v for k, v in shown.items() if "^2" in k}
-                if quad_terms:
-                    print("  Curvature analysis:")
-                    for term, coef in sorted(quad_terms.items(), key=lambda x: abs(x[1]), reverse=True):
-                        if "+" in term:
-                            # One curvature for all of them: its sign says
-                            # whether the centre is above the corners, not
-                            # where a maximum or minimum is.
-                            factor = "total curvature"
-                            shape = ("centre above the corners" if coef < 0
-                                     else "centre below the corners")
-                        else:
-                            factor = term.replace("^2", "")
-                            if abs(coef) < 0.1:
-                                shape = "negligible curvature"
-                            elif coef < 0:
-                                shape = "concave (has a maximum)"
-                            else:
-                                shape = "convex (has a minimum)"
-                        print(f"    {factor:30s} coef={coef:+.4f}  {shape}")
-                    if rsm_quad.curvature_note():
-                        print(f"    Note: {rsm_quad.curvature_note()}.")
+            # Interaction analysis
+            ix_terms = {k: v for k, v in rsm_quad.coefficients.items() if "*" in k}
+            if ix_terms:
+                sig_ix = {k: v for k, v in ix_terms.items()
+                          if abs(v) >= notable}
+                if sig_ix:
+                    print("  Notable interactions:")
+                    for term, coef in sorted(sig_ix.items(), key=lambda x: abs(x[1]), reverse=True):
+                        synergy = "synergistic" if coef > 0 else "antagonistic"
+                        print(f"    {term:30s} coef={coef:+.4f}  ({synergy})")
                     print()
-                elif rsm_quad.curvature_note():
-                    print(f"  Note: {rsm_quad.curvature_note()}.")
-                    print()
-
-                # Interaction analysis
-                ix_terms = {k: v for k, v in rsm_quad.coefficients.items() if "*" in k}
-                if ix_terms:
-                    sig_ix = {k: v for k, v in ix_terms.items() if abs(v) > 0.3}
-                    if sig_ix:
-                        print("  Notable interactions:")
-                        for term, coef in sorted(sig_ix.items(), key=lambda x: abs(x[1]), reverse=True):
-                            synergy = "synergistic" if coef > 0 else "antagonistic"
-                            print(f"    {term:30s} coef={coef:+.4f}  ({synergy})")
-                        print()
-
-            except Exception:
-                pass  # quadratic fit failed (e.g. singular matrix)
 
         # Pick best model for optimum prediction (the rule choose_model uses)
         best_model, model_label = better_model(rsm_linear, rsm_quad)
@@ -366,7 +385,7 @@ def recommend(
         print()
 
         # 3. Factor importance ranking
-        effects = _compute_main_effects(valid_runs, responses, matrix.factor_names)
+        effects = _compute_main_effects(valid_runs, responses, matrix.factor_names, cfg.factors)
         total_abs = sum(abs(e.main_effect) for e in effects) or 1.0
 
         print("Factor importance:")
@@ -386,9 +405,12 @@ def mixture_optimum(
     factors: list[Factor],
     response_name: str,
     direction: str,
-) -> tuple[ScheffeModel, SimplexOptimum] | None:
+) -> tuple[ScheffeModel, SimplexOptimum | None] | None:
     """The Scheffé model of a mixture response and its best point on the
     simplex (``optimize_on_simplex``), or None when no model can be fitted.
+    The point is None when a term is not estimable
+    (``ScheffeModel.not_estimable``): the model says nothing about blends
+    that depend on it, so it has no optimum to recommend (DOE-034 F25).
 
     The form is ``scheffe_form``'s, as ``doe analyze`` and ``doe predict``
     fit it. ``doe optimize`` and the HTML report both report from this.
@@ -398,6 +420,8 @@ def mixture_optimum(
                         response_name=response_name, model_form=form)
     if model is None or not model.terms:
         return None
+    if model.not_estimable:
+        return model, None
     factor_map = {f.name: f for f in factors}
     return model, optimize_on_simplex(model, [factor_map[n] for n in factor_names], direction)
 
@@ -433,10 +457,20 @@ def _recommend_mixture(
         print(f"Scheffé model ({form}, saturated: no run is left to judge the fit):")
     print("  Coefficients:")
     for term in model.terms:
+        if term.label in model.not_estimable:
+            print(f"    {term.label:30s} not estimable")
+            continue
         sign = "+" if term.coefficient >= 0 else ""
         print(f"    {term.label:30s} {sign}{term.coefficient:.4f}")
     print()
 
+    if opt is None:
+        print(f"  Mixture optimum not found (Scheffé {form} model):")
+        print(f"    {', '.join(model.not_estimable)} cannot be estimated from these "
+              "runs (no run varies it on its own), so the model cannot say which "
+              "blend is best; add runs that contain it.")
+        print()
+        return
     feasible = feasibility_check(list(cfg.constraints or []), cfg.fixed_factors)
     if feasible is None or feasible(_as_levels(opt.settings)):
         print(f"  Mixture optimum (Scheffé {form} model, searched over the simplex: "
@@ -778,7 +812,12 @@ def multi_objective(
     best_grid_individual: dict[str, float] | None = None
     best_grid_predictions: dict[str, float] | None = None
 
-    for i in range(len(grid)):
+    # A surface whose squared terms are known only in total has no located
+    # optimum (``optimize_surface`` refuses one): an interior grid point
+    # would be where the arbitrary split of the curvature put it, so the
+    # observed runs are all that can be recommended (DOE-034 F19).
+    unlocated = [name for name, model in rsm_models.items() if model.curvature_df > 0]
+    for i in range(0 if unlocated else len(grid)):
         point = grid[i]
         predictions = {}
         individual_d = {}
@@ -851,6 +890,9 @@ def multi_objective(
     if best_infeasible_D > final_D:
         print(f"Note: the unconstrained optimum (D = {best_infeasible_D:.4f}) breaks "
               "a constraint; these settings are the best that satisfy every one.")
+    for name in unlocated:
+        print(f"Note: {name}: {rsm_models[name].curvature_note()}. The model grid "
+              "is not searched; the settings are the best observed run's.")
     print()
 
     # Response table
@@ -967,6 +1009,11 @@ def _multi_objective_mixture(
                             model_form=scheffe_form(len(names), len(valid)))
         if model is None or not model.terms:
             print(f"Warning: no Scheffé model for response '{resp.name}', skipping.")
+            continue
+        if model.not_estimable:
+            print(f"Warning: response '{resp.name}': "
+                  f"{', '.join(model.not_estimable)} cannot be estimated from these "
+                  "runs, so its model cannot rank the blends; skipping.")
             continue
         response_data[resp.name] = values
         models[resp.name] = model

@@ -288,7 +288,10 @@ class TestSteepestAscent:
         f = [Factor("O", ["0", "10"], type="ordinal", dtype="float"),
              Factor("N", ["low", "high"], type="continuous")]
         path = steepest_ascent(_model({"O": 1.0, "N": 1.0}), ["O", "N"], f, n_steps=1)
-        assert path[1]["settings"] == {"O": "7.5", "N": "0.5000"}
+        # N's levels are not numbers: it is held at its better level, "low"
+        # (coded +1 in sorted order), not stepped as a coordinate (DOE-034 F20).
+        assert path[1]["settings"] == {"O": "7.5", "N": "low"}
+        assert path[1]["predicted_value"] == pytest.approx(0.5 + 1.0)
 
     def test_default_direction_is_maximize(self):
         path = steepest_ascent(_model({"A": -1.0}), ["A"], [_coded("A")], n_steps=1)
@@ -451,9 +454,9 @@ class TestStationaryPoint:
     @pytest.mark.parametrize("sq,nature", [
         ((0.25, 0.5), "minimum"),          # eigenvalues 0.5 and 1, both below 1
         ((1.0, -1.0), "saddle"),
-        ((1.0, 0.0), "ridge"),
-        ((-1.0, 0.0), "rising_ridge"),
-        ((100.0, 2.0), "ridge"),           # 4 is under 5% of 200
+        ((1.0, 0.0), "stationary_ridge"),   # no slope along the flat axis
+        ((-1.0, 0.0), "stationary_ridge"),
+        ((100.0, 2.0), "stationary_ridge"),  # 4 is under 5% of 200
     ])
     def test_nature(self, sq, nature):
         f = [_coded("A"), _coded("B")]

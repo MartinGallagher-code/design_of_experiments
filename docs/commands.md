@@ -53,7 +53,8 @@ Every augmentation puts its runs in a new block, and the response-surface
 fit (`analyze`, `optimize`, `predict`, `report`) has an effect-coded
 `Block[b]` term for each block after the first whenever the runs span more
 than one. The other coefficients are then the average over the blocks, and
-so is every prediction. A new block that a quadratic fit cannot tell apart
+so is every prediction, the `Predicted optimum ... at observed points`
+included: that run's settings are valued without its own block's shift. A new block that a quadratic fit cannot tell apart
 from curvature (centre points alone, added to a factorial that has none, or
 star points with `--center 0`) is reported as a warning on stderr: put centre points
 in the first block too (`doe generate --replicate-center N`).
@@ -75,10 +76,24 @@ design, a seed given anyway is reported as ignored.
 
 | Command       | What it does |
 |---------------|--------------|
-| `bash run_experiments.sh` (`python3` for a `--format py` or `--parallel` runner, `sbatch` for `--executor slurm`; `doe generate` prints the right one) | Execute every run, write `run_*.json` files. |
-| `doe simulate --func module:fn` | Run a Python simulator over the design without going through the runner. |
-| `doe record --run N` | Enter results for run N interactively. |
-| `doe status`  | Show which runs are complete, which are pending. |
+| `bash run_experiments.sh` (`python3 run_experiments.py` for a `--format py` or `--parallel` runner, `sbatch run_experiments.sh` for `--executor slurm`; `doe generate` prints the right one) | Execute every run, write `run_*.json` files. |
+| `doe simulate --func module:fn` | Run a Python simulator over the design without going through the runner. Exits 1 when the function raised for any run (the other runs are still written). |
+| `doe record --run N` | Enter results for run N interactively. A value that is not a finite number (`nan`, `inf`) is asked for again; a corrupt result file is named and can be overwritten. |
+| `doe status`  | Show which runs are complete, which are pending. A result file that is not a JSON object (a run that failed while writing it) counts as pending, with a warning on stderr. |
+
+`doe generate` writes `run_experiments.sh`, or `run_experiments.py` when the
+runner is a Python script (`--format py` or `--parallel`); `doe next-batch`
+writes `run_next_batch.sh` or, with `--format py`, `run_next_batch.py`.
+`--output` names the file yourself.
+
+Every runner passes each config value to the test script as it is: a level,
+fixed-factor value, path or name holding a space, quote, `$` or backtick
+reaches the script unchanged and is never run by the shell. A runner skips a
+run whose `run_N.json` exists; when the test script fails (or cannot be run)
+the runner moves any file it left to `run_N.json.failed`, so the next
+invocation runs it again, and exits 1 after listing the failed runs.
+`doe.runner.emit` writes its file whole (a temporary file renamed into place)
+and refuses a response that is not a finite number.
 
 Every command that reads or writes results (`record`, `status`, `analyze`,
 `report`, `optimize`, `predict`, `power`, `sensitivity`, `export-worksheet`,
@@ -97,7 +112,8 @@ lands in their CSV.
 `doe export-data` reports missing results as `doe analyze` does: without
 `--partial` it stops with the missing run IDs and the directory it looked
 in; with `--partial` it notes the missing runs on stderr and exports the
-rest, and stops when no run has results. `doe export-worksheet` is for
+rest, and stops when no run has results. A result file without a
+response's key is named on stderr (that cell is left blank). `doe export-worksheet` is for
 filling in, so it leaves missing cells blank and notes on stderr which runs
 have no results yet.
 
@@ -113,6 +129,13 @@ have no results yet.
 | `doe sensitivity` | Sobol first-order + total-order indices on the fitted RSM. |
 | `doe knee` | (Via `doe analyze --knee`.) Detect saturation / breakpoints in response curves. |
 
+`doe optimize`'s curvature and interaction notes judge each quadratic
+term by how far it moves the response across the design region (a coded
+squared or interaction coefficient is that change) against the response's
+observed range: one under 2.5% of the range is `negligible curvature`, and
+an interaction at 2.5% or more is listed under `Notable interactions`. So
+the verdicts do not change with the response's units.
+
 `doe analyze` flags:
 
 | Flag | Effect |
@@ -124,7 +147,7 @@ have no results yet.
 | `--cv-folds K` | Override the cross-validation fold count (default `min(n, 5)`; pass `n` for LOO). The folds are drawn at random with the seed the design was generated with (`doe generate --seed`), else seed 0, so the same results always give the same figures; the seed is printed with them. When a fold's training runs cannot identify the model (a 3-factor central composite fold that holds out the runs a squared term needs), or are too few for its parameters, leave-one-out is used instead and a note says so; when leaving out a single run already loses the model, no R²<sub>cv</sub> is reported. `doe report` draws the same folds. |
 | `--no-plots` | Skip writing PNG diagnostic plots, in the HTML report too. |
 | `--no-report` | Skip writing the HTML report (which otherwise follows `--filter-runs`, `--no-rsm`, `--cv-folds` and `--no-plots`). |
-| `--csv DIR` | Also export every analysis table as CSV. |
+| `--csv DIR` | Also export every analysis table as CSV, one file per table and response: `main_effects_<r>.csv`, `anova_<r>.csv` (the rows as printed, Total last, aliased terms with blank figures), `interactions_<r>.csv`, `summary_stats_<r>.csv`, `ordinal_trends_<r>.csv`, `lenth_<r>.csv` (saturated designs), `model_adequacy_<r>.csv`, `achieved_power_<r>.csv`, `cross_validation_<r>.csv`, `stationary_point_<r>.csv`, and `alias_structure.csv`. A table the analysis did not produce has no file. |
 
 ### Mixture designs
 
@@ -160,6 +183,24 @@ the box of their ranges is not a mixture. So for these designs:
   that satisfy the constraints.
 - `doe optimize --steepest` says that a path of steepest ascent is not
   defined for a mixture, and does nothing else.
+- `doe optimize`, `--multi` and the HTML report name a Scheffé term the runs
+  cannot estimate (a component no run contains, or a pair no run blends) as
+  `not estimable`, and recommend no blend from that model: its coefficient
+  is an arbitrary choice of the fit, not an estimate. `doe analyze` says so
+  in a note.
+- `doe augment` adds blends: `center_points` adds the overall centroid
+  (1/q of each component), `star_points` the axial check blends (each
+  component in turn at (q + 1)/2q, the others at 1/2q: halfway from the
+  centroid to a vertex) and centroid runs, and `d_optimal` chooses among the
+  simplex-centroid points and the axial blends by the Scheffé model
+  (`--alpha` and `--out-of-range` do not apply). `fold_over` is refused:
+  mirroring a blend does not give a blend.
+- `doe next-batch` proposes blends on the simplex: `refine` moves up to a
+  quarter of the way from the best blend towards a random one, `explore`
+  takes the random blend farthest from those run, `balanced` does half of
+  each, `model_guided` starts at the Scheffé model's optimum and adds the
+  blends its prediction is least sure of, and `bayesian` fits its Gaussian
+  process to the proportions. `multi_objective` is refused for a mixture.
 - `doe predict` predicts from the Scheffé model, with its residual degrees of
   freedom (runs minus Scheffé terms), and flags a point whose proportions do
   not add to 1 as an extrapolation.
@@ -270,7 +311,10 @@ each of its levels (each combination, with several such factors) and reports
 the best; the stationary point leaves out every categorical factor, two-level
 ones included, so it is the stationary point of the surface averaged over
 their levels, and a note under it names them; `--steepest` holds it at its
-best level.
+best level on every step, from step 0, adds its effect once and leaves it
+out of the step size, which only numeric factors set. Each step's
+`Predicted` is the linear model's value at the settings printed: a
+whole-number factor's rounded setting, not the unrounded point.
 
 A squared term is fitted only where the runs can estimate it. A two-level
 design with centre points has one degree of freedom for curvature, the
@@ -279,7 +323,8 @@ columns are the same (or, for a whole-number factor whose centre is rounded
 off its middle, almost the same). Then the coefficients show one term,
 `A^2+B^2+C^2`, the sum of the squared coefficients (with centre points, the
 corners' mean less the centre's), `optimize` reads its sign as the centre
-being above or below the corners and finds no surface optimum, and the
+being above or below the corners and finds no surface optimum, `--multi`
+searches no model grid and recommends the best observed run, and the
 stationary point is `not determined`; each says why. Axial runs
 (`doe augment`) give each square its own estimate. Without centre points no
 square is estimated at all, and the stationary point is `not determined` for
@@ -301,7 +346,7 @@ the runs cannot determine.
 
 | Command      | What it does |
 |--------------|--------------|
-| `doe archive --session DIR --output FILE.tar.gz` | Bundle session + config + extras with a SHA-256 manifest. With `--config FILE --strict` the config is loaded and checked first, and an unknown key (or a config that does not load) stops the archive; `--strict` without `--config` is an error. |
+| `doe archive --session DIR --output FILE.tar.gz` | Bundle session + config + extras with a SHA-256 manifest. Extras go in `extras/<name>`; a second extra with the same file name goes in `extras/2/<name>`, a third in `extras/3/<name>`, and so on. With `--config FILE --strict` the config is loaded and checked first, and an unknown key (or a config that does not load) stops the archive; `--strict` without `--config` is an error. |
 | `doe serve --root results/` | Localhost stdlib HTTP server listing sessions and linking to their HTML reports. |
 
 ## Exit status

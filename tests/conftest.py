@@ -3,9 +3,9 @@
 """Shared test fixtures.
 
 Every test runs with the working directory it started in left as it was:
-a test that writes ``results/`` (the default ``out_directory``) into the
-current directory, rather than a temporary one, fails (shared_tools
-DOE-028).
+a test that writes ``results/`` (the default ``out_directory``) or an
+``adaptive_state*.json`` into the current directory, rather than a
+temporary one, fails (shared_tools DOE-028, DOE-034).
 """
 
 from __future__ import annotations
@@ -37,12 +37,23 @@ settings.register_profile(
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "doe"))
 
 
+# What a test must not leave in the directory it runs in: the default
+# results directory, and the adaptive state next-batch writes (DOE-034).
+_STRAY = ("results", "adaptive_state.json")
+
+
 @pytest.fixture(autouse=True)
 def _no_stray_results_dir():
-    """Fail a test that creates ``./results`` in the directory it runs in."""
-    before = os.path.exists("results")
+    """Fail a test that creates ``./results`` or ``./adaptive_state*.json``
+    in the directory it runs in."""
     start = os.getcwd()
+
+    def stray() -> set[str]:
+        return {name for name in os.listdir(start)
+                if name in _STRAY or (name.startswith("adaptive_state_")
+                                      and name.endswith(".json"))}
+    before = stray()
     yield
-    path = os.path.join(start, "results")
-    if not before and os.path.exists(path):
-        pytest.fail(f"the test wrote '{path}': write into tmp_path instead")
+    for name in sorted(stray() - before):
+        pytest.fail(f"the test wrote '{os.path.join(start, name)}': "
+                    "write into tmp_path instead")
