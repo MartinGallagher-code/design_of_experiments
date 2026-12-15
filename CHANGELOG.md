@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.8] — 2026-12-14
+
+The statistical faults found while updating the book to 0.8.6 (shared_tools
+ticket DOE-029, part B).
+
+### Fixed
+
+- `doe optimize`'s `Predicted optimum` at the observed points honours the
+  config's `constraints`: it is the best observed run that satisfies every
+  one (`at observed points within the constraints`), or says that none
+  does. The HTML report's optimisation section does the same.
+- A two-level design with centre points has one degree of freedom for
+  curvature, not one per factor. The response surface now fits only the
+  curvature the runs estimate: the squared terms are shown as one term,
+  `A^2+B^2+C^2` (the sum of their coefficients: the corners' mean less the
+  centre's), `doe optimize` reads its sign as the centre being above or
+  below the corners and reports no surface optimum, and `doe analyze`'s
+  stationary point is `not determined`, each with the reason. The same holds
+  when a whole-number factor's centre is rounded off its middle. Without
+  centre points no squared term is estimated, and the squares are left out
+  of the listing. The adjusted R² counts the terms actually estimated.
+- A categorical factor, two-level ones included, is left out of the
+  stationary point (it is located with the factor averaged over its levels,
+  and a note says so) instead of being given a coded value.
+- The ordinal-trend contrasts are orthogonal polynomials of the actual
+  level values, spacing and run counts, so the linear and quadratic sums of
+  squares are separate parts of the factor's and `R² (L+Q)` is at most 1.
+  The linear coefficient is per unit of the factor.
+- `diagnostics_<response>.png` is drawn from the model Model Adequacy
+  reports (quadratic where the design supports it), and its title names it.
+- `doe sensitivity` falls back to a linear surrogate when there are too few
+  runs for the quadratic one; before, it skipped the response.
+- `--resolution 6` (and higher) builds the smallest fraction: Resolution VI
+  holds 11 or 12 factors in 256 runs (it built 1024 for 11) and 13 to 18 in
+  512 (16384 for 15).
+
 ## [0.8.6] — 2026-12-14
 
 Seven gaps found while merging DOE-010 to DOE-027 (shared_tools ticket

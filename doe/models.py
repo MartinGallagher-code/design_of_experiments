@@ -231,6 +231,7 @@ class StationaryPoint:
     factor_order: list[str]                        # order of factors in eigenvectors
     inside_design_region: bool                     # True iff |x*| <= 1 in every coded coord
     ridge_direction: dict[str, float] | None = None  # unit vector along the indeterminate axis when nature involves a ridge
+    notes: list[str] = field(default_factory=list)  # what the point leaves out, or why it is "not determined"
 
 
 @dataclass

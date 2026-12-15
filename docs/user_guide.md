@@ -137,7 +137,7 @@ Useful flags:
 | `--session [PREFIX]`  | Each invocation writes results to a fresh `<out>/<PREFIX>-<TIMESTAMP>/` (`-2`, `-3`, ... when that name is taken) and updates `<out>/latest`. |
 | `--parallel N`        | Emit a `ThreadPoolExecutor` runner with N concurrent workers. |
 | `--executor slurm`    | Emit an `sbatch --array` submission. Plus `--slurm-{partition,time,cpus-per-task,mem,max-concurrent}`. |
-| `--resolution N`      | For `fractional_factorial`: use the fewest runs that reach at least Resolution N (2^k runs hold up to 2^(k-1) factors at Resolution IV). |
+| `--resolution N`      | For `fractional_factorial`: use the fewest runs that reach at least Resolution N (2^k runs hold up to 2^(k-1) factors at Resolution IV; Resolution VI holds 11 or 12 factors in 256 runs and 13 to 18 in 512). |
 | `--replicate-center N` | Append N centre-point runs per block for pure-error / lack-of-fit. |
 
 If you'd rather record results by hand:
@@ -178,14 +178,21 @@ For each response, `analyze` reports:
   judged against the margin of error (ME) and simultaneous margin (SME).
   Terms aliased with earlier ones are named in one line, not tested.
 - **Ordinal trends** decomposing >2-level factor effects into
-  linear + quadratic components.
+  linear + quadratic components: orthogonal polynomials for the actual
+  level values and spacing (and run counts), so the two sums of squares are
+  separate parts of the factor's and R² (L+Q) is at most 1.
 - **Knee-point detection** (with `--knee`) for saturating curves.
 - **Model adequacy**: PRESS / predicted R², Shapiro-Wilk on residuals,
   Durbin-Watson, run-order drift slope, max leverage, max Cook's
   distance with the F(0.5, p, n-p) cutoff.
 - **Stationary point** when a quadratic RSM fits — classified as
   maximum / minimum / saddle / ridge / rising_ridge from the Hessian
-  eigenvalues, decoded into natural factor units.
+  eigenvalues, decoded into natural factor units. Categorical factors are
+  left out (averaged over their levels, with a note). It is
+  `not determined`, with the reason, when the runs cannot estimate each
+  squared term (a two-level design, with or without centre points).
+  `diagnostics_<response>.png` is drawn from the same model Model Adequacy
+  reports.
 - **Achieved power** — per-factor power at δ = 2σ (from the actual
   residual MS) and minimum detectable effect at 80% power. δ is the
   difference between two level means and the non-centrality is
@@ -204,7 +211,9 @@ For each response, `analyze` reports:
 
 Skip the per-response RSM refit on big designs: `--no-rsm`.
 
-For variance-based sensitivity over the surrogate:
+For variance-based sensitivity over the surrogate (quadratic when there is
+a run more than its terms, otherwise linear when there are at least two more
+runs than factors):
 
 ```bash
 doe sensitivity --config config.json --n-samples 1024 --csv sobol.csv

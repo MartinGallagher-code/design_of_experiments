@@ -388,6 +388,39 @@ def _resolution_v_columns(k: int) -> list[int]:
     return extras
 
 
+def _resolution_columns(k: int, resolution: int) -> list[int]:
+    """Generator bitmasks for a fraction of resolution *resolution* (6 or
+    more) on *k* base factors.
+
+    Resolution R means no defining word shorter than R letters: no R - 1 or
+    fewer columns (base factors included) multiply to the identity, so a new
+    column may not be the product of R - 2 or fewer of those already chosen.
+    Columns are added greedily in increasing bitmask order while that holds.
+    For Resolution VI this gives the textbook maxima: 6 factors in 32 runs,
+    7 in 64, 9 in 128 and 12 in 256 (2^(11-3) and 2^(12-4) are Resolution
+    VI in 256 runs), and 18 in 512.
+    """
+    reach = resolution - 2  # products of up to this many columns are barred
+    # within[m]: every product of 1..m distinct chosen columns.
+    within: list[set[int]] = [set() for _ in range(reach + 1)]
+    for i in range(k):
+        bit = 1 << i
+        for m in range(reach, 1, -1):
+            within[m] |= {bit ^ x for x in within[m - 1]}
+        for m in range(1, reach + 1):
+            within[m].add(bit)
+    extras: list[int] = []
+    for v in range(1, 1 << k):
+        if bin(v).count("1") < resolution - 1 or v in within[reach]:
+            continue
+        for m in range(reach, 1, -1):
+            within[m] |= {v ^ x for x in within[m - 1]}
+        for m in range(1, reach + 1):
+            within[m].add(v)
+        extras.append(v)
+    return extras
+
+
 def _resolution_generators(base_letters: list[str], n_extra: int) -> list[str] | None:
     """Generators giving the highest resolution *n_extra* added factors allow.
 
@@ -505,8 +538,15 @@ def _fractional_factorial_matrix(
             for combo in combinations(base_letters, r):
                 interactions.append("".join(combo))
 
+        high = (_resolution_columns(candidate_k, min_res)
+                if min_res >= 6 and n_factors > candidate_k else [])
         if n_factors == candidate_k:
             extras: list[str] = []
+        elif len(high) >= n_factors - candidate_k:
+            # Resolution VI and above: the search below only separates
+            # Resolution III, IV and V, so build these from the construction.
+            extras = ["".join(base_letters[i] for i in range(candidate_k) if v >> i & 1)
+                      for v in high[:n_factors - candidate_k]]
         else:
             extras = _best_generator_choice(
                 base_letters, interactions, n_factors - candidate_k, factor_names,
