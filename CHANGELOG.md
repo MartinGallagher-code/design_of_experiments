@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.2] — 2026-12-15
+
+A contributor licence agreement (shared_tools ticket DOE-041).
+
+### Added
+
+- `CLA.md`, a contributor licence agreement: contributors keep their
+  copyright and license their work to the maintainer under any terms, so
+  it can be offered under commercial licences as well as
+  GPL-3.0-or-later. It is shared_tools' `templates/CLA.md`, unchanged.
+  `CONTRIBUTING.md` and the pull request template ask each contributor to
+  agree to it, the README links it, and the sdist ships `CLA.md` and
+  `CONTRIBUTING.md`.
+
 ## [0.9.1] — 2026-12-15
 
 Follow-ups to the adversarial review (shared_tools ticket DOE-034): the

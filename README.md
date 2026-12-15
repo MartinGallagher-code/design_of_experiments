@@ -569,7 +569,7 @@ pytest tests/ --cov=doe --cov-report=term-missing
 
 ## Contributing
 
-Contributions are welcome — see [CONTRIBUTING.md](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/CONTRIBUTING.md) for development setup and PR guidelines. Please report security vulnerabilities privately per [SECURITY.md](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/SECURITY.md), and note that this project follows the [Contributor Covenant](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/CODE_OF_CONDUCT.md).
+Contributions are welcome — see [CONTRIBUTING.md](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/CONTRIBUTING.md) for development setup and PR guidelines. So that contributions can be offered under both the GPL and commercial licences, each pull request needs its author's agreement to the [contributor licence agreement](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/CLA.md); you keep the copyright in your work. Please report security vulnerabilities privately per [SECURITY.md](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/SECURITY.md), and note that this project follows the [Contributor Covenant](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/CODE_OF_CONDUCT.md).
 
 ## License
 
