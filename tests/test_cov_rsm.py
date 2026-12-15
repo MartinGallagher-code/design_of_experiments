@@ -215,40 +215,18 @@ def test_model_adequacy_scipy_failures():
 # rsm.py: compute_cross_validation
 # ---------------------------------------------------------------------------
 
-def test_cross_validation_empty_folds():
-    """Empty train/test folds are skipped -> None (lines 536, 579)."""
+def test_cross_validation_folds_cover_every_run_once():
+    """The folds partition the runs: no empty fold, every run held out once
+    (DOE-039 replaced the empty-fold and failed-fit skips with a check that
+    every training set identifies the model)."""
     runs, responses, factor_names, factors = _grid_dataset()
-
-    def fake_split(arr, k):
-        n = len(arr)
-        return [np.array([], dtype=int), np.arange(n)]
-
-    with patch.object(rsm_mod._np, "array_split", side_effect=fake_split):
-        cv = compute_cross_validation(
-            runs, responses, factor_names, factors, model_type="linear", seed=0
-        )
-    assert cv is None
-
-
-def test_cross_validation_train_fit_raises():
-    """Training-fold fit failures are skipped -> None (lines 540, 541, 579)."""
-    runs, responses, factor_names, factors = _grid_dataset()
-
-    orig_fit = rsm_mod.fit_rsm
-    state = {"n": 0}
-
-    def fake_fit(*args, **kwargs):
-        state["n"] += 1
-        if state["n"] == 1:
-            # First call is the trial full-model fit used to count params.
-            return orig_fit(*args, **kwargs)
-        raise RuntimeError("singular training subset")
-
-    with patch.object(rsm_mod, "fit_rsm", side_effect=fake_fit):
-        cv = compute_cross_validation(
-            runs, responses, factor_names, factors, model_type="linear", seed=0
-        )
-    assert cv is None
+    cv = compute_cross_validation(
+        runs, responses, factor_names, factors, model_type="linear", seed=0
+    )
+    assert cv is not None
+    held = [i for fold in cv.folds for i in fold.held_out_run_ids]
+    assert all(fold.held_out_run_ids for fold in cv.folds)
+    assert sorted(held) == sorted(r.run_id for r in runs)
 
 
 # ---------------------------------------------------------------------------

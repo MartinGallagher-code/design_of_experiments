@@ -701,8 +701,9 @@ class TestDefinitiveScreening:
 
         matrix = generate_design(config, seed=42)
 
-        # DSD for 3 factors: 2*3 + 1 = 7 runs
-        assert len(matrix.runs) == 7
+        # DSD for 3 factors (odd): the order-4 conference matrix with a
+        # column dropped, 2*3 + 3 = 9 runs
+        assert len(matrix.runs) == 9
         assert matrix.operation == "definitive_screening"
 
     def test_definitive_screening_even_factors(self):
@@ -725,8 +726,8 @@ class TestDefinitiveScreening:
 
         matrix = generate_design(config, seed=42)
 
-        # DSD for 4 factors (even): 2*4 + 3 = 11 runs
-        assert len(matrix.runs) == 11
+        # DSD for 4 factors (even): 2*4 + 1 = 9 runs
+        assert len(matrix.runs) == 9
 
 
 class TestBoxBehnken:

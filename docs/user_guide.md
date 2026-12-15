@@ -213,6 +213,10 @@ For each response, `analyze` reports:
   df), since that has no real error degrees of freedom; the error df used
   is never more than the runs minus the main-effects parameters.
 - **Cross-validation** — k-fold predicted-vs-actual + RMSE / MAE / R²<sub>cv</sub>.
+  The folds are seeded (the design's `--seed`, else 0), so the figures
+  repeat; a split whose training runs cannot identify the model falls back
+  to leave-one-out, with a note (see `--cv-folds` in
+  [Commands](commands.md#analysis)).
 - **Alias structure** when the design is fractional factorial or
   Plackett-Burman.
 - **Scheffé canonical model** for a mixture design, in place of the

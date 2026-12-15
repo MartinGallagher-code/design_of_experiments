@@ -217,6 +217,7 @@ class CrossValidation:
     r_squared_cv: float        # 1 - SS_pred_err / SS_total
     folds: list[CrossValidationFold] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    seed: int | None = None    # the seed the folds were drawn with
 
 
 @dataclass
