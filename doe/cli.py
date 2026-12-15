@@ -2561,7 +2561,8 @@ def _print_report(report: AnalysisReport) -> None:
 
         if analysis.cross_validation:
             cv = analysis.cross_validation
-            print(f"\n=== Cross-Validation ({cv.model_type}, k={cv.k}): {resp_name} ===")
+            print(f"\n=== Cross-Validation ({cv.model_type}, k={cv.k}, "
+                  f"seed {cv.seed}): {resp_name} ===")
             for note in cv.notes:
                 print(f"  Note: {note}")
             if cv.r_squared_cv == cv.r_squared_cv:  # not NaN

@@ -3944,6 +3944,135 @@ class TestCrossValidation:
         assert cv is not None
         assert cv.k >= 2
         assert cv.r_squared_cv > 0.9
+        # The folds come from the design's seed, so this is the same every run
+        # (DOE-039: it was unseeded and failed now and then).
+        assert cv.seed == 1
+        again = analyze(matrix, cfg, results_dir=str(rd), no_plots=True)
+        cv2 = again.results_by_response["r"].cross_validation
+        assert cv2 is not None
+        assert [f.held_out_run_ids for f in cv2.folds] == [f.held_out_run_ids for f in cv.folds]
+        assert cv2.r_squared_cv == cv.r_squared_cv
+
+    def _face_centred_ccd(self, tmp_path):
+        """doe's 3-factor central composite (face-centred, 22 runs) with a
+        noiseless quadratic response."""
+        cfg_dict = _make_config_dict(
+            factors=[
+                {"name": n, "levels": ["-1", "1"], "type": "continuous"}
+                for n in ("x", "y", "z")
+            ],
+            responses=[{"name": "r"}],
+            operation="central_composite",
+        )
+        cfg = load_config(_write_config(tmp_path, cfg_dict), strict=False)
+        runs = generate_design(cfg, seed=1).runs
+        responses = {
+            r.run_id: 4 - float(r.factor_values["x"]) ** 2
+                        - float(r.factor_values["y"]) ** 2
+                        - 0.5 * float(r.factor_values["z"]) ** 2
+            for r in runs
+        }
+        return runs, responses, cfg.factors
+
+    def test_unseeded_cv_is_repeatable(self, tmp_path):
+        """With no seed the folds use CV_DEFAULT_SEED: two calls agree."""
+        from doe.rsm import compute_cross_validation, CV_DEFAULT_SEED
+        runs, responses, factors = self._face_centred_ccd(tmp_path)
+        a = compute_cross_validation(runs, responses, ["x", "y", "z"], factors,
+                                     model_type="quadratic")
+        b = compute_cross_validation(runs, responses, ["x", "y", "z"], factors,
+                                     model_type="quadratic")
+        assert a is not None and b is not None
+        assert a.seed == b.seed == CV_DEFAULT_SEED
+        assert [f.held_out_run_ids for f in a.folds] == [f.held_out_run_ids for f in b.folds]
+        assert (a.rmse, a.mae, a.r_squared_cv) == (b.rmse, b.mae, b.r_squared_cv)
+
+    def test_unidentifiable_fold_falls_back_to_leave_one_out(self, tmp_path):
+        """Seed 53 puts runs that z^2 needs into one of 5 folds: the other
+        runs cannot identify the quadratic, and that fold's fit predicted
+        nonsense (R2_cv -0.30, the value of a failing CI run). Now the split
+        is detected and leave-one-out used instead, with a note."""
+        from doe.rsm import (compute_cross_validation, cv_fold_indices,
+                             _unidentified_folds, _build_design_matrix, fit_rsm)
+        runs, responses, factors = self._face_centred_ccd(tmp_path)
+        names = ["x", "y", "z"]
+        X, _ = _build_design_matrix(runs, names, factors, "quadratic")
+        assert _unidentified_folds(X, cv_fold_indices(len(runs), 5, 53))
+        cv = compute_cross_validation(runs, responses, names, factors,
+                                      model_type="quadratic", k_folds=5, seed=53)
+        assert cv is not None
+        assert cv.k == len(runs) == 22
+        assert any("leave-one-out" in n and "seed 53" in n for n in cv.notes)
+        assert cv.r_squared_cv > 0.999
+        # Leave-one-out's squared errors sum to the PRESS statistic.
+        model = fit_rsm(runs, responses, names, factors, model_type="quadratic")
+        assert model.diagnostics is not None
+        assert cv.rmse ** 2 * cv.n_observations == pytest.approx(
+            model.diagnostics.press, abs=1e-6)
+
+    def test_unidentifiable_without_one_run_reports_nothing(self):
+        """A run no other run can stand in for (the only one with y high):
+        every split, leave-one-out too, leaves y unestimated, so no CV
+        figures are reported, with a note naming the run."""
+        from doe.models import Factor, ExperimentRun
+        from doe.rsm import compute_cross_validation
+        pts = [(-1, -1), (-1, -1), (-1, -1), (1, -1), (1, -1), (-1, 1)]
+        runs = [ExperimentRun(run_id=i + 1, block_id=1,
+                              factor_values={"x": str(x), "y": str(y)})
+                for i, (x, y) in enumerate(pts)]
+        factors = [Factor(name=n, levels=["-1", "1"], type="continuous")
+                   for n in ("x", "y")]
+        responses = {r.run_id: float(i) for i, r in enumerate(runs)}
+        cv = compute_cross_validation(runs, responses, ["x", "y"], factors,
+                                      model_type="linear")
+        assert cv is not None
+        assert cv.r_squared_cv != cv.r_squared_cv  # NaN
+        assert not cv.folds
+        assert any("leave-one-out" in n for n in cv.notes)
+        assert any("Skipped" in n and "[6]" in n for n in cv.notes)
+
+    def test_too_few_training_runs_uses_leave_one_out(self):
+        """2 folds of a 2^3 leave 4 training runs for 4 linear parameters:
+        leave-one-out (7 training runs) is used instead, with a note."""
+        from doe.models import Factor, ExperimentRun
+        from doe.rsm import compute_cross_validation
+        pts = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+        runs = [ExperimentRun(run_id=i + 1, block_id=1,
+                              factor_values={"x": str(x), "y": str(y), "z": str(z)})
+                for i, (x, y, z) in enumerate(pts)]
+        factors = [Factor(name=n, levels=["-1", "1"], type="continuous")
+                   for n in ("x", "y", "z")]
+        responses = {r.run_id: 1.0 + 2 * x + y - z for r, (x, y, z) in zip(runs, pts)}
+        cv = compute_cross_validation(runs, responses, ["x", "y", "z"], factors,
+                                      model_type="linear", k_folds=2, seed=0)
+        assert cv is not None
+        assert cv.k == 8
+        assert any("used leave-one-out" in n for n in cv.notes)
+        assert cv.r_squared_cv > 0.999
+
+    def test_cv_seed_defaults_without_design_seed(self, tmp_path):
+        """A design generated without --seed: analyze draws the folds with
+        CV_DEFAULT_SEED, and the CSV records the seed."""
+        import csv
+        from doe.analysis import analyze, export_csv
+        from doe.rsm import CV_DEFAULT_SEED
+        cfg_dict = _make_config_dict()
+        cfg_dict["settings"]["out_directory"] = str(tmp_path / "results")
+        cfg = load_config(_write_config(tmp_path, cfg_dict), strict=False)
+        matrix = generate_design(cfg)
+        rd = Path(cfg.out_directory)
+        rd.mkdir(parents=True, exist_ok=True)
+        for run in matrix.runs:
+            (rd / f"run_{run.run_id}.json").write_text(
+                json.dumps({"response": float(run.run_id) ** 0.5}))
+        report = analyze(matrix, cfg, results_dir=str(rd), no_plots=True)
+        cv = report.results_by_response["response"].cross_validation
+        assert cv is not None and cv.seed == CV_DEFAULT_SEED
+        paths = export_csv(report, str(tmp_path / "csv"))
+        cv_csv = [p for p in paths if "cross_validation_" in p][0]
+        with open(cv_csv) as f:
+            rows = list(csv.reader(f))
+        assert ["seed", "", "", str(CV_DEFAULT_SEED), "", ""] in rows
 
     def test_no_cv_when_rsm_disabled(self, tmp_path):
         from doe.analysis import analyze

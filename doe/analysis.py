@@ -73,6 +73,11 @@ def analyze(
     processed_dir = cfg.processed_directory or results_dir
 
     all_data = _load_all_results(matrix.runs, results_dir, partial=partial)
+    # The cross-validation folds are drawn with the seed the design was
+    # generated with (`doe generate --seed`), else rsm.CV_DEFAULT_SEED: the
+    # same results always give the same CV figures.
+    design_seed = matrix.metadata.get("seed")
+    cv_seed = design_seed if isinstance(design_seed, int) else None
 
     # Apply run-id exclusion filter (used to drop outliers without editing
     # the on-disk result files). Exclusions apply to every response and
@@ -201,7 +206,7 @@ def analyze(
             cross_validation = _compute_cross_validation_safe(
                 valid_runs, responses, factor_names, cfg.factors,
                 model_adequacy.model_type if model_adequacy else "linear",
-                k_folds=cv_folds,
+                k_folds=cv_folds, seed=cv_seed,
             )
             if mixture:
                 # The unconstrained surface's stationary point ignores the
@@ -444,6 +449,7 @@ def _compute_cross_validation_safe(
     factors: list[Factor],
     model_type: str,
     k_folds: int | None,
+    seed: int | None = None,
 ) -> CrossValidation | None:
     """Wrapper that swallows failures so analyze() always returns the rest."""
     try:
@@ -451,7 +457,7 @@ def _compute_cross_validation_safe(
         return compute_cross_validation(
             runs=runs, responses=responses,
             factor_names=factor_names, factors=factors,
-            model_type=model_type, k_folds=k_folds,
+            model_type=model_type, k_folds=k_folds, seed=seed,
         )
     except Exception:
         return None
@@ -1848,6 +1854,7 @@ def export_csv(report: AnalysisReport, output_dir: str) -> list[str]:
                 writer.writerow(["__summary__", "", "", "", "", ""])
                 writer.writerow(["model_type", "", "", cv.model_type, "", ""])
                 writer.writerow(["k", "", "", cv.k, "", ""])
+                writer.writerow(["seed", "", "", cv.seed, "", ""])
                 writer.writerow(["n_observations", "", "", cv.n_observations, "", ""])
                 writer.writerow(["rmse_cv", "", "", cv.rmse, "", ""])
                 writer.writerow(["mae_cv", "", "", cv.mae, "", ""])

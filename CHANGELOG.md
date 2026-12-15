@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.13] — 2026-12-14
+
+Seeded cross-validation folds, and no R²<sub>cv</sub> from a fold that cannot
+fit the model (shared_tools ticket DOE-039).
+
+### Fixed
+
+- `doe analyze` and `doe report` draw the cross-validation folds with the
+  seed the design was generated with (`doe generate --seed`), else seed 0.
+  They were drawn unseeded, so RMSE<sub>cv</sub>, MAE<sub>cv</sub> and
+  R²<sub>cv</sub> changed from run to run on the same results. The seed is
+  printed with the figures, shown in the HTML report and written to the
+  cross-validation CSV.
+- A fold whose training runs cannot identify the model is detected (its
+  rows of the design matrix have a lower rank than all the runs'). On the
+  3-factor central composite about one seed in ten put the runs a squared
+  term needs into one fold, and that fold's fit predicted nonsense
+  (R²<sub>cv</sub> -0.30 and -3.31 in CI). Such a split, or one whose
+  training runs are too few for the model's parameters, is replaced by
+  leave-one-out, with a note; when leaving out a single run already loses
+  the model, no figures are reported and the note names the run.
+
 ## [0.8.12] — 2026-12-14
 
 Definitive screening designs built from conference matrices (shared_tools

@@ -1008,7 +1008,7 @@ def _cross_validation_html(cv: CrossValidation | None) -> str:
         '  <table class="data-table">\n'
         '    <thead><tr><th>Metric</th><th>Value</th></tr></thead>\n'
         '    <tbody>\n'
-        f'      <tr><td>Model</td><td class="mono">{html.escape(cv.model_type)}, k={cv.k}, n={cv.n_observations}</td></tr>\n'
+        f'      <tr><td>Model</td><td class="mono">{html.escape(cv.model_type)}, k={cv.k}, n={cv.n_observations}, seed {cv.seed}</td></tr>\n'
         f'      <tr><td>RMSE<sub>cv</sub></td><td class="mono">{cv.rmse:.4f}</td></tr>\n'
         f'      <tr><td>MAE<sub>cv</sub></td><td class="mono">{cv.mae:.4f}</td></tr>\n'
         f'      <tr><td>R²<sub>cv</sub></td><td class="mono">{cv.r_squared_cv:.4f}</td></tr>\n'

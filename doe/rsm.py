@@ -1118,6 +1118,45 @@ def compute_model_adequacy(
     )
 
 
+# The seed cross-validation shuffles the runs with when neither the caller
+# nor the design gives one: the same data always gives the same folds.
+CV_DEFAULT_SEED = 0
+
+
+def cv_fold_indices(n: int, k: int, seed: int) -> list[np.ndarray]:
+    """The k folds of run positions ``0..n-1`` that seed *seed* draws.
+
+    The positions are shuffled with ``numpy.random.default_rng(seed)`` and
+    split into k folds whose sizes differ by at most one. ``k == n`` is
+    leave-one-out, each run its own fold, in run order.
+    """
+    if k >= n:
+        return [np.array([i]) for i in range(n)]
+    indices = np.arange(n)
+    np.random.default_rng(seed).shuffle(indices)
+    return list(np.array_split(indices, k))
+
+
+def _unidentified_folds(X: np.ndarray, folds: list[np.ndarray]) -> list[int]:
+    """The folds whose training runs cannot identify the full fit's model.
+
+    A fold's training runs identify the model when their rows of the design
+    matrix *X* have the rank all of its rows have. When they do not (a
+    centre-composite fold that holds out both axial runs of a factor leaves
+    that factor's square confounded with the rest), the training fit is
+    one of many that fit equally well and its predictions of the held-out
+    runs mean nothing.
+    """
+    full_rank = int(np.linalg.matrix_rank(X))
+    bad = []
+    for i, held in enumerate(folds):
+        keep = np.ones(X.shape[0], dtype=bool)
+        keep[held] = False
+        if int(np.linalg.matrix_rank(X[keep])) < full_rank:
+            bad.append(i)
+    return bad
+
+
 def compute_cross_validation(
     runs: list[ExperimentRun],
     responses: dict[int, float],
@@ -1134,10 +1173,18 @@ def compute_cross_validation(
     table go into the returned ``CrossValidation`` so downstream surfaces
     (printout, HTML, CSV) can render them.
 
-    Returns ``None`` if there isn't enough data for at least 2 folds with
-    1+ training observation each. ``k_folds=None`` chooses ``min(n, 5)``;
-    pass ``k_folds=n`` for true leave-one-out (which usually matches the
-    PRESS-based predicted_r_squared up to numeric noise).
+    The folds are drawn by ``cv_fold_indices`` with *seed*
+    (``CV_DEFAULT_SEED`` when it is ``None``), so the same data and seed
+    always give the same figures. When a fold's training runs cannot
+    identify the model (``_unidentified_folds``), or are too few for its
+    parameters, the k-fold split is replaced by leave-one-out and a note
+    says so; when leave-one-out cannot identify it either, no figures are
+    reported (NaN, with a note), never an R²_cv from a model the training
+    runs could not fit.
+
+    Returns ``None`` if there are fewer than 4 runs. ``k_folds=None``
+    chooses ``min(n, 5)``; pass ``k_folds=n`` for true leave-one-out
+    (which matches the PRESS-based predicted_r_squared up to numeric noise).
     """
     valid_runs = [r for r in runs if r.run_id in responses]
     n = len(valid_runs)
@@ -1147,28 +1194,59 @@ def compute_cross_validation(
     if k_folds is None:
         k_folds = min(n, 5)
     k_folds = max(2, min(k_folds, n))
+    if seed is None:
+        seed = CV_DEFAULT_SEED
 
     # Trial fit just to discover the parameter count and bail out if the
     # design can't support the requested model on a *training* subset.
     full_model = fit_rsm(valid_runs, responses, factor_names, factors,
                          model_type=model_type)
     n_params = len(full_model.coefficients)
+    X_full, _ = _build_design_matrix(valid_runs, factor_names, factors, model_type,
+                                     blocks=fit_blocks(valid_runs))
+    notes: list[str] = []
     # Each fold trains on roughly (k-1)/k of n. Need at least n_params + 1.
     min_train = n - (n // k_folds + (1 if n % k_folds else 0))
     if min_train <= n_params:
+        if n - 1 <= n_params:
+            return CrossValidation(
+                model_type=model_type, k=k_folds, n_observations=n,
+                rmse=float("nan"), mae=float("nan"), r_squared_cv=float("nan"),
+                seed=seed,
+                notes=[
+                    f"Skipped: training fold size {min_train} <= parameters {n_params}. "
+                    "Use --no-rsm or supply more runs."
+                ],
+            )
+        notes.append(
+            f"{k_folds} folds leave {min_train} training runs for {n_params} "
+            f"parameters: used leave-one-out ({n} folds) instead."
+        )
+        k_folds = n
+
+    fold_assignments = cv_fold_indices(n, k_folds, seed)
+    bad = _unidentified_folds(X_full, fold_assignments)
+    if bad and k_folds < n:
+        notes.append(
+            f"With seed {seed}, the training runs of fold(s) "
+            f"{', '.join(str(i) for i in bad)} of {k_folds} cannot identify the "
+            f"{model_type} model: used leave-one-out ({n} folds) instead."
+        )
+        k_folds = n
+        fold_assignments = cv_fold_indices(n, k_folds, seed)
+        bad = _unidentified_folds(X_full, fold_assignments)
+    if bad:
+        held = sorted(valid_runs[int(i)].run_id
+                      for b in bad for i in fold_assignments[b])
+        notes.append(
+            f"Skipped: without run(s) {held} the remaining runs cannot identify "
+            f"the {model_type} model, so no cross-validated figures are reported."
+        )
         return CrossValidation(
             model_type=model_type, k=k_folds, n_observations=n,
             rmse=float("nan"), mae=float("nan"), r_squared_cv=float("nan"),
-            notes=[
-                f"Skipped: training fold size {min_train} <= parameters {n_params}. "
-                "Use --no-rsm or supply more runs."
-            ],
+            seed=seed, notes=notes,
         )
-
-    rng = _np.random.default_rng(seed)
-    indices = _np.arange(n)
-    rng.shuffle(indices)
-    fold_assignments = _np.array_split(indices, k_folds)
 
     grand_mean = float(_np.mean([responses[r.run_id] for r in valid_runs]))
     ss_total = float(_np.sum(
@@ -1180,15 +1258,11 @@ def compute_cross_validation(
     abs_errs_total = 0.0
     n_predicted = 0
     for fold_idx, holdout_idx in enumerate(fold_assignments):
-        train_runs = [valid_runs[i] for i in indices if i not in set(holdout_idx)]
+        held_set = set(int(i) for i in holdout_idx)
+        train_runs = [r for i, r in enumerate(valid_runs) if i not in held_set]
         test_runs = [valid_runs[i] for i in holdout_idx]
-        if not train_runs or not test_runs:
-            continue
-        try:
-            train_model = fit_rsm(train_runs, responses, factor_names, factors,
-                                   model_type=model_type)
-        except Exception:
-            continue
+        train_model = fit_rsm(train_runs, responses, factor_names, factors,
+                              model_type=model_type)
         # Predict each test run, coded and expanded as the fit's design matrix.
         # With the training fit's block term, so a held-out run gets its
         # block's shift, as the run itself had.
@@ -1214,8 +1288,6 @@ def compute_cross_validation(
             actuals=actuals,
         ))
 
-    if n_predicted == 0:
-        return None
     rmse = float(_np.sqrt(pred_errs_squared / n_predicted))
     mae = abs_errs_total / n_predicted
     r_squared_cv = 1.0 - pred_errs_squared / ss_total if ss_total > 0 else 0.0
@@ -1228,6 +1300,8 @@ def compute_cross_validation(
         mae=mae,
         r_squared_cv=float(r_squared_cv),
         folds=fold_records,
+        seed=seed,
+        notes=notes,
     )
 
 
