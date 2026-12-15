@@ -86,13 +86,14 @@ def test_fifteen_factor_resolution_iv_is_fast():
     assert matrix.metadata["alias_structure"]  # alias map still computed
 
 
-def test_small_designs_unchanged():
-    """Designs the capped search already got right keep their generators.
-
-    The expected alias chains are what doehelper 0.6.2 built.
+def test_small_designs():
+    """The 5-factor, 8-run fraction is Montgomery's 2^(5-2)_III with
+    D = AB, E = AC (DOE-037; doehelper 0.6.2 to 0.8.9 used D = ABC, E = AB,
+    the same word-length pattern). The 8-factor Resolution IV fraction
+    keeps the alias chains doehelper 0.6.2 built.
     """
     matrix = generate_design(_cfg(5, "fractional_factorial"), seed=1)
-    assert matrix.metadata["alias_structure"][0] == "e = ab = cd = abcde"
+    assert matrix.metadata["alias_structure"][0] == "a = bd = ce = abcde"
     matrix = generate_design(_cfg(8, "fractional_factorial", min_resolution=4), seed=1)
     assert matrix.metadata["alias_structure"][0].startswith("a = bce = bdf = bgh = cdg")
 
@@ -188,3 +189,50 @@ def test_pb_two_factors_clear():
     runs, note = _pb_note(2)
     assert runs == 4
     assert "clear of two-factor interactions" in note
+
+
+# ---------------------------------------------------------------------------
+# DOE-037: minimum aberration from FrF2's catalogue, and the fallback
+# ---------------------------------------------------------------------------
+
+def test_catalogue_generators_match_montgomery_table_8_14():
+    """Montgomery's Table 8.14: 2^(5-2)_III is D = AB, E = AC, and the
+    minimum-aberration 2^(9-4)_IV in 32 runs is F = ABC, G = ABD, H = ABE,
+    J = ACDE (FrF2's catalogue)."""
+    from doe.design import _catalogue_generators
+    assert _catalogue_generators(list("abc"), 5) == ["ab", "ac"]
+    assert _catalogue_generators(list("abcde"), 9) == ["abc", "abd", "abe", "acde"]
+
+
+def test_catalogue_generators_none_outside_the_catalogue():
+    from doe.design import _catalogue_generators
+    # 100 factors in 256 runs: the catalogue keeps 256-run designs only to 80.
+    assert _catalogue_generators(list("abcdefgh"), 100) is None
+
+
+def test_fraction_falls_back_to_the_construction_without_a_catalogue_entry(monkeypatch):
+    """Where the catalogue has no design for the runs and factors, the
+    DOE-026/029 search and constructions still reach the resolution."""
+    import doe.design as design
+    monkeypatch.setattr(design, "_catalogue_generators", lambda base, n: None)
+    m = design._fractional_factorial_matrix(11, 4)
+    assert m.shape == (32, 11) and _design_resolution(m) == 4
+    m = design._fractional_factorial_matrix(6, 6)
+    assert m.shape == (32, 6) and _design_resolution(m) == 6
+
+
+def test_minimum_aberration_reduces_aliased_2fi_pairs():
+    """9 factors at Resolution IV in 32 runs: 6 words of length four (FrF2),
+    not the 10 the earlier choice had, so fewer 2FI pairs are aliased."""
+    from itertools import combinations
+    from doe.design import _fractional_factorial_matrix
+    z = _fractional_factorial_matrix(9, 4)
+    words4 = sum(1 for s in combinations(range(9), 4)
+                 if abs(np.prod(z[:, list(s)], axis=1).sum()) == len(z))
+    assert len(z) == 32 and words4 == 6
+
+
+def test_best_generator_choice_small_pool():
+    """A pool no bigger than the factors to add is taken whole."""
+    from doe.design import _best_generator_choice
+    assert _best_generator_choice(list("ab"), ["ab"], 1, list("abc")) == ["ab"]

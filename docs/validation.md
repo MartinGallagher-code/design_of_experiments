@@ -30,7 +30,7 @@ are matched to the precision they are printed with; R's to a relative
 | Mixture (Scheffé) | `montgomery_ex11_5_yarn` | Montgomery, Example 11.5, Table 11.19 (Cornell's yarn elongation) | the six coefficients against the book; standard errors, residual MS and R² against R `lm(y ~ -1 + (x1+x2+x3)^2)` |
 | Split plot | `montgomery_sec14_4_split_plot` | Montgomery, Section 14.4, Table 14.16 | every SS and df against the book; F and p against R `aov(y ~ Rep + pulp*temp + Error(Rep:pulp))` |
 | Power and sample size | (in `r_values.json`) | Montgomery, Section 3.7.1 (the least favourable non-centrality); Cohen (1988), Exercise 8.1, p. 357 | power and the minimum detectable effect against R `pwr.anova.test` and `pwr.t.test` for 2, 3 and 4 levels; Cohen's exercise, 0.51 |
-| Fraction choice and resolution | (in `r_values.json`) | FrF2's catalogue of minimum-aberration designs (Chen, Sun and Wu, 1993) | runs, resolution and word-length pattern of the fraction built for 4 to 11 factors at Resolution III, IV and V |
+| Fraction choice and resolution | (in `r_values.json`) | FrF2's catalogue of minimum-aberration designs (Chen, Sun and Wu, 1993) | runs, resolution and word-length pattern of the fraction built for 4 to 11 factors at Resolution III, IV and V; and (`frf2_catalogue.json`) for 4 to 32 factors at Resolution III to VII up to 128 runs |
 | Plackett-Burman aliasing | (in `r_values.json`) | the 12-run design's known +-1/3 correlation of each main effect with every 2FI not containing it, checked with DoE.base `pb(12)` | the alias report's correlations |
 | The command line | `montgomery_ex6_2_filtration` | as above | `doe generate` then `doe analyze`: the printed ANOVA table and main effects |
 
@@ -87,14 +87,22 @@ and the tests check them that way.
   solves for the effect size with `uniroot`'s default tolerance (about
   1e-4); doehelper's MDE gives power 0.8 to 1e-6, so the two agree to
   about 1e-4 relative.
-- **The fraction maximises resolution; it is not always minimum
-  aberration.** For every request from 4 to 11 factors at Resolution III,
-  IV and V the fraction has the catalogue's runs and resolution, and for
-  all but two the catalogue's word-length pattern. For 9 and 10 factors at
-  Resolution IV (32 runs) doehelper's fraction has more words of length 4
-  (10 and 16, against FrF2's 6 and 10), so more pairs of two-factor
-  interactions are aliased with each other than in the minimum-aberration
-  design. Main effects are clear of 2FIs in both.
+- **The fraction is minimum aberration.** doehelper builds each
+  fractional factorial from FrF2's catalogue (`catlg`, Chen, Sun and Wu
+  1993 to 32 runs; Block and Mee 2005 and Xu 2009 beyond), stored in
+  `doe/data/ma_catalogue.json` by `tests/reference/r/ma_catalogue.R`: for
+  every request from 4 to 11 factors at Resolution III, IV and V, and from
+  4 to 32 factors at Resolution III to VII up to 128 runs
+  (`tests/reference/frf2_catalogue.json`), the fraction has the
+  catalogue's runs and word-length pattern, and its generators are the
+  catalogue's (the 5-factor, 8-run fraction is Montgomery's D = AB,
+  E = AC). Where the
+  catalogue has no design for a run size and number of factors (more than
+  80 factors in 256 runs, for example), doehelper falls back to its own
+  search and constructions, which reach the highest resolution but not
+  always minimum aberration. (Before 0.8.10 the 9- and 10-factor
+  Resolution IV fractions in 32 runs had 10 and 16 words of length four,
+  against the catalogue's 6 and 10.)
 - **Power is for the least favourable arrangement.** `doe power` and the
   achieved-power table take a difference delta between two level means and
   give the power for the arrangement of means that is hardest to detect
@@ -133,3 +141,16 @@ docker run --rm -v "$PWD/tests/reference:/ref" rocker/r-ver:4.4 bash -c '
 
 The file records the R and package versions it was made with
 (`generated_by`).
+
+The minimum-aberration catalogue doehelper ships (`doe/data/ma_catalogue.json`)
+and its reference word-length patterns (`tests/reference/frf2_catalogue.json`)
+come from FrF2's `catlg`, written by a second script; it was made with FrF2
+2.3.5:
+
+```bash
+docker run --rm -v "$PWD:/repo" rocker/r-ver:4.4 bash -c '
+  apt-get update -qq && apt-get install -y -qq libgmp-dev libglpk-dev >/dev/null &&
+  Rscript -e "install.packages(c(\"jsonlite\",\"FrF2\"),
+              repos=\"https://cloud.r-project.org\")" >/dev/null &&
+  Rscript /repo/tests/reference/r/ma_catalogue.R /repo'
+```

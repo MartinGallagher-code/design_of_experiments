@@ -137,7 +137,7 @@ Useful flags:
 | `--session [PREFIX]`  | Each invocation writes results to a fresh `<out>/<PREFIX>-<TIMESTAMP>/` (`-2`, `-3`, ... when that name is taken) and updates `<out>/latest`. |
 | `--parallel N`        | Emit a `ThreadPoolExecutor` runner with N concurrent workers. |
 | `--executor slurm`    | Emit an `sbatch --array` submission. Plus `--slurm-{partition,time,cpus-per-task,mem,max-concurrent}`. |
-| `--resolution N`      | For `fractional_factorial`: use the fewest runs that reach at least Resolution N (2^k runs hold up to 2^(k-1) factors at Resolution IV; Resolution VI holds 11 or 12 factors in 256 runs and 13 to 18 in 512). |
+| `--resolution N`      | For `fractional_factorial`: use the fewest runs that reach at least Resolution N (2^k runs hold up to 2^(k-1) factors at Resolution IV; Resolution VI holds 11 or 12 factors in 256 runs and 13 to 18 in 512). The fraction is the minimum-aberration design for those runs, from FrF2's catalogue: the highest resolution they allow and, at it, the fewest aliased pairs of the shortest words. |
 | `--replicate-center N` | Append N centre-point runs per block for pure-error / lack-of-fit. |
 
 If you'd rather record results by hand:
