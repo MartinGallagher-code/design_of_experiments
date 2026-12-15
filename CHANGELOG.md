@@ -5,6 +5,55 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.10] — 2026-12-14
+
+Minimum-aberration fractional factorials (shared_tools ticket DOE-037).
+
+### Changed
+
+- A fractional factorial is the minimum-aberration design for its run
+  size, from FrF2's catalogue (Chen, Sun and Wu 1993 to 32 runs; Block and
+  Mee 2005 and Xu 2009 beyond), shipped as `doe/data/ma_catalogue.json`:
+  the highest resolution the runs allow and, at that resolution, the
+  fewest shortest defining words. Compared request by request (3 to 30
+  factors with no resolution and at Resolution III, IV and V; 3 to 18 at
+  VI and VII; 144 requests), no run count goes up and no word-length
+  pattern gets worse; 56 improve. Among them: 9 and 10 factors at
+  Resolution IV in 32 runs have 6 and 10 words of length four instead of
+  10 and 16 (fewer 2FI pairs aliased); 17 to 26 factors at Resolution IV in 64 runs, most of
+  17 to 24 factors in 32 runs with no resolution asked, and most of 12 to
+  29 factors at Resolution V have fewer short words; 7 and 8 factors asked
+  at Resolution VI are Resolution VII, 9 at Resolution V is Resolution VI;
+  and 30 factors at Resolution V take 1024 runs instead of 2048. Where the
+  catalogue has no design (more than 80 factors in 256 runs, for example)
+  the earlier search and constructions are used, as before.
+- The fraction is also quicker to build: a catalogue lookup replaces the
+  generator search wherever the catalogue has the design.
+- Shipped templates whose design changes (`doe generate --seed 42`): the
+  25 fractional-factorial templates, all 5 factors in 8 runs, now use
+  Montgomery's generators D = AB, E = AC instead of D = ABC, E = AB. Both
+  are Resolution III with the same word-length pattern (two words of
+  length three, one of length four), so the runs differ but not the
+  design's quality: 03_ml_hyperparameter_screening,
+  09_parallel_io_tuning, 33_api_rate_limiter, 40_etl_batch_size_tuning,
+  44_data_replication_lag, 51_bgp_route_convergence,
+  56_wifi_channel_power, 61_zero_trust_policy_eval,
+  65_audit_log_pipeline, 67_smart_sensor_sampling,
+  74_zigbee_network_formation, 80_docker_build_layer_caching,
+  96_fermented_hot_sauce, 114_meal_timing, 126_windshield_defog,
+  144_soap_making, 164_headphone_eq, 173_horse_feed_ration,
+  184_wool_felting, 205_sandpaper_progression, 226_deodorant_efficacy,
+  246_kefir_grains, 278_motor_speed_control, 297_hoof_trimming and
+  308_pcb_solder_reflow. No other template changes.
+
+### Added
+
+- `tests/reference/frf2_catalogue.json` and
+  `tests/reference/r/ma_catalogue.R`: FrF2's word-length patterns for 4
+  to 32 factors up to 128 runs, and the fractions checked against them at
+  Resolution III to VII. `docs/validation.md`'s note on minimum
+  aberration says what is now matched.
+
 ## [0.8.9] — 2026-12-14
 
 doehelper's statistics validated against textbook, NIST and R results

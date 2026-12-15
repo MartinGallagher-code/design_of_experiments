@@ -419,12 +419,6 @@ def _wlp(z: np.ndarray) -> list[int]:
             for r in range(1, 8)]
 
 
-# Requests where doehelper's fraction has the catalogue's runs and
-# resolution but not its minimum-aberration word-length pattern
-# (docs/validation.md): more two-factor interactions are aliased in pairs.
-NOT_MINIMUM_ABERRATION = {(9, 4): [0, 0, 0, 10, 0, 4, 0], (10, 4): [0, 0, 0, 16, 0, 12, 0]}
-
-
 def _catalogue_cases():
     cases = []
     for k in range(4, 12):
@@ -442,13 +436,70 @@ def _catalogue_cases():
                          if isinstance(v["generators"], str) else " ".join(v["generators"]))
 def test_fraction_against_frf2_catalogue(k, res, entry):
     """The smallest fraction of at least the requested resolution has the
-    runs and the resolution of FrF2's minimum-aberration catalogue design."""
+    runs, the resolution and the word-length pattern of FrF2's
+    minimum-aberration catalogue design."""
     z = _fractional_factorial_matrix(k, res)
     assert len(z) == entry["runs"]
     wlp = _wlp(z)
     shortest = next(i + 1 for i, a in enumerate(wlp) if a)
     assert shortest == entry["resolution"]
-    assert wlp == NOT_MINIMUM_ABERRATION.get((k, res), entry["wlp"])
+    assert wlp == entry["wlp"]
+
+
+# FrF2's minimum-aberration designs up to 128 runs and 32 factors, written by
+# tests/reference/r/ma_catalogue.R (DOE-037).
+CATALOGUE = json.loads((HERE / "frf2_catalogue.json").read_text())["catalogue"]
+
+
+def _wlp_from_columns(z: np.ndarray, lengths: int) -> list[int]:
+    """Word-length pattern of a regular fraction, counting words of up to
+    *lengths* letters: each factor's column is matched to the product of
+    base factors it equals (a bitmask), and a set of factors is a word when
+    the bitmasks cancel."""
+    n, f = z.shape
+    k = n.bit_length() - 1
+    masks = np.arange(n)
+    products = np.ones((n, n))
+    for i in range(k):
+        products[:, (masks >> i) & 1 == 1] *= z[:, [i]]
+    match = np.abs(products.T @ z) == n
+    cols = [int(np.nonzero(match[:, j])[0][0]) for j in range(f)]
+    counts = [0] * lengths
+    level = {(): 0}
+    for size in range(1, lengths + 1):
+        nxt = {}
+        for combo, acc in level.items():
+            for j in range(combo[-1] + 1 if combo else 0, f):
+                x = acc ^ cols[j]
+                nxt[combo + (j,)] = x
+                if x == 0:
+                    counts[size - 1] += 1
+        level = nxt
+    return counts
+
+
+def _extended_cases():
+    cases = []
+    for k in range(4, 33):
+        for res in (3, 4, 5, 6, 7):
+            entries = [e for e in CATALOGUE if e["factors"] == k and e["resolution"] >= res]
+            if entries:
+                e = min(entries, key=lambda e: e["runs"])
+                if e["runs"] >= 64 or k > 11:
+                    cases.append((k, res, e))
+    return cases
+
+
+@pytest.mark.parametrize("k,res,entry", _extended_cases(),
+                         ids=lambda v: str(v) if not isinstance(v, dict) else f"{v['runs']}runs")
+def test_fraction_is_minimum_aberration_to_128_runs(k, res, entry):
+    """Beyond DOE-030's 4 to 11 factors: up to 32 factors and 128 runs at
+    Resolution III to VII, the fraction has the runs and the word-length
+    pattern of FrF2's minimum-aberration design."""
+    z = _fractional_factorial_matrix(k, res)
+    assert z.shape == (entry["runs"], k)
+    lengths = min(len(entry["wlp"]), 7 if k <= 16 else 5)
+    assert _wlp_from_columns(z, lengths) == entry["wlp"][:lengths]
 
 
 def test_plackett_burman_12_partial_aliasing(tmp_path):
