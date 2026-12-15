@@ -757,62 +757,48 @@ def _compute_split_plot_anova(
         df=df_wp_error, ss=ss_wp_error, ms=ms_wp_error,
     ))
 
-    # Subplot main effects, then the two-factor interactions below
-    ss_subplot_terms = 0.0
-    df_subplot_terms = 0
-    for fname in subplot_names:
-        levels = sorted({r.factor_values[fname] for r in valid_runs}, key=_numeric_sort_key)
-        df_f = max(0, len(levels) - 1)
-        ss_f = 0.0
-        for lv in levels:
-            vals = [responses[r.run_id]
-                    for r in valid_runs if r.factor_values[fname] == lv]
-            if vals:
-                ss_f += len(vals) * (sum(vals) / len(vals) - grand_mean) ** 2
-        ms_f = ss_f / df_f if df_f > 0 else 0.0
-        ss_subplot_terms += ss_f
-        df_subplot_terms += df_f
-        rows.append(AnovaRow(
-            source=fname, df=df_f, ss=ss_f, ms=ms_f,
-        ))
+    # Subplot stratum: every other factor, every HTC×subplot interaction and
+    # every subplot×subplot interaction, as within-whole-plot contrasts.
+    # Leaving an interaction out would pour its SS (and df) into Subplot
+    # Error; interactions of three or more factors stay pooled there.  Each
+    # term's SS is its extra sum of squares after the whole plots (which
+    # hold the HTC factor) and the terms before it, so with runs missing,
+    # when the level means are no longer orthogonal to the plots, the rows
+    # still add up to the total (DOE-031).
+    def _indicators(names: tuple[str, ...]) -> np.ndarray:
+        """Indicator columns for *names*' levels after the first, and for a
+        pair, their products."""
+        cols: list[np.ndarray] = [np.ones(n)]
+        for name in names:
+            raw = [r.factor_values[name] for r in valid_runs]
+            levels = sorted(set(raw), key=_numeric_sort_key)
+            ind = [np.array([1.0 if v == lv else 0.0 for v in raw]) for lv in levels[1:]]
+            cols = [c * d for c in cols for d in ind]
+        return np.array(cols).T.reshape(n, len(cols))
 
-    # Two-factor interactions: HTC × each subplot factor, then every pair
-    # of subplot factors. All of them are within-whole-plot contrasts, so
-    # they belong to the subplot stratum; leaving one out would pour its
-    # SS (and df) into Subplot Error. Higher-order interactions stay pooled
-    # into Subplot Error.
+    plot_index = {pid: i for i, pid in enumerate(plot_ids)}
+    plot_cols = np.zeros((n, len(plot_ids)))
+    for i, r in enumerate(valid_runs):
+        plot_cols[i, plot_index[(r.block_id, r.whole_plot_id)]] = 1.0
     pairs: list[tuple[str, str]] = []
     if df_htc > 0:
         pairs.extend((htc_factor.name, fname) for fname in subplot_names)
     pairs.extend(combinations(subplot_names, 2))
-
-    def _ss_by(names: tuple[str, ...]) -> float:
-        cells: dict[tuple[str, ...], list[float]] = {}
-        for r in valid_runs:
-            cells.setdefault(
-                tuple(r.factor_values[n_] for n_ in names), [],
-            ).append(responses[r.run_id])
-        return sum(
-            len(v) * (sum(v) / len(v) - grand_mean) ** 2 for v in cells.values()
-        )
-
-    for fa, fb in pairs:
-        n_a = len({r.factor_values[fa] for r in valid_runs})
-        n_b = len({r.factor_values[fb] for r in valid_runs})
-        ss_int = max(0.0, _ss_by((fa, fb)) - _ss_by((fa,)) - _ss_by((fb,)))
-        df_int = (n_a - 1) * (n_b - 1)
-        ms_int = ss_int / df_int if df_int > 0 else 0.0
-        ss_subplot_terms += ss_int
-        df_subplot_terms += df_int
+    subplot_terms = [(fname, _indicators((fname,))) for fname in subplot_names]
+    subplot_terms += [(f"{fa}*{fb}", _indicators((fa, fb))) for fa, fb in pairs]
+    # The whole plots first (their SS is the whole-plot stratum's), then
+    # the subplot terms in order.
+    fits, basis = _sequential_fit([("plots", plot_cols)] + subplot_terms, y)
+    for fit in fits[1:]:
         rows.append(AnovaRow(
-            source=f"{fa}*{fb}",
-            df=df_int, ss=ss_int, ms=ms_int,
+            source=fit.name, df=fit.df, ss=fit.ss,
+            ms=fit.ss / fit.df if fit.df > 0 else 0.0,
         ))
 
-    # Subplot error = total residual after removing whole-plot stratum
-    # plus subplot terms.
-    ss_sp_error = max(0.0, ss_total - ss_plots - ss_subplot_terms)
-    df_sp_error = max(0, n - 1 - df_plots - df_subplot_terms)
+    # Subplot error: what the whole plots and the subplot terms leave.
+    resid = y - basis @ (basis.T @ y)
+    ss_sp_error = float(resid @ resid)
+    df_sp_error = n - basis.shape[1]
     ms_sp_error = ss_sp_error / df_sp_error if df_sp_error > 0 else 0.0
 
     # F-tests for subplot terms

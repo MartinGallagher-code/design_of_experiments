@@ -47,6 +47,35 @@ pytest tests/ --cov=doe --cov-report=html --cov-report=term-missing
 
 Open `htmlcov/index.html` to view coverage details.
 
+### Property and differential tests
+
+`tests/test_differential_stats.py` and `tests/test_design_properties.py` use
+[hypothesis](https://hypothesis.readthedocs.io/) to generate designs (full
+and fractional factorials, central composite, Box-Behnken, D-optimal,
+mixtures, split plots, with blocks, centre points, replicated and missing
+runs) and responses, and check doehelper's least-squares fits, ANOVA sums
+of squares, residuals, R², adjusted R², lack of fit, Scheffé fits and power
+against statsmodels, numpy and scipy, and properties every design must have
+(sums of squares add to the total, coded values round-trip, a fraction
+reaches its resolution in the fewest runs, a seeded run order repeats,
+every run is within the factors' ranges and the constraints).
+`tests/strategies.py` holds the generators. hypothesis and statsmodels are
+test-only dependencies, in the `dev` extra.
+
+`tests/conftest.py` loads the `doe` profile: `derandomize=True` (the
+examples come from a fixed seed, so CI and every local run see the same
+ones) and 100 examples per test, about ten seconds in all. For a longer,
+random search before a release:
+
+```bash
+HYPOTHESIS_PROFILE=thorough pytest tests/test_differential_stats.py tests/test_design_properties.py
+```
+
+When one of them finds a disagreement, either fix doehelper (with a
+regression test of the concrete case, as `tests/test_differential_regressions.py`
+does) or, if doehelper's answer is the intended convention, say so in the
+test's docstring and assert the convention.
+
 ### Code Style
 
 This project enforces code quality through:

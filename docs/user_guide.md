@@ -184,7 +184,12 @@ For each response, `analyze` reports:
 - **Knee-point detection** (with `--knee`) for saturating curves.
 - **Model adequacy**: PRESS / predicted R², Shapiro-Wilk on residuals,
   Durbin-Watson, run-order drift slope, max leverage, max Cook's
-  distance with the F(0.5, p, n-p) cutoff.
+  distance with the F(0.5, p, n-p) cutoff. p, the parameters, is the
+  number the runs estimate (the rank of the model, as statsmodels counts
+  it), and the adjusted R² uses the same count: aliased interactions (a
+  Resolution IV fraction's AB = CD) count once, and squared terms that a
+  two-level design with centre points estimates only together count as
+  one curvature term.
 - **Stationary point** when a quadratic RSM fits — classified as
   maximum / minimum / saddle / ridge / rising_ridge from the Hessian
   eigenvalues, decoded into natural factor units. Categorical factors are

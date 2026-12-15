@@ -217,7 +217,10 @@ inside each whole plot.
   whole-plot x subplot interaction and every subplot x subplot interaction
   is tested against Subplot Error. Interactions of three or more factors
   are pooled into Subplot Error, and with `block_count` above 1 the
-  difference between blocks is part of Whole-Plot Error.
+  difference between blocks is part of Whole-Plot Error. The subplot rows
+  are sequential (Type I) sums of squares after the whole plots, so with
+  runs missing (`--partial`, `--filter-runs`) the rows and the two errors
+  still add up to the total.
 - **Achieved power.** The same split: the whole-plot factor's power and
   minimum detectable effect come from Whole-Plot Error (a note under the
   table gives its MS and df), every other factor's from Subplot Error.

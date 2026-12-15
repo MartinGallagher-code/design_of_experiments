@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.9] — 2026-12-14
+
+Differential and property-based tests of doehelper against statsmodels,
+numpy and scipy (shared_tools ticket DOE-031), and the two faults they found.
+
+### Fixed
+
+- The adjusted R² of the response surface, and Model Adequacy's parameter
+  count (its leverage threshold, Cook's distances and their cutoff), count
+  the parameters the runs estimate, the rank of the model, as statsmodels
+  does, not its columns. A two-level design with centre points estimates
+  its squared terms as one curvature term (a 2^3 with centre points has 8
+  parameters, not 10), and aliased interactions (AB = CD in a Resolution IV
+  fraction) count once; before, such a fit could report its adjusted R²
+  as plain R², or no Model Adequacy at all.
+- The split-plot ANOVA's subplot rows are sequential sums of squares after
+  the whole plots. With a run missing (`--partial`, `--filter-runs`) the
+  level means are no longer orthogonal to the whole plots: the rows used
+  to overstate the subplot terms, stop adding up to the total, and leave
+  Subplot Error clamped at zero.
+
+### Tests
+
+- hypothesis generates designs (full and fractional factorials, central
+  composite, Box-Behnken, D-optimal, mixtures, split plots, with blocks,
+  centre points, replicated and missing runs) and responses. The ANOVA
+  (every row, aliased terms, residual, lack of fit and pure error, F and p),
+  the response-surface fit (fitted values, residuals, R², adjusted R²,
+  leverages, PRESS), the Scheffé fit, the split-plot ANOVA, `analyze`'s
+  report and the power and minimum detectable effect are checked against
+  statsmodels (`OLS`, `anova_lm`, `FTestAnovaPower`), numpy's `lstsq` and
+  scipy's noncentral F. Properties: sums of squares add to the total, coded
+  values round-trip, a fractional factorial reaches its resolution in the
+  fewest runs, a seeded run order repeats, every run is within the
+  factors' ranges and the constraints.
+- hypothesis and statsmodels are test-only dependencies (the `dev` extra).
+  The `doe` profile in `tests/conftest.py` is derandomised with 100
+  examples per test (about ten seconds); `HYPOTHESIS_PROFILE=thorough`
+  runs a random search of 1000.
+
 ## [0.8.8] — 2026-12-14
 
 The statistical faults found while updating the book to 0.8.6 (shared_tools

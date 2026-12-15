@@ -400,7 +400,11 @@ def fit_rsm(
     r_squared = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
 
     n = len(y)
-    p = X_fit.shape[1] - 1  # number of estimated predictors (excluding intercept)
+    # The predictors the fit estimates (excluding the intercept): the rank
+    # of the matrix fitted, not its column count. Aliased columns (the
+    # two-factor interactions of a Resolution IV fraction) add columns but
+    # no parameters, as in statsmodels' df_model (DOE-031).
+    p = int(np.linalg.matrix_rank(X_fit)) - 1
     if n - p - 1 > 0 and ss_tot > 0:
         adj_r_squared = 1.0 - (ss_res / (n - p - 1)) / (ss_tot / (n - 1))
     else:
@@ -977,7 +981,11 @@ def compute_model_adequacy(
         return None
 
     n = len(diag.residuals)
-    p = len(model.coefficients)
+    # The parameters the fit estimates: the trace of its hat matrix, which
+    # is the rank of the matrix fitted. Not the number of coefficients:
+    # squared terms pooled into one curvature term, and aliased columns,
+    # have coefficients but no degrees of freedom of their own (DOE-031).
+    p = int(round(float(np.sum(diag.hat_matrix_diag))))
     if n <= p:
         return None  # no degrees of freedom to compute meaningful stats
 
