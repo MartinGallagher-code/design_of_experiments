@@ -42,6 +42,11 @@ class SensitivityResult:
     notes: list[str] = field(default_factory=list)
 
 
+#: The most base samples 'doe sensitivity --n-samples' takes: the sampler
+#: holds (k + 2) x N x k floats, a few hundred MB at this size.
+MAX_BASE_SAMPLES = 100_000
+
+
 def sobol_indices(
     predictor: Callable[[npt.NDArray[np.float64]], npt.NDArray[np.float64]],
     factor_names: list[str],

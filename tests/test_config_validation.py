@@ -249,7 +249,8 @@ def test_missing_type_on_numeric_levels_is_an_error(tmp_path, levels):
         _load(tmp_path, raw)
 
 
-@pytest.mark.parametrize("levels", [["low", "high"], ["1", "fast"], [None, "x"]])
+# A null level is a type error since DOE-033; an empty label is still a label.
+@pytest.mark.parametrize("levels", [["low", "high"], ["1", "fast"], ["", "x"]])
 def test_missing_type_on_labels_is_categorical(tmp_path, levels):
     raw = _base()
     del raw["factors"][1]["type"]

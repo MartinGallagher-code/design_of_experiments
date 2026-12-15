@@ -211,6 +211,11 @@ def generate_report(
         footer=footer_html,
     )
 
+    # The report's directory may not exist yet: 'analyze --no-plots' writes
+    # no plots there first (DOE-033).
+    out_dir = os.path.dirname(output_path)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as fh:
         fh.write(page)
 

@@ -87,6 +87,7 @@ def load_config(
 
     if not isinstance(raw, dict):
         raise ValueError(f"'{path}' must hold a JSON object, not {type(raw).__name__}")
+    _check_types(raw)
     _check_unknown_keys(raw, STRICT_KEYS if strict_keys is None else strict_keys)
 
     factors = _parse_factors(raw.get("factors", []))
@@ -120,6 +121,140 @@ def load_config(
 
     _validate_config(cfg, strict=strict)
     return cfg
+
+
+_JSON_TYPE = {
+    dict: "an object", list: "a list", str: "a string", int: "a whole number",
+    float: "a number", bool: "true or false", type(None): "null",
+}
+
+
+def _what(value: object) -> str:
+    return f"{_JSON_TYPE.get(type(value), type(value).__name__)} ({json.dumps(value)[:60]})"
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_scalar(value: object) -> bool:
+    return isinstance(value, (str, int, float, bool))
+
+
+def _need(ok: bool, where: str, wanted: str, value: object) -> None:
+    if not ok:
+        raise ValueError(f"{where} must be {wanted}, not {_what(value)}")
+
+
+def _check_types(raw: dict[str, Any]) -> None:
+    """Reject a config whose sections or values have the wrong JSON type.
+
+    Each used to reach the parser and fail there with a traceback (a
+    TypeError or AttributeError) instead of a message (DOE-033).
+    """
+    for key in ("metadata", "settings", "runner", "fixed_factors"):
+        if key in raw:
+            _need(isinstance(raw[key], dict), f"'{key}'", "an object", raw[key])
+    for key in ("factors", "responses", "static_settings"):
+        if key in raw:
+            _need(isinstance(raw[key], list), f"'{key}'", "a list", raw[key])
+    if raw.get("constraints") is not None:
+        _need(isinstance(raw["constraints"], list), "'constraints'", "a list",
+              raw["constraints"])
+        for c in raw["constraints"]:
+            _need(isinstance(c, str), "each constraint", "a string expression", c)
+    for s in raw.get("static_settings", []):
+        _need(isinstance(s, str), "each static_settings entry", "a string", s)
+    for k, v in raw.get("fixed_factors", {}).items():
+        if not k.startswith("_"):
+            _need(_is_scalar(v), f"fixed_factors '{k}'", "a string or number", v)
+
+    for i, item in enumerate(raw.get("factors", [])):
+        where = f"factor {i + 1}"
+        if isinstance(item, list):
+            _need(bool(item) and isinstance(item[0], str) and item[0] != "",
+                  f"{where}'s first entry (its name)", "a non-empty string",
+                  item[0] if item else item)
+            for lv in item[1:]:
+                _need(_is_scalar(lv), f"each level of factor '{item[0]}'",
+                      "a string or number", lv)
+            continue
+        _need(isinstance(item, dict), where, "an object", item)
+        name = item.get("name")
+        _need(isinstance(name, str) and name != "", f"{where}'s 'name'",
+              "a non-empty string", name)
+        where = f"factor '{name}'"
+        levels = item.get("levels", [])
+        _need(isinstance(levels, list), f"{where}'s 'levels'", "a list", levels)
+        for lv in levels:
+            _need(_is_scalar(lv), f"each level of {where}", "a string or number", lv)
+        for key in ("type", "description", "unit", "dtype", "role"):
+            if key in item:
+                _need(isinstance(item[key], str), f"{where}'s '{key}'",
+                      "a string", item[key])
+
+    for i, item in enumerate(raw.get("responses", [])):
+        where = f"response {i + 1}"
+        if isinstance(item, str):
+            continue
+        _need(isinstance(item, dict), where, "an object or a name", item)
+        name = item.get("name")
+        _need(isinstance(name, str) and name != "", f"{where}'s 'name'",
+              "a non-empty string", name)
+        where = f"response '{name}'"
+        for key in ("optimize", "unit", "description"):
+            if key in item:
+                _need(isinstance(item[key], str), f"{where}'s '{key}'",
+                      "a string", item[key])
+        if "weight" in item:
+            _need(_is_number(item["weight"]), f"{where}'s 'weight'", "a number",
+                  item["weight"])
+        bounds = item.get("bounds")
+        if bounds is not None:
+            _need(isinstance(bounds, list) and len(bounds) == 2
+                  and all(_is_number(b) for b in bounds),
+                  f"{where}'s 'bounds'", "a list of two numbers [low, high]",
+                  bounds)
+
+    settings = raw.get("settings", {})
+    for key in ("operation", "test_script", "out_directory", "processed_directory"):
+        if key in settings:
+            _need(isinstance(settings[key], str), f"settings.{key}", "a string",
+                  settings[key])
+    for key in ("block_count", "lhs_samples", "sweep_points", "min_resolution",
+                "replicate_center", "whole_plot_replicates"):
+        if key in settings:
+            _need(_is_int(settings[key]), f"settings.{key}", "a whole number",
+                  settings[key])
+            _need(settings[key] >= 0, f"settings.{key}", "0 or more",
+                  settings[key])
+    runner = raw.get("runner", {})
+    if "arg_style" in runner:
+        _need(isinstance(runner["arg_style"], str), "runner.arg_style", "a string",
+              runner["arg_style"])
+
+    adaptive = raw.get("adaptive")
+    if adaptive is None:
+        return
+    _need(isinstance(adaptive, dict), "'adaptive'", "an object or null", adaptive)
+    if "strategy" in adaptive:
+        _need(isinstance(adaptive["strategy"], str), "adaptive.strategy",
+              "a string", adaptive["strategy"])
+    if adaptive.get("response_name") is not None:
+        _need(isinstance(adaptive["response_name"], str), "adaptive.response_name",
+              "a string", adaptive["response_name"])
+    for key in ("batch_size", "stopping_max_phases"):
+        if key in adaptive:
+            _need(_is_int(adaptive[key]) and adaptive[key] >= 1,
+                  f"adaptive.{key}", "a whole number of 1 or more", adaptive[key])
+    for key in ("stopping_effect_threshold", "stopping_power_threshold"):
+        if key in adaptive:
+            _need(_is_number(adaptive[key]), f"adaptive.{key}", "a number",
+                  adaptive[key])
 
 
 def _parse_factors(raw: list[Any]) -> list[Factor]:

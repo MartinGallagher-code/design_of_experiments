@@ -121,6 +121,28 @@ def describe_design(matrix: DesignMatrix) -> list[str]:
     return lines
 
 
+#: The most factors and responses 'doe suggest' and 'doe init --factors'
+#: plan for. A count like 99999999999 used to build a list of that many
+#: factor kinds and run out of memory (DOE-033).
+MAX_FACTORS = 1000
+MAX_RESPONSES = 1000
+
+
+def check_counts(n_factors: int, n_responses: int, n_categorical: int) -> None:
+    """Reject factor, response and categorical counts no design can use."""
+    if not 1 <= n_factors <= MAX_FACTORS:
+        raise ValueError(f"--factors must be between 1 and {MAX_FACTORS}, "
+                         f"got {n_factors}.")
+    if not 1 <= n_responses <= MAX_RESPONSES:
+        raise ValueError(f"--responses must be between 1 and {MAX_RESPONSES}, "
+                         f"got {n_responses}.")
+    if not 0 <= n_categorical <= n_factors:
+        raise ValueError(
+            f"--categorical ({n_categorical}) must be between "
+            f"0 and --factors ({n_factors})."
+        )
+
+
 def suggest(
     n_factors: int,
     n_responses: int,

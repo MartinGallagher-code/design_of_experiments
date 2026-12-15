@@ -340,13 +340,14 @@ class TestConfigLoading:
     def test_response_parsing_invalid(self, tmp_path):
         cfg_dict = _make_config_dict(responses=[123])
         path = _write_config(tmp_path, cfg_dict)
-        with pytest.raises(ValueError, match="Unexpected response format"):
+        # DOE-033: the type check names the response and what it holds.
+        with pytest.raises(ValueError, match="response 1 must be an object or a name"):
             load_config(path, strict=False)
 
     def test_factor_missing_name(self, tmp_path):
         cfg_dict = _make_config_dict(factors=[{"levels": ["1", "2"]}])
         path = _write_config(tmp_path, cfg_dict)
-        with pytest.raises(ValueError, match="Factor must have a name"):
+        with pytest.raises(ValueError, match="factor 1's 'name' must be a non-empty string"):
             load_config(path, strict=False)
 
     def test_factor_fewer_than_2_levels(self, tmp_path):

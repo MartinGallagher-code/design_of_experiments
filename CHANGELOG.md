@@ -5,6 +5,55 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.14] — 2026-12-14
+
+Every shipped template run end to end, and the configuration and command
+line fuzzed (shared_tools ticket DOE-033). Each traceback, hang and wrong
+exit status found is fixed.
+
+### Added
+
+- `tests/end_to_end.py` takes every template in `doe/use_cases` through
+  `init`, `info`, `generate` in each runner format (bash, Python,
+  `--parallel`, Slurm; each syntax-checked), results from the bash, Python
+  or parallel runner or `doe simulate` in rotation, then `status`,
+  `analyze`, `optimize` (and `--steepest`, `--multi`), `report`, `power`,
+  `export-data`, `export-worksheet` and `archive`, and fails on a traceback
+  or a wrong exit status. The test suite runs one template per design; a
+  new `end-to-end` CI job runs all 220.
+- `tests/test_fuzz.py` mutates the config (wrong types, missing keys, empty
+  factors, huge level counts, unicode and duplicate names, odd constraints)
+  and gives every option of every command bad values: each command must
+  exit 0, 1 with an `Error:` line, or 2 with its usage, never a traceback.
+
+### Fixed
+
+- A config value of the wrong JSON type (`"settings": []`, a level of
+  `null`, `"block_count": 2.5`, a constraint that is a number) is an error
+  naming the key, not a `TypeError` or `AttributeError` traceback.
+- A design of more than 100,000 runs (64 two-level factors, a factor with
+  100,000 levels, `replicate_center` of a million, `next-batch
+  --batch-size` or `augment --center` in the billions) is refused before it
+  is built; it used to run until memory ran out. A `d_optimal` search that
+  would take more than about half a minute is refused too.
+- `doe suggest` and `doe init --factors` take 1 to 1000 factors and
+  responses; `--factors 99999999999` ran out of memory.
+- A Plackett-Burman design of 24-27, 32-35, 40 and other factor counts
+  pyDOE3's `pbdesign` rejects is built from the next array it has, instead
+  of failing an assertion.
+- A Taguchi design with no orthogonal array big enough is an error naming
+  the largest arrays; the fallback called pyDOE3 wrongly (a `TypeError`).
+- `doe analyze --no-plots` writes `report.html` into a processed directory
+  that does not exist yet; it exited 1.
+- A simulator `--func` that does not import, names nothing, or is not a
+  function is an `Error:` line, not a traceback.
+- Every `OSError` (a `--config` that is a directory, say) is an `Error:`
+  line and exit 1; only "No such file or directory" was.
+- The missing-results guidance of `analyze`, `optimize` and `report`, and
+  `doe` with no command, start with an `Error:` line.
+- `doe sensitivity --n-samples` takes at most 100,000; 99999999999 asked
+  numpy for 4 TiB. A `MemoryError` anywhere is an `Error:` line.
+
 ## [0.8.13] — 2026-12-14
 
 Seeded cross-validation folds, and no R²<sub>cv</sub> from a fold that cannot

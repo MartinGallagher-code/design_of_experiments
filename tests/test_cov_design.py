@@ -245,36 +245,19 @@ def test_fractional_factorial_alias_info_raises(monkeypatch):
 # Taguchi fallbacks
 # ---------------------------------------------------------------------------
 
-def _fake_taguchi_design(levels_per_factor):
-    return np.zeros((4, len(levels_per_factor)), dtype=int)
-
-
 def test_taguchi_no_orthogonal_array_found(monkeypatch):
-    """Lines 681-682, 688-689: OA lookup fails -> taguchi_design fallback."""
+    """No array loads: a clean error. There is no fallback: pyDOE3's
+    taguchi_design needs an array name, and the old fallback call without
+    one raised a TypeError (DOE-033)."""
     import pyDOE3
 
     def raising_get_oa(_name):
         raise RuntimeError("could not load orthogonal array")
 
     monkeypatch.setattr(pyDOE3, "get_orthogonal_array", raising_get_oa)
-    monkeypatch.setattr(pyDOE3, "taguchi_design", _fake_taguchi_design)
     cfg = _cfg([Factor("A", ["1", "2"]), Factor("B", ["1", "2"])], "taguchi")
-    runs = _taguchi(cfg)
-    assert len(runs) == 4
-
-
-def test_taguchi_list_oa_attribute_error(monkeypatch):
-    """Lines 689, 691: list_orthogonal_arrays missing -> outer fallback."""
-    import pyDOE3
-
-    def raising_list_oa():
-        raise AttributeError("list_orthogonal_arrays absent in this build")
-
-    monkeypatch.setattr(pyDOE3, "list_orthogonal_arrays", raising_list_oa)
-    monkeypatch.setattr(pyDOE3, "taguchi_design", _fake_taguchi_design)
-    cfg = _cfg([Factor("A", ["1", "2"])], "taguchi")
-    runs = _taguchi(cfg)
-    assert len(runs) == 4
+    with pytest.raises(ValueError, match="No Taguchi orthogonal array"):
+        _taguchi(cfg)
 
 
 # ---------------------------------------------------------------------------
