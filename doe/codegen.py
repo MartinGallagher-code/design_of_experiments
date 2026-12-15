@@ -77,12 +77,33 @@ def generate_script(
             "slurm_max_concurrent": opts.get("max_concurrent", 0) or 0,
             "slurm_log_dir": log_dir,
             "slurm_extra_directives": list(opts.get("extra_directives", []) or []),
+            "slurm_array": _slurm_array_spec([run.run_id for run in matrix.runs]),
         })
 
     rendered: str = template.render(**context)
 
     _write_executable(output_path, rendered)
     return rendered
+
+
+def _slurm_array_spec(run_ids: list[int]) -> str:
+    """The ``--array`` index list that covers exactly *run_ids*.
+
+    Each array task's ``SLURM_ARRAY_TASK_ID`` is the run ID it runs, so
+    the list names the design's own run IDs, runs of consecutive IDs
+    as ranges: ``1-15`` for a fresh design, ``9-11`` for a next batch
+    that starts at run 9, ``1-3,7`` where IDs are missing (DOE-034).
+    """
+    ids = sorted(set(run_ids))
+    parts: list[str] = []
+    i = 0
+    while i < len(ids):
+        j = i
+        while j + 1 < len(ids) and ids[j + 1] == ids[j] + 1:
+            j += 1
+        parts.append(str(ids[i]) if i == j else f"{ids[i]}-{ids[j]}")
+        i = j + 1
+    return ",".join(parts)
 
 
 def _slurm_safe_job_name(name: str) -> str:

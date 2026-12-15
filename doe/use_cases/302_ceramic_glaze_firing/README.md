@@ -12,13 +12,13 @@ You are firing ceramic pieces in an electric kiln and need to achieve smooth gla
 
 ## Factors
 
-| Factor | Low | High | Unit | Description |
-|--------|-----|------|------|-------------|
-| clay_type | porcelain | earthenware |  | Base clay body material |
-| glaze_thickness | thin | thick |  | Applied glaze coat thickness |
-| peak_temperature | 1100 | 1250 | °C | Maximum kiln temperature |
-| hold_time | 30 | 90 | min | Soak time at peak temperature |
-| cooling_rate | slow | fast |  | Kiln cooling schedule |
+| Factor | Levels | Unit | Description |
+|--------|--------|------|-------------|
+| clay_type | porcelain, stoneware, earthenware |  | Base clay body material |
+| glaze_thickness | thin, medium, thick |  | Applied glaze coat thickness |
+| peak_temperature | 1100, 1250 | °C | Maximum kiln temperature |
+| hold_time | 30, 60, 90 | min | Soak time at peak temperature |
+| cooling_rate | slow, fast |  | Kiln cooling schedule |
 
 **Fixed:** kiln_type = electric
 

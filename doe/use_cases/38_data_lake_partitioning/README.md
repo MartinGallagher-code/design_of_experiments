@@ -11,12 +11,12 @@ You are organizing a 5TB data lake with 90-day retention and need to minimize bo
 
 ## Factors
 
-| Factor | Low | High | Unit | Description |
-|--------|-----|------|------|-------------|
-| partition_cols | date | date_hour_region |  | Partition column strategy |
-| file_format | parquet | orc |  | Columnar file format |
-| target_file_mb | 64 | 256 | MB | Target file size after compaction |
-| z_order | off | on |  | Z-order optimization |
+| Factor | Levels | Unit | Description |
+|--------|--------|------|-------------|
+| partition_cols | date, date_hour, date_hour_region |  | Partition column strategy |
+| file_format | parquet, orc |  | Columnar file format |
+| target_file_mb | 64, 256 | MB | Target file size after compaction |
+| z_order | off, on |  | Z-order optimization |
 
 **Fixed:** table_size_tb = 5, retention_days = 90
 

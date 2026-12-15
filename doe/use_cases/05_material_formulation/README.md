@@ -14,12 +14,12 @@ You are developing a new composite material and need to explore a large, continu
 
 ## Factors
 
-| Factor | Low | High | Type | Unit | Description |
-|--------|-----|------|------|------|-------------|
-| polymer_ratio | 0.3 | 0.8 | continuous | | Polymer-to-resin ratio |
-| filler_pct | 5 | 30 | continuous | % | Filler loading percentage |
-| cure_temp | 120 | 200 | continuous | C | Curing temperature |
-| particle_size | fine, medium, coarse | | ordinal | | Filler particle size grade |
+| Factor | Levels | Type | Unit | Description |
+|--------|--------|------|------|-------------|
+| polymer_ratio | 0.3, 0.8 | continuous |  | Polymer-to-resin ratio |
+| filler_pct | 5, 30 | continuous | % | Filler loading percentage |
+| cure_temp | 120, 200 | continuous | C | Curing temperature |
+| particle_size | fine, medium, coarse | ordinal |  | Filler particle size grade |
 
 **Fixed:** cure_time_min = 45, ambient_humidity = 50%
 

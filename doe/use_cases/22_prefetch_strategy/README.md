@@ -12,14 +12,14 @@ You are tuning hardware and software prefetch parameters for a memory-bound CFD 
 
 ## Factors
 
-| # | Factor              | Low               | High              | Description                              |
-|---|---------------------|-------------------|-------------------|------------------------------------------|
-| 1 | hw_prefetcher       | off               | on                | L2 adjacent-line hardware prefetcher     |
-| 2 | sw_prefetch_dist    | 64 bytes          | 512 bytes         | Software prefetch distance ahead of use  |
-| 3 | l2_stream_detect    | off               | on                | L2 hardware stream detector              |
-| 4 | dcache_policy       | write_back        | write_through     | L1 data cache write policy               |
-| 5 | prefetch_threads    | 0                 | 2                 | Dedicated software prefetch helper threads |
-| 6 | tlb_prefetch        | off               | on                | TLB entry prefetching                    |
+| Factor | Low | High | Unit | Description |
+|--------|-----|------|------|-------------|
+| hw_prefetcher | off | on | | L2 adjacent-line hardware prefetcher |
+| sw_prefetch_dist | 64 | 512 | bytes | Software prefetch distance ahead of use |
+| l2_stream_detect | off | on | | L2 hardware stream detector |
+| dcache_policy | write_back | write_through | | L1 data cache write policy |
+| prefetch_threads | 0 | 2 | | Dedicated software prefetch helper threads |
+| tlb_prefetch | off | on | | TLB entry prefetching |
 
 ## Responses
 

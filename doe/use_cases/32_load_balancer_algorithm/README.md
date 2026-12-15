@@ -11,11 +11,11 @@ You are configuring an HTTP/2 load balancer in front of 4 backend servers and ne
 
 ## Factors
 
-| Factor | Low | High | Unit | Description |
-|--------|-----|------|------|-------------|
-| algorithm | round_robin | ip_hash |  | Load balancing algorithm |
-| health_interval | 5 | 30 | s | Health check interval |
-| drain_timeout | 10 | 60 | s | Connection draining timeout |
+| Factor | Levels | Unit | Description |
+|--------|--------|------|-------------|
+| algorithm | round_robin, least_conn, ip_hash |  | Load balancing algorithm |
+| health_interval | 5, 30 | s | Health check interval |
+| drain_timeout | 10, 60 | s | Connection draining timeout |
 
 **Fixed:** backend_count = 4, protocol = http2
 

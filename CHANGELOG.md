@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] — 2026-12-15
+
+Follow-ups to the adversarial review (shared_tools ticket DOE-034): the
+Slurm runner's array, the example runner and the use-case Factors tables.
+
+### Fixed
+
+- The Slurm runner's `#SBATCH --array` named `1-N` while each task ran the
+  run whose ID was its task ID, so a design whose run IDs did not run
+  1 to N (a next batch numbered 9-11, say, rendered with
+  `doe.codegen.generate_script`) submitted tasks that stopped with
+  "Unknown SLURM_ARRAY_TASK_ID" and never ran its runs. The array now
+  lists the design's own run IDs (`9-11`, `1-3,7`); a design from
+  `doe generate`, numbered 1 to N, still gets `1-N`.
+- The example runner checked in as `use_cases/01_reactor_optimization/run.sh`
+  predated the current runner (its "Run 1 / 15" progress line, unquoted
+  values, no moving aside of a failed run's partial result). It is
+  regenerated from the current template on the use case's saved design,
+  and a test fails when it no longer matches what `doe generate` writes.
+- Use-case README Factors tables that disagreed with their `config.json`:
+  `302_ceramic_glaze_firing` (clay_type, glaze_thickness and hold_time have
+  three levels, not two), `05_material_formulation`,
+  `32_load_balancer_algorithm` and `38_data_lake_partitioning` (a
+  three-level factor shown as Low/High) now list every level;
+  `11_infiniband_network` shows rdma_cm as the 0/1 continuous factor the
+  config has (it said on/off, categorical); `22_prefetch_strategy`'s table
+  has the standard columns. A test checks every use case's table (names,
+  levels, type and unit) against its config.
+
 ## [0.9.0] — 2026-12-15
 
 Follow-ups to the adversarial review (shared_tools ticket DOE-034): Taguchi
