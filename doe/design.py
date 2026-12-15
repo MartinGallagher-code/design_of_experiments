@@ -261,8 +261,11 @@ def _latin_hypercube(cfg: DOEConfig, seed: int | None = None) -> list[Experiment
     # The seed reaches pyDOE3 through its own ``seed`` argument (pyDOE3 1.5.0
     # and later). pyDOE3 never reads numpy's global random state, so seeding
     # that had no effect. With seed=None each call draws a fresh design.
+    # The maximin criterion compares distances between samples, and fails
+    # (a numpy error) when there is only one (DOE-032).
+    criterion = {"criterion": "maximin"} if n_samples > 1 else {}
     try:
-        matrix = pyDOE3.lhs(n_factors, samples=n_samples, criterion="maximin", seed=seed)
+        matrix = pyDOE3.lhs(n_factors, samples=n_samples, seed=seed, **criterion)
     except TypeError:
         matrix = pyDOE3.lhs(n_factors, samples=n_samples, seed=seed)
 
@@ -917,8 +920,34 @@ def _definitive_screening(cfg: DOEConfig) -> list[ExperimentRun]:
     return runs
 
 
+def _taguchi_columns(column_levels: list[int], factor_levels: list[int]) -> list[int] | None:
+    """Columns of an orthogonal array to put each factor in, or None.
+
+    A factor needs a column with at least as many levels as it has; a
+    column with more levels takes it by the dummy-level method (its extra
+    levels repeat the factor's first ones). The factors with the most
+    levels choose first, each taking the free column with the fewest
+    levels that is enough (the leftmost on a tie).
+    """
+    free = list(range(len(column_levels)))
+    chosen = [0] * len(factor_levels)
+    for j in sorted(range(len(factor_levels)), key=lambda j: -factor_levels[j]):
+        fits = [c for c in free if column_levels[c] >= factor_levels[j]]
+        if not fits:
+            return None
+        best = min(fits, key=lambda c: column_levels[c])
+        chosen[j] = best
+        free.remove(best)
+    return chosen
+
+
 def _taguchi(cfg: DOEConfig) -> list[ExperimentRun]:
-    """Generate a Taguchi orthogonal array design."""
+    """Generate a Taguchi orthogonal array design.
+
+    Uses the smallest of pyDOE3's orthogonal arrays that has a column for
+    every factor with enough levels (:func:`_taguchi_columns`), and raises
+    ``ValueError`` when none has.
+    """
     try:
         import pyDOE3
     except ImportError:
@@ -927,33 +956,28 @@ def _taguchi(cfg: DOEConfig) -> list[ExperimentRun]:
             "Install it with: pip install pyDOE3"
         )
 
-    n_factors = len(cfg.factors)
     levels_per_factor = [len(f.levels) for f in cfg.factors]
 
-    # Find the smallest orthogonal array that accommodates all factors.
-    best_oa = None
-    best_runs = float('inf')
+    # Arrays are tried smallest first; a mixed array (L18 is 6^1 3^6) is
+    # judged column by column, not by its largest level.
+    best = None
     for oa_name in pyDOE3.list_orthogonal_arrays():
         try:
             oa = pyDOE3.get_orthogonal_array(oa_name)
-            if oa.shape[1] >= n_factors:
-                max_level_in_oa = int(oa.max()) + 1
-                if max_level_in_oa >= max(levels_per_factor) and oa.shape[0] < best_runs:
-                    best_runs = oa.shape[0]
-                    best_oa = oa_name
         except Exception:
             continue
-
-    if best_oa is None:
-        # pyDOE3's taguchi_design needs an array name too, so there is no
-        # fallback: the old call raised a TypeError (DOE-033).
+        column_levels = [int(oa[:, c].max()) + 1 for c in range(oa.shape[1])]
+        columns = _taguchi_columns(column_levels, levels_per_factor)
+        if columns is not None and (best is None or oa.shape[0] < best[0].shape[0]):
+            best = (oa, columns)
+    if best is None:
         raise ValueError(
-            f"No Taguchi orthogonal array has room for {n_factors} factor(s) "
-            f"with up to {max(levels_per_factor)} levels (the largest arrays are "
-            f"L64(2^31), L64(4^21) and L81(3^40)). Use fewer factors or levels, "
-            f"or another design such as d_optimal or latin_hypercube."
-        )
-    matrix = pyDOE3.get_orthogonal_array(best_oa)[:, :n_factors]
+            f"No Taguchi orthogonal array has room for {len(levels_per_factor)} factor(s) "
+            f"with {', '.join(str(n) for n in levels_per_factor)} levels (pyDOE3's "
+            f"arrays: {', '.join(pyDOE3.list_orthogonal_arrays())}). "
+            "Use fewer levels or factors, or full_factorial or d_optimal.")
+    oa, columns = best
+    matrix = oa[:, columns]
 
     factor_names = [f.name for f in cfg.factors]
     runs = []
@@ -1252,6 +1276,28 @@ def _block_confounded_with_curvature(
     return gain < len(blocks) - 1
 
 
+def _fold_level(factor: Factor, value: str) -> str:
+    """The fold-over of one setting of a two-level *factor*.
+
+    The low and high levels swap. A numeric setting between or beyond them
+    is mirrored about the middle of the range, so a centre run stays a
+    centre run and a star point goes to the other side (before DOE-032
+    every setting but the low level became the low level). A setting that
+    is neither level and not a number is kept.
+    """
+    low, high = factor.levels
+    if value == low:
+        return high
+    if value == high:
+        return low
+    if value == _centre_setting(factor):
+        return value
+    try:
+        return format_level(factor, float(low) + float(high) - float(value), clamp=False)
+    except ValueError:
+        return value
+
+
 def augment_design(
     existing_matrix: DesignMatrix,
     cfg: DOEConfig,
@@ -1339,17 +1385,13 @@ def augment_design(
 
     if augment_type == "fold_over":
         # Mirror each run: swap high/low levels for 2-level factors
-        factor_levels = {}
-        for f in cfg.factors:
-            if len(f.levels) == 2:
-                factor_levels[f.name] = f.levels
+        two_level = {f.name: f for f in cfg.factors if len(f.levels) == 2}
 
         for run in existing_runs:
             new_vals = {}
             for fname in factor_names:
-                if fname in factor_levels:
-                    levels = factor_levels[fname]
-                    new_vals[fname] = levels[1] if run.factor_values[fname] == levels[0] else levels[0]
+                if fname in two_level:
+                    new_vals[fname] = _fold_level(two_level[fname], run.factor_values[fname])
                 else:
                     new_vals[fname] = run.factor_values[fname]
             add_run(new_vals)
@@ -1698,11 +1740,14 @@ def evaluate_design(matrix: DesignMatrix, cfg: DOEConfig) -> dict[str, float]:
         else:
             metrics["d_efficiency"] = 0.0
 
-        # A-efficiency: p / trace((X'X)^-1)
+        # A-efficiency: p / (n * trace((X'X)^-1)) * 100, a percentage like
+        # the other two (100 for an orthogonal two-level design). Without
+        # the n it grew with the run count (DOE-032).
         try:
             XtX_inv = np.linalg.inv(XtX)
             trace_inv = np.trace(XtX_inv)
-            metrics["a_efficiency"] = float(p / trace_inv) if trace_inv > 0 else 0.0
+            metrics["a_efficiency"] = (float(p / (n * trace_inv) * 100)
+                                       if trace_inv > 0 else 0.0)
         except np.linalg.LinAlgError:
             metrics["a_efficiency"] = 0.0
 

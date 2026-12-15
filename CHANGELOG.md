@@ -5,6 +5,53 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.15] — 2026-12-14
+
+Mutation testing of the statistical core (shared_tools ticket DOE-032).
+
+### Added
+
+- `mutmut` is a development dependency (Python 3.10 and later), set up in
+  `pyproject.toml` to mutate the statistical core: `analysis.py`, `rsm.py`,
+  `power.py`, `aliasing.py`, `design.py`, `optimize.py`, `adaptive.py` and
+  `mixture.py`. It is not run in CI; `docs/validation.md` gives the
+  per-module command, the mutation scores before and after this release
+  and why the survivors are left; `docs/mutation-survivors.txt` lists them.
+- Tests (`tests/test_mutation_*.py`) that pin hand-worked values where the
+  suite only ran the code: the desirability of `doe optimize --multi`
+  (plain and mixture), the printed curvature, interaction and importance
+  analysis of `doe optimize`, the Scheffé fit's R², standard errors and
+  p-values, the lack-of-fit tests, power and minimum detectable effect at
+  one error degree of freedom, the alias notes of every resolution and
+  Plackett-Burman size, and the adaptive planner's stopping rules,
+  replicate noise, named state and constraint replacements; and, for the
+  design generators, the D, A and G efficiencies, the definitive screening
+  design's orthogonality, the Taguchi arrays, the mixture points, the
+  sweeps, the fold-over and the D-optimal exchange; for the response
+  surface, its optimisers, held levels and steepest-ascent path; and the
+  split-plot ANOVA's two error strata.
+
+### Fixed
+
+Faults the surviving mutants pointed to:
+
+- `doe info`'s A-efficiency (`evaluate_design`) is a percentage like D and G,
+  `100 p / (n trace((X'X)^-1))`: 100% for an orthogonal two-level design.
+  It was `p / trace((X'X)^-1)`, a number that grew with the run count (8.0
+  for a 2^3 factorial whose D and G read 100%).
+- `taguchi` puts each factor in a column of the orthogonal array that has
+  enough levels. It judged an array by its largest level, so in a mixed
+  array (L18 is 6^1 3^6) a factor with 4 to 6 levels could land in a
+  3-level column and never reach its other levels. A design no array
+  fits stops with a message that names pyDOE3's arrays.
+- `doe augment --type fold_over` mirrors a centre run onto itself and any
+  other setting about the middle of the range; it turned every setting
+  that was not the low level into the low level, so a centre run became a
+  corner.
+- A Latin hypercube of one sample (`lhs_samples: 1`) is generated without
+  the maximin criterion, which needs two points; it failed with a numpy
+  error.
+
 ## [0.8.14] — 2026-12-14
 
 Every shipped template run end to end, and the configuration and command

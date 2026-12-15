@@ -488,7 +488,7 @@ The `optimize` command provides:
 The `info` command displays design evaluation metrics:
 
 - **D-efficiency**: Measures information content; higher is better. Based on `det(X'X)`.
-- **A-efficiency**: Measures average prediction variance; higher is better. Based on `trace((X'X)^-1)`.
+- **A-efficiency**: Measures the average variance of the coefficients; higher is better. `100 p / (n trace((X'X)^-1))`, 100% for an orthogonal two-level design.
 - **G-efficiency**: Measures worst-case prediction variance; higher is better. Based on maximum leverage.
 
 ## Power Analysis

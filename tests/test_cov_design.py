@@ -245,6 +245,17 @@ def test_fractional_factorial_alias_info_raises(monkeypatch):
 # Taguchi fallbacks
 # ---------------------------------------------------------------------------
 
+def test_taguchi_no_orthogonal_array_fits():
+    """No pyDOE3 array has a 7-level column: a ValueError that says so,
+    not pyDOE3's own TypeError (DOE-032)."""
+    cfg = _cfg([Factor("A", ["1", "2"]), Factor("B", [str(v) for v in range(7)])],
+               "taguchi")
+    with pytest.raises(ValueError, match=r"No Taguchi orthogonal array has room for 2 "
+                                         r"factor\(s\) with 2, 7 levels \(pyDOE3's "
+                                         r"arrays: L4\(2\^3\), "):
+        _taguchi(cfg)
+
+
 def test_taguchi_no_orthogonal_array_found(monkeypatch):
     """No array loads: a clean error. There is no fallback: pyDOE3's
     taguchi_design needs an array name, and the old fallback call without
