@@ -21,7 +21,7 @@ import os
 from .compare import (
     _load_session_runs,
     _load_results,
-    _run_key,
+    runs_by_key,
     _coerce,
     _sort_key,
 )
@@ -33,8 +33,8 @@ from .models import (
 def trend_sessions(cfg: DOEConfig, session_dirs: list[str]) -> TrendReport:
     """Fit y ~ session + Σ x_i + Σ session·x_i across N sessions.
 
-    Sessions are aligned by canonical factor-value tuples (same as
-    ``doe compare``). Only matched runs that exist in *every* session
+    Sessions are aligned by canonical factor-value tuples, replicate by
+    replicate (``compare.runs_by_key``, same as ``doe compare``). Only matched runs that exist in *every* session
     contribute to the regression. Two-level factors only — multi-level
     factors are reported via per-session means but skip the per-factor
     drift fit (matches the ``doe compare`` decomposition behaviour).
@@ -55,7 +55,7 @@ def trend_sessions(cfg: DOEConfig, session_dirs: list[str]) -> TrendReport:
         runs = _load_session_runs(cfg, d)
         n_runs_per_session.append(len(runs))
         data = _load_results(runs, d)
-        by_key = {_run_key(r, factor_names): r for r in runs}
+        by_key = runs_by_key(runs, factor_names)
         session_runs.append(by_key)
         session_data.append(data)
         keysets.append(set(by_key))

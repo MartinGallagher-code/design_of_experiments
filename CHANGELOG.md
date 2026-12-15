@@ -5,6 +5,52 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.16] — 2026-12-14
+
+Statistics and analysis fixes from the adversarial review (shared_tools
+ticket DOE-034).
+
+### Fixed
+
+- F0: in a split-plot design the main effects' Std Error and 95% CI come
+  from the ANOVA's error strata: the whole-plot factor's from Whole-Plot
+  Error on its df, every other factor's from Subplot Error. They used the
+  pooled within-level SD, which made the whole-plot CI far too narrow
+  (significant where the F test was not) and the subplot CIs too wide.
+- F1: the ordinal linear and quadratic trend F tests of a split-plot's
+  whole-plot factor use Whole-Plot Error, as its ANOVA row does, not
+  Subplot Error (which called trends in pure noise significant).
+- F2, F53: text levels of an ordinal or categorical factor go in the order
+  the config lists them, not alphabetically, in the main effects (a
+  two-level effect is the second level's mean minus the first's, so
+  `["low", "high"]` gives mean(high) - mean(low)), the interactions, the
+  ordinal trends (low < medium < high), the summary statistics and the
+  main-effects plot. Number levels stay in numeric order.
+- F3: achieved power counts the runs analysed, not the design's: with
+  `--partial` (or a response missing in some runs) it no longer reports
+  near-certain power for a level with two observations.
+- F4: cross-validation counts the model's parameters as the rank of its
+  design matrix, so a two-level 2^4 factorial's quadratic model (whose
+  squares are columns of ones) is cross-validated instead of skipped.
+- F5: a residual sum of squares below 1e-20 of the total is an exact fit's
+  rounding, not error: the ANOVA's Error (pooled, pure error and both
+  split-plot errors) is 0 with no F tests, and Model Adequacy reports no
+  Durbin-Watson, drift, normality or influence findings on it.
+- F6: power is 1 and the minimum detectable effect proportional to sigma
+  for a tiny but positive sigma, where scipy's non-central F gave NaN and
+  the MDE came out infinite.
+- F7, F59: `doe analyze --csv` also writes the ANOVA table
+  (`anova_<response>.csv`), the interaction effects, the ordinal trends
+  and Lenth's method, as the docs say it exports every analysis table.
+- F52: `doe compare` and `doe trend` pair replicated settings replicate by
+  replicate (in run-id order) instead of keeping only the last run at
+  each setting, so the means, the paired t test, Cohen's d and the drift
+  use every run.
+- F57: the `Predicted optimum ... at observed points` of `doe optimize`
+  (and `fit_rsm`'s predicted value) is the block-averaged prediction, as
+  every other prediction is, so it no longer differs from the surface
+  optimum's value at the same settings by one block shift.
+
 ## [0.8.15] — 2026-12-14
 
 Mutation testing of the statistical core (shared_tools ticket DOE-032).

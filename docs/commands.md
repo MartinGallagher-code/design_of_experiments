@@ -53,7 +53,8 @@ Every augmentation puts its runs in a new block, and the response-surface
 fit (`analyze`, `optimize`, `predict`, `report`) has an effect-coded
 `Block[b]` term for each block after the first whenever the runs span more
 than one. The other coefficients are then the average over the blocks, and
-so is every prediction. A new block that a quadratic fit cannot tell apart
+so is every prediction, the `Predicted optimum ... at observed points`
+included: that run's settings are valued without its own block's shift. A new block that a quadratic fit cannot tell apart
 from curvature (centre points alone, added to a factorial that has none, or
 star points with `--center 0`) is reported as a warning on stderr: put centre points
 in the first block too (`doe generate --replicate-center N`).
@@ -124,7 +125,7 @@ have no results yet.
 | `--cv-folds K` | Override the cross-validation fold count (default `min(n, 5)`; pass `n` for LOO). The folds are drawn at random with the seed the design was generated with (`doe generate --seed`), else seed 0, so the same results always give the same figures; the seed is printed with them. When a fold's training runs cannot identify the model (a 3-factor central composite fold that holds out the runs a squared term needs), or are too few for its parameters, leave-one-out is used instead and a note says so; when leaving out a single run already loses the model, no R²<sub>cv</sub> is reported. `doe report` draws the same folds. |
 | `--no-plots` | Skip writing PNG diagnostic plots, in the HTML report too. |
 | `--no-report` | Skip writing the HTML report (which otherwise follows `--filter-runs`, `--no-rsm`, `--cv-folds` and `--no-plots`). |
-| `--csv DIR` | Also export every analysis table as CSV. |
+| `--csv DIR` | Also export every analysis table as CSV, one file per table and response: `main_effects_<r>.csv`, `anova_<r>.csv` (the rows as printed, Total last, aliased terms with blank figures), `interactions_<r>.csv`, `summary_stats_<r>.csv`, `ordinal_trends_<r>.csv`, `lenth_<r>.csv` (saturated designs), `model_adequacy_<r>.csv`, `achieved_power_<r>.csv`, `cross_validation_<r>.csv`, `stationary_point_<r>.csv`, and `alias_structure.csv`. A table the analysis did not produce has no file. |
 
 ### Mixture designs
 

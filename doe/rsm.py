@@ -85,6 +85,21 @@ class RSMModel:
         return out
 
 
+# A residual sum of squares this small a fraction of the total is rounding,
+# not error: an exact fit (a deterministic simulator's additive response)
+# leaves residuals of about 1e-15 of the data, whose squares are about 1e-30
+# of the total. Treated as data they gave F ratios of 1e30 and drift,
+# influence and normality "findings" about nothing (DOE-034 F5). 1e-20 is
+# a residual SD of about 1e-10 of the response's spread.
+EXACT_FIT_RTOL = 1e-20
+
+
+def is_exact_fit(sse: float, sst: float) -> bool:
+    """Whether a residual sum of squares *sse* is only rounding of an exact
+    fit, relative to the total sum of squares *sst* (``EXACT_FIT_RTOL``)."""
+    return sse <= EXACT_FIT_RTOL * sst
+
+
 def _format_factor_value(factor: Factor, decoded_value: float) -> str:
     """Format a decoded numeric value for the factor.
 
@@ -359,7 +374,8 @@ def fit_rsm(
     model_type : "linear" or "quadratic"
     direction : "maximize" or "minimize": the response's goal. The predicted
         optimum is the observed run with the highest fitted value for
-        "maximize" and the lowest for "minimize".
+        "maximize" and the lowest for "minimize", the value averaged over
+        the blocks (without the run's own block shift).
     feasible : optional test of a run's settings (``constraints.feasibility_check``):
         with it, the predicted optimum is chosen only among the observed runs
         that satisfy every constraint; when none does, it is empty and the
@@ -420,14 +436,19 @@ def fit_rsm(
     # but cannot be recommended.
     candidates = [i for i, r in enumerate(valid_runs)
                   if feasible is None or feasible(r.factor_values)]
+    # Each run's settings are judged by the surface averaged over the blocks
+    # (its Block columns at 0), as every other prediction is: a run's own
+    # block shift is not part of what its settings give (DOE-034 F57).
+    no_block = np.array([0.0 if name.startswith("Block[") else 1.0 for name in col_names])
+    y_settings = (X * no_block) @ beta
     predicted_optimum: dict[str, str] = {}
     predicted_value = float("nan")
     if candidates:
         pick = min if direction == "minimize" else max
-        best_idx = pick(candidates, key=lambda i: float(y_pred[i]))
+        best_idx = pick(candidates, key=lambda i: float(y_settings[i]))
         best_run = valid_runs[best_idx]
         predicted_optimum = {fname: best_run.factor_values[fname] for fname in factor_names}
-        predicted_value = float(y_pred[best_idx])
+        predicted_value = float(y_settings[best_idx])
 
     # Model diagnostics: hat matrix, leverage, PRESS
     diagnostics = None
@@ -1006,6 +1027,12 @@ def compute_model_adequacy(
 
     notes: list[str] = []
     sse = float(np.sum(resid_arr ** 2))
+    observed = np.array(diag.fitted_values, dtype=float) + resid_arr
+    if is_exact_fit(sse, float(np.sum((observed - observed.mean()) ** 2))):
+        # Rounding of an exact fit, not error: nothing to test (DOE-034 F5).
+        resid_arr = np.zeros(n)
+        resid_ordered = np.zeros(n)
+        sse = 0.0
     mse = sse / (n - p)
 
     # Durbin-Watson on time-ordered residuals
@@ -1197,13 +1224,13 @@ def compute_cross_validation(
     if seed is None:
         seed = CV_DEFAULT_SEED
 
-    # Trial fit just to discover the parameter count and bail out if the
-    # design can't support the requested model on a *training* subset.
-    full_model = fit_rsm(valid_runs, responses, factor_names, factors,
-                         model_type=model_type)
-    n_params = len(full_model.coefficients)
+    # The parameters the model has on these runs: the rank of its design
+    # matrix, not its column count. A two-level factor's square is a column
+    # of ones, and an aliased column adds nothing, so neither is a parameter
+    # (as in fit_rsm and compute_model_adequacy, DOE-031; DOE-034 F4).
     X_full, _ = _build_design_matrix(valid_runs, factor_names, factors, model_type,
                                      blocks=fit_blocks(valid_runs))
+    n_params = int(np.linalg.matrix_rank(X_full))
     notes: list[str] = []
     # Each fold trains on roughly (k-1)/k of n. Need at least n_params + 1.
     min_train = n - (n // k_folds + (1 if n % k_folds else 0))

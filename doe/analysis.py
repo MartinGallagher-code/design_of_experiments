@@ -8,6 +8,7 @@ import math
 import os
 from itertools import combinations
 from typing import TYPE_CHECKING, cast
+from collections.abc import Iterable
 
 import numpy as np
 
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
     from .rsm import ModelDiagnostics
 
 from .mixture import is_mixture_operation, scheffe_form
+from .rsm import is_exact_fit
 from .models import (
     AnalysisReport, AnovaRow, AnovaTable,
     CrossValidation, DesignMatrix, DOEConfig,
@@ -29,6 +31,30 @@ def _numeric_sort_key(x: str) -> tuple[int, float | str]:
         return (0, float(x))
     except (ValueError, TypeError):
         return (1, x)
+
+
+def _level_order(levels: Iterable[str], factor: Factor | None = None) -> list[str]:
+    """The observed *levels* of a factor, lowest first.
+
+    Numbers go in numeric order. Text levels of a categorical or ordinal
+    factor go in the order the config lists them (``Factor.levels``): an
+    ordinal factor's levels are ordered steps, and a two-level effect is
+    "the second level minus the first", so levels written ``low, high``
+    give mean(high) - mean(low) (DOE-034 F2/F53). Without the factor, or
+    for a level the config does not list, the order is ``_numeric_sort_key``'s
+    (alphabetical for text), as before.
+    """
+    observed = sorted(set(levels), key=_numeric_sort_key)
+    if factor is None or factor.type == "continuous":
+        return observed
+    if all(_numeric_sort_key(v)[0] == 0 for v in observed):
+        return observed
+    declared = [lv for lv in dict.fromkeys(factor.levels) if lv in observed]
+    return declared + [lv for lv in observed if lv not in declared]
+
+
+def _factor_lookup(factors: list[Factor] | None) -> dict[str, Factor]:
+    return {f.name: f for f in factors or []}
 
 
 def _coerce_response_value(
@@ -148,9 +174,9 @@ def analyze(
             continue
 
         valid_runs = [r for r in matrix.runs if r.run_id in responses]
-        effects = _compute_main_effects(valid_runs, responses, factor_names)
-        interactions = _compute_interaction_effects(valid_runs, responses, factor_names)
-        summary_stats = _compute_summary_stats(valid_runs, responses, factor_names)
+        effects = _compute_main_effects(valid_runs, responses, factor_names, cfg.factors)
+        interactions = _compute_interaction_effects(valid_runs, responses, factor_names, cfg.factors)
+        summary_stats = _compute_summary_stats(valid_runs, responses, factor_names, cfg.factors)
 
         # ANOVA table — split-plot designs need a two-error path. None for a
         # mixture: its components add to 1, so they are not separate factors
@@ -182,6 +208,7 @@ def analyze(
         ordinal_trends = _compute_ordinal_trends(
             valid_runs, responses, cfg.factors, factor_names,
             resp.name, ms_error, df_error,
+            whole_plot=_whole_plot_error(anova_table, cfg.factors) if anova_table else None,
         )
 
         # Knee-point detection
@@ -238,8 +265,14 @@ def analyze(
                 and anova_table.error_method != "lenth"):
             try:
                 from .power import achieved_power as _achieved_power
+                # The runs analysed, not the design's: with --partial (or a
+                # response missing in some runs) the others have no
+                # observation to count (DOE-034 F3).
                 achieved_power_result = _achieved_power(
-                    matrix=matrix,
+                    matrix=DesignMatrix(
+                        runs=valid_runs, factor_names=matrix.factor_names,
+                        operation=matrix.operation, metadata=matrix.metadata,
+                    ),
                     factors=cfg.factors,
                     residual_ms=anova_table.error_row.ms,
                     df_error=anova_table.error_row.df,
@@ -278,7 +311,8 @@ def analyze(
                 pareto_chart_paths[resp.name] = pareto_path
 
                 effects_path = os.path.join(processed_dir, f"main_effects_{safe}.png")
-                plot_main_effects(valid_runs, responses, factor_names, effects_path, ylabel=ylabel)
+                plot_main_effects(valid_runs, responses, factor_names, effects_path, ylabel=ylabel,
+                                  factors=cfg.factors)
                 effects_plot_paths[resp.name] = effects_path
 
                 # Normal/half-normal probability plots of effects
@@ -467,6 +501,7 @@ def _compute_main_effects(
     runs: list[ExperimentRun],
     responses: dict[int, float],
     factor_names: list[str],
+    factors: list[Factor] | None = None,
 ) -> list[EffectResult]:
     # Try to import scipy for confidence intervals
     try:
@@ -475,6 +510,7 @@ def _compute_main_effects(
     except ImportError:
         _has_scipy = False
 
+    by_name = _factor_lookup(factors)
     effects = []
     for factor_name in factor_names:
         level_responses: dict[str, list[float]] = {}
@@ -482,7 +518,7 @@ def _compute_main_effects(
             level = run.factor_values[factor_name]
             level_responses.setdefault(level, []).append(responses[run.run_id])
 
-        levels = sorted(level_responses.keys(), key=_numeric_sort_key)
+        levels = _level_order(level_responses, by_name.get(factor_name))
         if len(levels) == 2:
             low_mean = sum(level_responses[levels[0]]) / len(level_responses[levels[0]])
             high_mean = sum(level_responses[levels[1]]) / len(level_responses[levels[1]])
@@ -534,6 +570,7 @@ def _compute_interaction_effects(
     runs: list[ExperimentRun],
     responses: dict[int, float],
     factor_names: list[str],
+    factors: list[Factor] | None = None,
 ) -> list[InteractionEffect]:
     """Compute two-factor interaction effects for all pairs of 2-level factors."""
     from itertools import combinations
@@ -545,11 +582,12 @@ def _compute_interaction_effects(
             factor_levels.setdefault(fname, set()).add(run.factor_values[fname])
 
     two_level_factors = [f for f in factor_names if len(factor_levels[f]) == 2]
+    by_name = _factor_lookup(factors)
 
     interactions: list[InteractionEffect] = []
     for fa, fb in combinations(two_level_factors, 2):
-        levels_a = sorted(factor_levels[fa], key=_numeric_sort_key)
-        levels_b = sorted(factor_levels[fb], key=_numeric_sort_key)
+        levels_a = _level_order(factor_levels[fa], by_name.get(fa))
+        levels_b = _level_order(factor_levels[fb], by_name.get(fb))
 
         # Both high or both low (concordant) vs one high one low (discordant)
         concordant: list[float] = []
@@ -610,30 +648,50 @@ def _effect_errors_from_anova(
     design, from Lenth's PSE (which estimates ``2 * sigma / sqrt(n)``) on
     ``m / 3`` df.  With neither, the within-level estimate from
     ``_compute_main_effects`` stays.
+
+    A split-plot ANOVA has two error strata (Montgomery, *Design and
+    Analysis of Experiments*, split-plot chapter): the whole-plot factor's
+    effect is a contrast between whole plots, so its sigma is the
+    Whole-Plot Error's on that row's df; every other factor's effect is a
+    contrast within whole plots, so its sigma is the Subplot Error's
+    (DOE-034 F0).  A stratum with no error df keeps the within-level
+    estimate.
     """
     df: float
-    if anova.error_method == "split_plot":
-        return  # two error strata: no single sigma for every factor
+    default: tuple[float, float] | None = None
+    by_factor: dict[str, tuple[float, float]] = {}
     if anova.error_row and anova.error_row.df > 0 and anova.error_row.ms > 0:
-        sigma = math.sqrt(anova.error_row.ms)
-        df = anova.error_row.df
-    elif anova.lenth and anova.lenth.pse > 0 and anova.total_row:
-        sigma = anova.lenth.pse * math.sqrt(anova.total_row.df + 1) / 2.0
-        df = anova.lenth.df
-    else:
-        return
+        default = (math.sqrt(anova.error_row.ms), anova.error_row.df)
+    elif (anova.error_method != "split_plot" and anova.lenth
+          and anova.lenth.pse > 0 and anova.total_row):
+        default = (anova.lenth.pse * math.sqrt(anova.total_row.df + 1) / 2.0,
+                   anova.lenth.df)
+    if anova.error_method == "split_plot":
+        suffix = " (whole-plot)"
+        htc = next((r.source[:-len(suffix)] for r in anova.rows
+                    if r.source.endswith(suffix)), None)
+        wp = next((r for r in anova.rows if r.source == "Whole-Plot Error"), None)
+        if htc is not None:
+            if wp is not None and wp.df > 0 and wp.ms > 0:
+                by_factor[htc] = (math.sqrt(wp.ms), wp.df)
+            else:
+                by_factor[htc] = (0.0, 0.0)  # no whole-plot error: keep as is
     try:
         from scipy.stats import t as t_dist
-        t_crit: float | None = float(t_dist.ppf(0.975, df))
     except ImportError:
-        t_crit = None
+        t_dist = None
     for e in effects:
         levels = summary_stats.get(e.factor_name, {})
         if len(levels) != 2:
             continue
+        stratum = by_factor.get(e.factor_name, default)
+        if stratum is None or stratum[1] <= 0:
+            continue
+        sigma, df = stratum
         n_low, n_high = (int(v["n"]) for v in levels.values())
         e.std_error = sigma * math.sqrt(1.0 / n_low + 1.0 / n_high)
-        if t_crit is not None:
+        if t_dist is not None:
+            t_crit = float(t_dist.ppf(0.975, df))
             e.ci_low = e.main_effect - t_crit * e.std_error
             e.ci_high = e.main_effect + t_crit * e.std_error
 
@@ -642,7 +700,9 @@ def _compute_summary_stats(
     runs: list[ExperimentRun],
     responses: dict[int, float],
     factor_names: list[str],
+    factors: list[Factor] | None = None,
 ) -> dict[str, dict[str, dict[str, float | int]]]:
+    by_name = _factor_lookup(factors)
     stats: dict[str, dict[str, dict[str, float | int]]] = {}
     for factor_name in factor_names:
         level_responses: dict[str, list[float]] = {}
@@ -651,7 +711,8 @@ def _compute_summary_stats(
             level_responses.setdefault(level, []).append(responses[run.run_id])
 
         stats[factor_name] = {}
-        for level, vals in sorted(level_responses.items(), key=lambda item: _numeric_sort_key(item[0])):
+        for level in _level_order(level_responses, by_name.get(factor_name)):
+            vals = level_responses[level]
             n = len(vals)
             mean = sum(vals) / n
             variance = sum((v - mean) ** 2 for v in vals) / max(n - 1, 1)
@@ -760,6 +821,8 @@ def _compute_split_plot_anova(
     block_fit, htc_fit, wp_fit = fits[:3]
 
     ss_wp_error, df_wp_error = wp_fit.ss, wp_fit.df
+    if is_exact_fit(ss_wp_error, ss_total):
+        ss_wp_error = 0.0  # rounding, not whole-plot error (DOE-034 F5)
     ms_wp_error = ss_wp_error / df_wp_error if df_wp_error > 0 else 0.0
 
     rows: list[AnovaRow] = []
@@ -798,6 +861,8 @@ def _compute_split_plot_anova(
     # Subplot error: what the whole plots and the subplot terms leave.
     resid = y_dev - basis @ (basis.T @ y_dev)
     ss_sp_error = float(resid @ resid)
+    if is_exact_fit(ss_sp_error, ss_total):
+        ss_sp_error = 0.0
     df_sp_error = n - basis.shape[1]
     ms_sp_error = ss_sp_error / df_sp_error if df_sp_error > 0 else 0.0
 
@@ -903,6 +968,10 @@ def _compute_anova(
     # model terms), so nothing is clamped to hide an over-count.
     resid = y_dev - basis @ (basis.T @ y_dev)
     ss_error = float(resid @ resid)
+    if is_exact_fit(ss_error, ss_total):
+        # The model fits exactly: what is left is rounding, not error, and
+        # F ratios on it would be about 1e30 (DOE-034 F5).
+        ss_error = 0.0
 
     error_method = "pooled"
     lack_of_fit_row = None
@@ -920,6 +989,8 @@ def _compute_anova(
                 group_mean = sum(vals) / len(vals)
                 ss_pure_error += sum((v - group_mean) ** 2 for v in vals)
                 df_pure_error += len(vals) - 1
+        if is_exact_fit(ss_pure_error, ss_total):
+            ss_pure_error = 0.0
 
         # Every model column is a function of the run's settings (and
         # block), so the residual always contains the pure error: lack of
@@ -1178,8 +1249,16 @@ def _compute_ordinal_trends(
     response_name: str,
     ms_error: float = 0.0,
     df_error: int = 0,
+    whole_plot: tuple[str, float, int] | None = None,
 ) -> list[OrdinalTrendResult]:
-    """Compute linear and quadratic trend tests for ordinal factors with 3+ levels."""
+    """Compute linear and quadratic trend tests for ordinal factors with 3+ levels.
+
+    Each trend is tested against *ms_error* on *df_error*, except the
+    whole-plot factor of a split-plot design (*whole_plot*: its name and its
+    Whole-Plot Error's MS and df, ``_whole_plot_error``): its contrasts are
+    contrasts between whole plots, so they are tested against Whole-Plot
+    Error, as the ANOVA tests that factor (DOE-034 F1).
+    """
     try:
         from scipy.stats import f as f_dist
         _has_scipy = True
@@ -1200,7 +1279,7 @@ def _compute_ordinal_trends(
             level = run.factor_values[fname]
             level_responses.setdefault(level, []).append(responses[run.run_id])
 
-        levels = sorted(level_responses.keys(), key=_numeric_sort_key)
+        levels = _level_order(level_responses, factor)
         k = len(levels)
         if k < 3:
             continue
@@ -1251,12 +1330,15 @@ def _compute_ordinal_trends(
         linear_p = None
         quadratic_f = None
         quadratic_p = None
-        if ms_error > 0 and df_error > 0:
-            linear_f = linear_ss / ms_error
-            quadratic_f = quadratic_ss / ms_error
+        f_ms, f_df = ms_error, df_error
+        if whole_plot is not None and whole_plot[0] == fname:
+            f_ms, f_df = whole_plot[1], whole_plot[2]
+        if f_ms > 0 and f_df > 0:
+            linear_f = linear_ss / f_ms
+            quadratic_f = quadratic_ss / f_ms
             if _has_scipy:
-                linear_p = float(f_dist.sf(linear_f, 1, df_error))
-                quadratic_p = float(f_dist.sf(quadratic_f, 1, df_error))
+                linear_p = float(f_dist.sf(linear_f, 1, f_df))
+                quadratic_p = float(f_dist.sf(quadratic_f, 1, f_df))
 
         results.append(OrdinalTrendResult(
             factor_name=fname,
@@ -1388,9 +1470,11 @@ def plot_main_effects(
     factor_names: list[str],
     output_path: str,
     ylabel: str = "Mean Response",
+    factors: list[Factor] | None = None,
 ) -> None:
     import matplotlib.pyplot as plt
 
+    by_name = _factor_lookup(factors)
     n = len(factor_names)
     cols = min(3, n)
     rows = math.ceil(n / cols)
@@ -1405,7 +1489,7 @@ def plot_main_effects(
             level = run.factor_values[factor_name]
             level_responses.setdefault(level, []).append(responses[run.run_id])
 
-        levels = sorted(level_responses.keys(), key=_numeric_sort_key)
+        levels = _level_order(level_responses, by_name.get(factor_name))
         means = [sum(level_responses[lv]) / len(level_responses[lv]) for lv in levels]
 
         ax.plot(levels, means, "o-", color="steelblue", linewidth=2, markersize=6)
@@ -1791,9 +1875,84 @@ def export_csv(report: AnalysisReport, output_dir: str) -> list[str]:
             writer = csv.writer(f)
             writer.writerow(["factor", "level", "n", "mean", "std", "min", "max"])
             for factor, levels in analysis.summary_stats.items():
-                for level, s in sorted(levels.items(), key=lambda item: _numeric_sort_key(item[0])):
+                for level, s in levels.items():  # already lowest first (_level_order)
                     writer.writerow([factor, level, s["n"], s["mean"], s["std"], s["min"], s["max"]])
         created.append(stats_path)
+
+        def _blank(v: object) -> object:
+            return "" if v is None else v
+
+        # ANOVA table CSV: the rows as `doe analyze` prints them, in order
+        # (terms, lack of fit, pure error, error, total), and the aliased
+        # terms with blank figures (DOE-034 F7/F59).
+        anova = analysis.anova_table
+        if anova is not None:
+            anova_path = os.path.join(output_dir, f"anova_{safe}.csv")
+            with open(anova_path, "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["source", "df", "ss", "ms", "f_value", "p_value"])
+                rows = list(anova.rows)
+                rows += [r for r in (anova.lack_of_fit_row, anova.pure_error_row) if r]
+                if anova.error_row and anova.error_method != "replicates":
+                    rows.append(anova.error_row)
+                if anova.total_row:
+                    rows.append(anova.total_row)
+                for row in rows:
+                    writer.writerow([row.source, row.df, row.ss, row.ms,
+                                     _blank(row.f_value), _blank(row.p_value)])
+                for term in anova.aliased_terms:
+                    writer.writerow([f"{term} (aliased)", "", "", "", "", ""])
+            created.append(anova_path)
+
+            if anova.lenth is not None:
+                lenth = anova.lenth
+                lenth_path = os.path.join(output_dir, f"lenth_{safe}.csv")
+                with open(lenth_path, "w", newline="") as f:
+                    writer = csv.writer(f)
+                    writer.writerow(["term", "effect", "t_ratio", "p_value",
+                                     "active", "simultaneously_active"])
+                    writer.writerow(["__summary__", "", "", "", "", ""])
+                    for key, value in (("pse", lenth.pse), ("df", lenth.df),
+                                       ("n_effects", lenth.n_effects),
+                                       ("margin_of_error", lenth.margin_of_error),
+                                       ("simultaneous_margin", lenth.simultaneous_margin)):
+                        writer.writerow([key, _blank(value), "", "", "", ""])
+                    for le in lenth.effects:
+                        writer.writerow([le.term, le.effect, _blank(le.t_ratio),
+                                         _blank(le.p_value), le.active,
+                                         le.simultaneously_active])
+                created.append(lenth_path)
+
+        # Interaction effects CSV
+        if analysis.interactions:
+            ix_path = os.path.join(output_dir, f"interactions_{safe}.csv")
+            with open(ix_path, "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["factor_a", "factor_b", "interaction_effect", "pct_contribution"])
+                for ix in analysis.interactions:
+                    writer.writerow([ix.factor_a, ix.factor_b, ix.interaction_effect,
+                                     ix.pct_contribution])
+            created.append(ix_path)
+
+        # Ordinal trends CSV
+        if analysis.ordinal_trends:
+            ot_path = os.path.join(output_dir, f"ordinal_trends_{safe}.csv")
+            with open(ot_path, "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow([
+                    "factor", "linear_coefficient", "linear_ss", "linear_f", "linear_p",
+                    "quadratic_coefficient", "quadratic_ss", "quadratic_f", "quadratic_p",
+                    "r_squared_linear", "r_squared_quadratic",
+                ])
+                for t in analysis.ordinal_trends:
+                    writer.writerow([
+                        t.factor_name, t.linear_coefficient, t.linear_ss,
+                        _blank(t.linear_f_value), _blank(t.linear_p_value),
+                        t.quadratic_coefficient, t.quadratic_ss,
+                        _blank(t.quadratic_f_value), _blank(t.quadratic_p_value),
+                        t.r_squared_linear, t.r_squared_quadratic,
+                    ])
+            created.append(ot_path)
 
         # Model adequacy CSV (one row per response that has it)
         if analysis.model_adequacy:
