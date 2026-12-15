@@ -33,7 +33,7 @@ You are optimizing a batch chemical reactor. You can control three continuous pr
 - We have 3 continuous factors — the minimum for Box-Behnken
 - We want to avoid testing extreme corners (e.g., max temperature + max pressure + max catalyst simultaneously) for safety reasons
 - We want to fit a quadratic model to find the true optimum, not just compare high vs. low
-- Box-Behnken gives us 15 runs (vs. 18 for CCD), all within the safe operating region
+- Box-Behnken gives us 15 runs (vs. 22 for CCD), all within the safe operating region
 
 ## Running the Demo
 
@@ -86,11 +86,17 @@ doe analyze --config config.json
 
 Key findings from the analysis:
 
-**Yield:** Temperature and catalyst are the dominant factors (~42% and ~32% contribution). Pressure has a moderate effect (~27%).
+**Yield:** Temperature is the dominant factor (~50% contribution), followed by pressure (~27%) and catalyst (~23%).
 
-**Purity:** Catalyst concentration is the key driver (~44%), followed by pressure (~47%). Temperature has minimal impact (~9%).
+**Purity:** Catalyst concentration is the key driver (~56%). Temperature (~23%) and pressure (~21%) matter less.
 
-**Cost:** All three factors contribute roughly equally, with pressure and catalyst slightly ahead of temperature.
+**Cost:** Temperature leads (~51%), then pressure (~36%); catalyst has the smallest effect (~13%).
+
+These are the % contributions `doe analyze` prints for the results shipped in
+`results/`. They follow the simulator in `sim.sh`: each factor's effect is
+twice its linear coefficient there (yield 8, 5, 3; purity 3, 2, 6; cost 12,
+8, 4 for temperature, pressure and catalyst), so a fresh run gives similar
+figures.
 
 ### Step 5: Get optimization recommendations
 

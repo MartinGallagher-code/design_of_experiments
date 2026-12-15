@@ -49,9 +49,11 @@ If you don't already know the right design, ask:
 doe suggest --factors 4 --budget 30 --goal response_surface
 ```
 
-This prints a recommendation (operation, run count, replicates, blocks,
-adaptive strategy) plus a config snippet you can paste straight into
-`config.json`.
+This prints a recommendation (the operation and its run count, and, where
+they apply, `min_resolution`, `lhs_samples` and an adaptive strategy, with
+the reasons) plus a sketch of the `settings` section to merge into
+`config.json`. The sketch is not complete JSON: its `...` stands for the
+rest of your settings, such as `test_script` and `out_directory`.
 
 The run count is the number of runs `doe generate` builds for the snippet:
 the suggester builds each candidate design on placeholder factors and counts

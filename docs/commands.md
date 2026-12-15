@@ -122,7 +122,7 @@ have no results yet.
 | Command        | What it does |
 |----------------|--------------|
 | `doe analyze`  | Console summary + `report.html` (effects, ANOVA, interactions, model adequacy, stationary point, achieved power, cross-validation, alias structure). |
-| `doe report`   | Re-render the HTML report without the console summary. |
+| `doe report`   | Re-render the HTML report without the console summary. Takes `--no-rsm` and `--cv-folds K` as `doe analyze` does. |
 | `doe optimize` | Recommend the optimum factor settings (single or multi-response). |
 | `doe predict` | The fitted model's value at settings you name, or over a grid of two factors, each with a prediction or confidence interval; as a table or JSON. |
 | `doe power`    | Prospective power analysis from `--sigma` and `--delta` (or sigma estimated from the results: pure error when there are replicates, else the main-effects residual). The `Sigma` line says where sigma came from and with how many df; `df_error` is the error df of the design's main-effects F tests, which the power is for, whatever df sigma was estimated with. |
@@ -362,10 +362,18 @@ can tell whether it worked:
 
 Status 1 covers a config file that is missing, unreadable or not valid JSON;
 a config the design cannot be built from (Box-Behnken with fewer than three
-factors, an unknown operation, an unknown key under `--strict`); a file that would be overwritten without
-`--force` (`scaffold-config`, `scaffold-test`, `init`); an unknown template,
+factors, an unknown operation, an unknown key under `--strict`); a config
+whose factors are not those of the saved `design_matrix.json` (a factor
+renamed after `doe generate`: re-run it); a file that would be overwritten without
+`--force` (`scaffold-config`, `scaffold-test`, `init`); `init` given both
+`--template` and `--factors`; `generate --replicate-center` below 0; an unknown template,
 factor, response or run ID; `trend` with fewer than two sessions; `power` on a saturated design, with
-`--sigma` zero or negative, or with no usable sigma estimate; and
+`--sigma` zero or negative, `--alpha` not between 0 and 1, some results
+missing without `--partial` (the run IDs are named), or with no usable sigma estimate;
+`calibrate` with a `--params` name the simulator does not take (or missing
+one it needs), a name given twice, a bound that is not a finite number, a
+start value outside its bounds, or a fit that gives no finite residuals;
+`serve --port` outside 0-65535; and
 `analyze`, `optimize`, `report` or `next-batch` with no results yet, whose
 guidance on how to produce them goes to stderr too. `doe` with no command
 prints the help and exits 1.

@@ -10,7 +10,7 @@
 
 A Python CLI tool that automates the creation and analysis of experimental designs. It generates reproducible design matrices, creates executable runner scripts, and analyzes results using classical DOE techniques including ANOVA, response surface modeling, and multi-objective optimization.
 
-The project includes **220 worked use cases** spanning HPC, cloud infrastructure, networking, food science, agriculture, manufacturing, sports, and many more domains — each with a full configuration, simulated results, and analysis walkthrough. Browse them in [`doe/use_cases/`](https://github.com/MartinGallagher-code/design_of_experiments/tree/main/doe/use_cases).
+The project includes **220 worked use cases** spanning HPC, cloud infrastructure, networking, food science, agriculture, manufacturing, sports, and many more domains — each with a full configuration, a simulator (`sim.sh`) that produces results for it, and an analysis walkthrough; `01_reactor_optimization` also ships a set of simulated results. Browse them in [`doe/use_cases/`](https://github.com/MartinGallagher-code/design_of_experiments/tree/main/doe/use_cases).
 
 ## Installation
 
@@ -116,7 +116,6 @@ For the full step-by-step tour see **[docs/user_guide.md](https://github.com/Mar
 **Advanced**:
 - **[Adaptive strategies](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/docs/strategies.md)** — when to pick `refine` / `bayesian` / `multi_objective` etc.
 - **[Release process](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/docs/RELEASE.md)** — how to cut a release.
-- **[Project roadmap](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/ROADMAP.md)** — planned features and vision.
 
 ## Features
 
@@ -279,8 +278,8 @@ If omitted, defaults to a single response named `"response"`.
 | `latin_hypercube` | Space-filling design for continuous factors | Any factor types; continuous factors are interpolated |
 | `central_composite` | Response surface methodology (CCD) | Exactly 2 numeric levels per factor |
 | `box_behnken` | 3-level response surface design | At least 3 factors, exactly 2 numeric levels each |
-| `definitive_screening` | Modern 3-level screening design (Jones-Nachtsheim) built from a conference matrix: 2k+1 runs for an even k, 2k+3 for an odd k; main effects orthogonal to each other and to squares and 2FIs | At least 3 factors, exactly 2 numeric levels each |
-| `taguchi` | Orthogonal array design with S/N ratios | Any factor types |
+| `definitive_screening` | Modern 3-level screening design (Jones-Nachtsheim) built from a conference matrix: 2k+1 runs for an even k, 2k+3 for an odd k; main effects orthogonal to each other and to squares and 2FIs. A categorical factor has no middle, so it is kept at its two levels, and the centre run becomes two (one more run) | At least 3 factors, exactly 2 numeric levels each |
+| `taguchi` | Orthogonal array design, analysed like any other design (main effects, ANOVA); doe does not compute Taguchi signal-to-noise ratios | Any factor types |
 | `d_optimal` | Algorithmically optimized design (Fedorov exchange) | Any factor types; set `lhs_samples` for desired run count |
 | `mixture_simplex_lattice` | Simplex-lattice for mixture/formulation experiments | Components that sum to 1 |
 | `mixture_simplex_centroid` | Simplex-centroid for mixture/formulation experiments | Components that sum to 1 |
@@ -490,7 +489,11 @@ The `info` command displays design evaluation metrics:
 
 - **D-efficiency**: Measures information content; higher is better. Based on `det(X'X)`.
 - **A-efficiency**: Measures the average variance of the coefficients; higher is better. `100 p / (n trace((X'X)^-1))`, 100% for an orthogonal two-level design.
-- **G-efficiency**: Measures worst-case prediction variance; higher is better. Based on maximum leverage.
+- **G-efficiency**: Measures worst-case prediction variance; higher is better. `100 p / (n max h_ii)`, at most 100%; a design with fewer independent runs than parameters scores 0, as it does for D and A.
+
+These score the intercept-plus-linear model. A mixture design's components add to 1, which makes that model singular, so a mixture design is scored on the Scheffé model `doe analyze` fits for it (in proportions): D-efficiency relative to the D-optimal mixture design for that model (the vertices for the linear form, the {q, 2} simplex lattice for the quadratic one, Kiefer 1961), so the lattice scores 100%, and G-efficiency as above. A-efficiency is shown as n/a for a mixture design.
+
+For a fractional factorial, `doe info` writes the alias structure with the factor names (`temp = press*cat*dur`) and the defining relation as `I = temp*press*cat*dur`. When constraints remove runs, what is left is no longer a regular fraction: `doe info` and `doe analyze` then list the partial aliasing (the correlation between effects) of the runs left, give no resolution, and say when the runs are too few to estimate every main effect and two-factor interaction.
 
 ## Power Analysis
 

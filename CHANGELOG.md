@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.8.19] — 2026-12-15
+## [0.8.21] — 2026-12-15
 
 The mutation testing finished (shared_tools ticket DOE-040).
 
@@ -39,6 +39,113 @@ The mutation testing finished (shared_tools ticket DOE-040).
 - `docs/validation.md` and `docs/mutation-survivors.txt`: a fresh mutmut
   run of the eight modules, every survivor categorised after reading its
   diff, and what was not run recorded.
+
+## [0.8.20] — 2026-12-15
+
+Design generation and aliasing faults found by the adversarial review
+(shared_tools ticket DOE-034, design slice).
+
+### Fixed
+
+- F8: `replicate_center` on a mixture design added runs at the middle of
+  every component's range (A = B = C = 0.5, adding to 1.5), off the simplex.
+  A mixture design's centre point is now the overall centroid, every
+  component at proportion 1/q.
+- F9: a categorical factor with numeric labels got an invented middle
+  level (`cat=1.5`) in centre-point replicates and in a definitive
+  screening design. Centre points now hold a categorical factor at its
+  first level, as `doe augment` does; a definitive screening design keeps
+  it at its two levels (Jones and Nachtsheim 2013), with the centre run
+  split in two, one run more.
+- F10: after constraints removed runs from a fractional factorial,
+  `doe info` printed the alias map of the runs before the constraints, and
+  `doe analyze` called the runs left Resolution V with "main effects and
+  2FIs all estimable" from 12 runs of rank 12. Now both report the partial
+  aliasing of the runs left, give no resolution, and say when the runs
+  cannot estimate every main effect and two-factor interaction. Two
+  identical factor columns are now Resolution II, not "V or higher".
+- F11: a `fractional_factorial` whose `min_resolution` could not be met
+  short of a design over 100,000 runs (17 factors at Resolution 18)
+  skipped the run limit and built 131,072 runs. It is refused before it is
+  built, at once.
+- F12: `doe info` scored a mixture design on the intercept-plus-linear
+  model, singular when the components add to 1: D 0%, A 0%, G 95%. A
+  mixture design is now scored on the Scheffé model `doe analyze` fits,
+  D-efficiency relative to the D-optimal mixture design (the {q, 2}
+  lattice scores 100%), A-efficiency shown as n/a.
+- F13: a centre point put a factor with three or more numeric levels at
+  its first level (B = 0 for levels 0, 5, 10); it now goes to the middle of
+  the whole range, as `doe augment` centres it.
+- F14, F55: the fundamentals guide gave central composite run counts of
+  13/20/31 and star points beyond the factorial range, and Box-Behnken 46
+  runs at 5 factors, and 50 use cases promised star points beyond the
+  range. `central_composite` builds the face-centred CCD (alpha = 1, 8
+  centre points: 16/22/32/50 runs) and Box-Behnken has 3 centre points (43
+  at 5 factors); the docs now say so.
+- F15: `central_composite` with one factor ended in a pyDOE3 traceback;
+  it is now a config error, "requires at least 2 factors".
+- F16: the alias structure in `doe info` used letters a, b, c with no key
+  and printed the defining relation as a bare word; it now uses the factor
+  names (`temp = press*cat*dur`) and writes `I = temp*press*cat*dur`.
+- F38: G-efficiency of a rank-deficient design could pass 100% (300% for a
+  one-run design); it is now 0, as D and A are.
+
+## [0.8.19] — 2026-12-15
+
+CLI and documentation fixes from the adversarial review (shared_tools
+ticket DOE-034).
+
+### Fixed
+
+- F28: a `continuous` factor whose levels are not all numbers is an error
+  that names the factor. It used to load, and `doe optimize` then
+  recommended a coded value such as `A = -1.0000` for a factor whose
+  settings are words. An `ordinal` factor may still have ordered labels.
+- F29: a factor's `dtype` must be `""`, `"int"` or `"float"`, and its
+  `role` `subplot` or `whole_plot`; anything else is an error with the
+  nearest allowed value. `"dtype": "integer"` used to be taken as `float`
+  without a word, giving a jobs count of 16.5.
+- F31: when the config's factors are not those of the saved
+  `design_matrix.json` (a factor renamed after `doe generate`), every
+  command stops with one `Error:` line naming both lists. `sensitivity`,
+  `optimize`, `report`, `next-batch` and `predict` ended in a `KeyError`
+  traceback, and `analyze` mixed the old and new names in its tables.
+- F32: `doe calibrate` checks its `--params`: a name the simulator does not
+  take or a parameter it needs and is not given, a name given twice, a bound
+  that is not a finite number and a start value outside its bounds are each
+  an `Error:` line, and a fit with no finite residuals is a failure. Wrong
+  names ended in a traceback, and NaN bounds reported NaN with status 0.
+- F33: config warnings (unknown key, missing `test_script`, a name in both
+  `factors` and `fixed_factors`, a numeric list-form factor) go to stderr,
+  so `doe export-data > data.csv` and `doe export-worksheet` print clean CSV.
+- F35: `doe power --alpha` must be between 0 and 1; 1.5 printed `nan` and
+  `inf`, and 0 a power of 0, both with status 0.
+- F36: `doe power` with some result files missing names the missing runs
+  and suggests `--partial`, instead of saying no results are available.
+- F37: `doe serve --port` outside 0-65535 is an `Error:` line, not an
+  `OverflowError` traceback.
+- F39: `doe generate --replicate-center` below 0 is an error, as
+  `settings.replicate_center` is; `doe init` given both `--template` and
+  `--factors` is an error instead of dropping the template.
+- `doe report` takes `--no-rsm` and `--cv-folds`, which the report
+  `doe analyze` writes already followed.
+- F54: the README's Quick Start runs the `--parallel` runner with
+  `python3`; `bash` failed on its Python code.
+- F56: use case 01's README gives the % contributions `doe analyze` prints
+  for its shipped results (yield temperature ~50%, purity catalyst ~56%,
+  cost temperature ~51%); it said purity's pressure (~47%) "followed" the
+  key driver at ~44%, and that cost's factors were equal.
+- F58: the README no longer says the `taguchi` operation gives S/N ratios,
+  and use case 302's README no longer says doe does an S/N analysis: doe
+  analyses a Taguchi array with main effects and ANOVA.
+- F60: `docs/doe_fundamentals.md` says the Pareto threshold can be changed
+  only from Python (`doe.analysis.analyze(pareto_threshold=...)`).
+- F61: `docs/user_guide.md` describes what `doe suggest` prints, and says
+  its settings sketch is not complete JSON.
+- F62: the README's link to a `ROADMAP.md` that never existed is gone, and
+  the README and `docs/index.md` say each use case ships a simulator, not
+  simulated results (only use case 01 does).
+
 ## [0.8.18] — 2026-12-15
 
 The optimisation, response-surface and adaptive findings of the

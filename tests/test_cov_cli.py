@@ -575,7 +575,7 @@ def test_worksheet_markdown_fixed_factors(tmp_path, monkeypatch, capsys):
 def test_sensitivity_nonnumeric_and_equal_levels(tmp_path, monkeypatch, capsys):
     out_dir = str(tmp_path / "results")
     factors = [
-        {"name": "A", "type": "continuous", "levels": ["x", "y"]},   # non-numeric
+        {"name": "A", "type": "ordinal", "levels": ["x", "y"]},      # non-numeric
         {"name": "B", "type": "continuous", "levels": ["5", "5"]},   # low == high
         {"name": "C", "type": "continuous", "levels": ["1", "9"]},   # usable
     ]

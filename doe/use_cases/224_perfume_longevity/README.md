@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are formulating an oriental eau de parfum and want to maximize both scent longevity (hours of detectable wear) and sillage (projection distance) by adjusting ethanol concentration, fixative percentage, and number of spray applications. Higher alcohol accelerates initial projection but shortens longevity as top notes flash off, while more fixative extends wear but can muffle the scent trail. A central composite design maps these curved fragrance dynamics and its axial points help you explore formulations slightly beyond your initial alcohol and fixative ranges to find the sweet spot.
+You are formulating an oriental eau de parfum and want to maximize both scent longevity (hours of detectable wear) and sillage (projection distance) by adjusting ethanol concentration, fixative percentage, and number of spray applications. Higher alcohol accelerates initial projection but shortens longevity as top notes flash off, while more fixative extends wear but can muffle the scent trail. A central composite design maps these curved fragrance dynamics and its axial points help you explore formulations out to the edges of your initial alcohol and fixative ranges to find the sweet spot.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are formulating an oriental eau de parfum and want to maximize both scent lo
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

@@ -6,7 +6,8 @@ beginning with `_` are ignored and reserved for inline documentation
 alternatives).
 
 Any other key not listed here is reported when the config loads, with the
-nearest known key, and then ignored:
+nearest known key, and then ignored. Like every config warning, it goes to
+stderr, so `doe export-data > data.csv` stays a clean CSV:
 
 ```
 Warning: unknown key 'operaton' in settings (did you mean 'operation'?); it is ignored.
@@ -79,7 +80,9 @@ low < medium < high) and the two-level effect (second level minus first).
 Number levels always go in numeric order. It may be left out only
 when the levels are not all numbers, and the factor is then `categorical`:
 a factor with numeric levels and no `type` is an error, because it used to
-be taken as categorical without a word. `central_composite` and
+be taken as categorical without a word. A `continuous` factor's levels must
+all be numbers (an error names the factor otherwise); an `ordinal` factor's
+may be ordered labels such as `["fine", "medium", "coarse"]`. `central_composite` and
 `box_behnken` refuse a categorical factor, since their centre and star
 points lie between levels. The short form is always categorical, and one
 with numeric levels draws a warning.
@@ -91,7 +94,10 @@ A factor's or response's `description` is shown by `doe info` (and
 
 A factor that counts things (threads, queue depth, jobs) must be given
 whole numbers: a tool handed `--numjobs=4.5` refuses it or truncates it.
-doe decides once, for every factor, whether it is whole-number:
+doe decides once, for every factor, whether it is whole-number. `dtype` must
+be `""`, `"int"` or `"float"` (case is ignored), and `role` `subplot` or
+`whole_plot`; any other value, such as `"integer"` or `"wholeplot"`, is an
+error that names the factor and the values allowed.
 
 - `"dtype": "int"`: whole-number.
 - `"dtype": "float"`: continuous, whatever its levels.
@@ -204,7 +210,7 @@ Banned: attribute access, function calls, imports.
 |-----------------------|--------|--------------------|-------|
 | `operation`           | string | `full_factorial`   | One of: `full_factorial`, `plackett_burman`, `latin_hypercube`, `central_composite`, `fractional_factorial`, `box_behnken`, `definitive_screening`, `taguchi`, `d_optimal`, `mixture_simplex_lattice`, `mixture_simplex_centroid`, `linear_sweep`, `log_sweep`, `split_plot`. |
 | `block_count`         | int    | `1`                | Replicate the design across this many blocks. |
-| `replicate_center`    | int    | `0`                | Append N centre-point runs per block (numeric factors only). |
+| `replicate_center`    | int    | `0`                | Append N centre-point runs per block. A continuous or ordinal factor with numeric levels goes to the midpoint of its whole range (5 for levels 0, 5, 10), as `doe augment` centres it; a categorical factor has no middle, even with numeric labels, and stays at its first level. In a mixture design a centre point is the overall centroid (each of q components at proportion 1/q), so it lies on the simplex. No runs are added when no factor has a numeric range. |
 | `min_resolution`      | int    | `0` (auto)         | Fractional factorial: bump run count until at least this resolution. At any run count the fraction is the minimum-aberration design. |
 | `whole_plot_replicates` | int  | `1`                | Split-plot: replicates of each whole-plot (HTC) level. |
 | `lhs_samples`         | int    | `0` (auto)         | Latin hypercube: explicit sample count. |

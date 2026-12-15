@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are firing ceramic pieces in an electric kiln and need to achieve smooth glaze surfaces with accurate color reproduction across different clay bodies, glaze thicknesses, peak temperatures, soak times, and cooling schedules. These five factors have mixed levels (some at 2, some at 3) and kiln firing results are sensitive to uncontrollable batch-to-batch variation in atmosphere and element aging. A Taguchi orthogonal array is the right approach because it handles the mixed-level structure efficiently and its signal-to-noise analysis identifies settings that produce robust glaze quality despite kiln variability.
+You are firing ceramic pieces in an electric kiln and need to achieve smooth glaze surfaces with accurate color reproduction across different clay bodies, glaze thicknesses, peak temperatures, soak times, and cooling schedules. These five factors have mixed levels (some at 2, some at 3) and kiln firing results are sensitive to uncontrollable batch-to-batch variation in atmosphere and element aging. A Taguchi orthogonal array is the right approach because it handles the mixed-level structure efficiently. (doe analyses it with main effects and ANOVA; it does not compute Taguchi signal-to-noise ratios, so a robustness study would compute those from the exported data, `doe export-data`.)
 
 **This use case demonstrates:**
 - Taguchi design
@@ -32,7 +32,7 @@ You are firing ceramic pieces in an electric kiln and need to achieve smooth gla
 
 - Uses orthogonal arrays to study many factors with minimal experiments
 - Focuses on making the process robust to noise (uncontrollable variation)
-- Signal-to-noise ratio analysis identifies factor settings that minimize variability
+- Handles mixed 2- and 3-level factors in one balanced array
 - We have 5 factors in this experiment
 
 ## Running the Demo

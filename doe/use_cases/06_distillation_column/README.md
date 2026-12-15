@@ -5,9 +5,9 @@
 You are optimizing a distillation column for maximum separation efficiency at minimum energy cost. You suspect the response surface is curved (quadratic), so you need a design with star points and center points to fit a second-order model. Central Composite Design (CCD) is the classic choice.
 
 **This use case demonstrates:**
-- Central Composite Design (CCD with circumscribed star points)
+- Central Composite Design (CCD with face-centred star points)
 - All continuous factors with numeric levels
-- Star points that extend beyond the [low, high] factor range
+- Star points on the faces of the [low, high] factor range
 - `--response` flag to optimize a single response
 - Full pipeline: info → generate → run → analyze → optimize → report
 - RSM quadratic model potential
@@ -32,10 +32,9 @@ You are optimizing a distillation column for maximum separation efficiency at mi
 ## Why Central Composite Design?
 
 - 3 continuous factors → CCD gives factorial (2³=8) + star (2×3=6) + center (8) = 22 runs
-- Star points at ±α extend beyond the factorial cube, probing curvature
+- Star points at ±α with α = 1 sit on the faces of the factorial cube, probing curvature
 - Center replicates estimate pure error for lack-of-fit testing
 - CCD supports fitting full quadratic models (linear + interaction + squared terms)
-- Orthogonal alpha ensures balanced estimation of all model terms
 - Unlike Box-Behnken, CCD *does* test corner points (factorial portion)
 
 ## Running the Demo
@@ -60,7 +59,7 @@ Factors   : reflux_ratio, feed_rate, column_pressure
 ...
 ```
 
-Notice the star points in the design matrix — some runs have factor values *outside* the [low, high] range (e.g., reflux_ratio below 1.5 or above 4.5). This is the CCD's circumscribed design: the factorial cube is inscribed within the star points.
+Notice the star points in the design matrix: one factor at its low or high level and the others at the midpoint. `central_composite` builds the face-centred CCD (α = 1), so every run stays inside the [low, high] range; to put star points outside it (a circumscribed, rotatable CCD), run the factorial first and add them with `doe augment --type star_points`.
 
 ### Step 2: Generate the runner script
 
@@ -127,7 +126,7 @@ Use the exported CSV data to fit a full quadratic RSM model in R or Python (stat
 
 The design matrix reveals three types of runs:
 1. **Factorial points** (8 runs): All combinations of [low, high] — the corners of the cube
-2. **Star points** (6 runs): One factor at ±α while others at center — probes curvature along each axis
+2. **Star points** (6 runs): One factor at its low or high level (±α, α = 1) while others at center — probes curvature along each axis
 3. **Center points** (8 runs): All factors at midpoint — estimates pure error
 
 ### Quadratic Effects
@@ -151,9 +150,9 @@ The underlying model has squared terms (e.g., reflux_ratio²), which create a cu
 
 | Feature | Value |
 |---------|-------|
-| Design type | `central_composite` (circumscribed, orthogonal alpha) |
+| Design type | `central_composite` (face-centred, α = 1) |
 | Factor types | `continuous` (all 3) |
-| Star points | Yes (extends beyond [low, high] range) |
+| Star points | Yes (on the faces of the [low, high] range) |
 | Center points | Yes (8 center replicates) |
 | `--response` | Single-response optimization |
 | Arg style | `double-dash` |

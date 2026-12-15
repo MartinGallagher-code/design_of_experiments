@@ -245,7 +245,7 @@ This section explains each design type in plain language, when to use it, what i
 | Fractional Factorial | Screening with some interaction info | 4–7 | 4–8 | Some (aliased) | No |
 | Plackett-Burman | Fast screening of many factors | 5–20+ | 8–12 | No | No |
 | Latin Hypercube | Exploration, simulation | Any | You choose | No | No |
-| Central Composite (CCD) | Finding the optimum | 2–5 | 20 | Yes | Yes |
+| Central Composite (CCD) | Finding the optimum | 2–5 | 22 | Yes | Yes |
 | Box-Behnken | Finding the optimum safely | 3–5 | 15 | Yes | Yes |
 
 ### Full Factorial
@@ -413,42 +413,39 @@ PB designs always use a multiple of 4 runs. You can screen up to N-1 factors in 
 **What it looks like** (2 factors):
 
 ```
-                    ★ star point (above)
-                    │
-         ●──────────┼──────────●
+         ●──────────★──────────●
          │          │          │
-         │    factorial       │
-★ ───────┼──── ◆ center ─────┼───── ★  star points
+         │    factorial        │
+         ★───── ◆ center ──────★   star points on the faces
          │          │          │
-         │   (corners of     │
-         ●──── the square) ──●
-                    │
-                    ★ star point (below)
+         │   (corners of       │
+         ●──── the square) ────●
+                    ★
 
 ● = factorial points (corners)
-★ = star/axial points (along axes, beyond corners)
+★ = star/axial points (along each axis, on the faces of the square)
 ◆ = center point (middle)
 ```
 
-The star points extend beyond the factorial range by a distance α (alpha). This is what allows the design to fit squared terms and detect curvature.
+In general a CCD's star points sit a distance α (alpha) from the center along each axis. A rotatable CCD puts them beyond the factorial range (α > 1). **`operation: central_composite` builds the face-centred CCD (α = 1):** every star point sits on a face of the cube, so every run stays inside your low–high range and each factor is tested at just three levels (low, middle, high). That is what lets the design fit squared terms and detect curvature. A face-centred CCD is not rotatable, and it estimates the squared terms less precisely than one with α > 1. To put star points beyond the range, build the factorial first and add them with `doe augment --type star_points` (its `--alpha` defaults to the rotatable distance).
 
-**Run counts:**
+**Run counts** (what `central_composite` builds: 2^k factorial + 2k star + 8 center points):
 
 | Factors | Factorial | Star | Center | Total |
 |:---:|:---:|:---:|:---:|:---:|
-| 2 | 4 | 4 | 5 | 13 |
-| 3 | 8 | 6 | 6 | 20 |
-| 4 | 16 | 8 | 7 | 31 |
+| 2 | 4 | 4 | 8 | 16 |
+| 3 | 8 | 6 | 8 | 22 |
+| 4 | 16 | 8 | 8 | 32 |
 | 5 | 32 | 10 | 8 | 50 |
 
 **Strengths:**
 - Fits a full quadratic model (linear + interaction + curvature)
-- Can find the true optimum within (or beyond) the design space
+- Can find the true optimum within the design space
 - Can be built sequentially — if you already ran a 2^k factorial, you just add star and center points
 
 **Weaknesses:**
 - Requires numeric factor levels (can't use categorical factors)
-- Star points go outside the factorial range — may be physically infeasible (e.g., temperature below freezing or pressure above equipment limits). `doe augment --type star_points` refuses a star point below 0 for a factor whose levels are all positive (below 1 for a whole-number one) unless you pass `--alpha face` or `--out-of-range clamp`
+- With α > 1 (`doe augment --type star_points`), star points go outside the factorial range — may be physically infeasible (e.g., temperature below freezing or pressure above equipment limits). `doe augment --type star_points` refuses a star point below 0 for a factor whose levels are all positive (below 1 for a whole-number one) unless you pass `--alpha face` or `--out-of-range clamp`
 - More runs than Box-Behnken for 3–4 factors
 
 **Tool usage:**
@@ -496,9 +493,9 @@ Each "edge midpoint" run has two factors at extreme levels and the third at cent
 
 | Factors | Edge Runs | Center | Total | vs CCD |
 |:---:|:---:|:---:|:---:|:---:|
-| 3 | 12 | 3 | 15 | 20 for CCD |
-| 4 | 24 | 3 | 27 | 31 for CCD |
-| 5 | 40 | 6 | 46 | 50 for CCD |
+| 3 | 12 | 3 | 15 | 22 for CCD |
+| 4 | 24 | 3 | 27 | 32 for CCD |
+| 5 | 40 | 3 | 43 | 50 for CCD |
 
 **Strengths:**
 - Avoids extreme corners — all points are within the "safe" region
@@ -666,7 +663,7 @@ Effect:    ████████████ ██████    ███�
 
 **The 80% rule:** Factors whose cumulative contribution reaches 80% are the "vital few" — focus your attention on these. The rest can usually be fixed at convenient values.
 
-> **The Pareto threshold is configurable** in this tool. If 80% is too aggressive for your application, adjust it.
+> **The Pareto threshold is 80%** on the command line and in reports. It can be changed only from Python, with the `pareto_threshold` argument of `doe.analysis.analyze()`; there is no CLI flag or config key for it.
 
 ### Interaction Effects
 
@@ -960,7 +957,7 @@ You suspect 6 MySQL parameters affect OLTP throughput. Instead of manually tunin
 
 8 runs × 2 blocks = 16 runs. The Pareto chart shows that `buffer_pool_size` and `innodb_io_capacity` account for 73% of the throughput variation. The other 4 parameters are noise. You just saved yourself days of manual tuning.
 
-Follow up with a CCD on the 2 important parameters (13 runs) to find the exact optimum.
+Follow up with a CCD on the 2 important parameters (16 runs) to find the exact optimum.
 
 **Microservice configuration:**
 

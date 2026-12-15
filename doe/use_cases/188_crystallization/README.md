@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are growing copper sulfate crystals from aqueous solution and want to maximize crystal size and purity by tuning cooling rate, initial supersaturation ratio, and seed crystal size. Crystal growth is highly nonlinear -- rapid cooling promotes nucleation of many small crystals, while high supersaturation with small seeds can cause inclusions that reduce purity. A central composite design captures these curved relationships and its axial star points let you explore cooling rates and supersaturation levels slightly beyond the initial experimental range.
+You are growing copper sulfate crystals from aqueous solution and want to maximize crystal size and purity by tuning cooling rate, initial supersaturation ratio, and seed crystal size. Crystal growth is highly nonlinear -- rapid cooling promotes nucleation of many small crystals, while high supersaturation with small seeds can cause inclusions that reduce purity. A central composite design captures these curved relationships and its axial star points let you explore cooling rates and supersaturation levels out to the edges of the initial experimental range.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are growing copper sulfate crystals from aqueous solution and want to maximi
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

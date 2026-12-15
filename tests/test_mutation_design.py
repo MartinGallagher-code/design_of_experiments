@@ -266,8 +266,9 @@ class TestCentreReplicates:
         out = _add_center_point_replicates(runs, f, 2, 2)
         new = out[4:]
         assert [(r.run_id, r.block_id) for r in new] == [(5, 1), (6, 1), (7, 2), (8, 2)]
-        # The numeric pair's middle; the first level of anything else.
-        assert all(r.factor_values == {"A": "5", "C": "a", "T": "1"} for r in new)
+        # The middle of each numeric factor's whole range (T's 1..3 gives
+        # 2, DOE-034 F13); a categorical factor keeps its first level.
+        assert all(r.factor_values == {"A": "5", "C": "a", "T": "2"} for r in new)
 
     def test_ids_start_at_one_on_an_empty_design(self):
         out = _add_center_point_replicates([], [_cont("A")], 2, 1)

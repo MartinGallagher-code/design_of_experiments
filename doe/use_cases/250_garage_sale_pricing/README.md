@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are running a 6-hour garage sale with 200 items and want to maximize total revenue while minimizing the percentage of unsold items by adjusting starting price (as a fraction of retail), hourly discount rate, and number of directional signs posted in the neighborhood. Revenue responds nonlinearly to pricing -- too high deters early buyers, too low leaves money on the table, and aggressive hourly discounts cannibalize late-sale revenue. A central composite design models these curved pricing dynamics and its axial points help you explore pricing strategies slightly beyond your initial planned range.
+You are running a 6-hour garage sale with 200 items and want to maximize total revenue while minimizing the percentage of unsold items by adjusting starting price (as a fraction of retail), hourly discount rate, and number of directional signs posted in the neighborhood. Revenue responds nonlinearly to pricing -- too high deters early buyers, too low leaves money on the table, and aggressive hourly discounts cannibalize late-sale revenue. A central composite design models these curved pricing dynamics and its axial points help you explore pricing strategies out to the edges of your initial planned range.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are running a 6-hour garage sale with 200 items and want to maximize total r
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 

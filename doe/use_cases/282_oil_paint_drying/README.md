@@ -2,7 +2,7 @@
 
 ## Scenario
 
-You are formulating a drying medium for oil painting with titanium white on linen canvas, aiming to maximize surface gloss after curing while minimizing yellowing (Delta-E color shift) over six months. Linseed oil percentage, alkyd medium concentration, and paint layer thickness interact nonlinearly -- more linseed oil boosts gloss but accelerates yellowing, while thicker layers take longer to cure and may wrinkle. A central composite design captures these curved trade-offs with axial points to explore conditions beyond the initial formulation range.
+You are formulating a drying medium for oil painting with titanium white on linen canvas, aiming to maximize surface gloss after curing while minimizing yellowing (Delta-E color shift) over six months. Linseed oil percentage, alkyd medium concentration, and paint layer thickness interact nonlinearly -- more linseed oil boosts gloss but accelerates yellowing, while thicker layers take longer to cure and may wrinkle. A central composite design captures these curved trade-offs with axial points to explore conditions out to the edges of the initial formulation range.
 
 **This use case demonstrates:**
 - Central Composite design
@@ -30,7 +30,7 @@ You are formulating a drying medium for oil painting with titanium white on line
 ## Why Central Composite?
 
 - An RSM design that adds axial (star) points to a factorial core for fitting quadratic models
-- Provides excellent predictions across the full factor space including beyond the original ranges
+- Provides predictions across the whole factor space; its face-centred star points stay inside the original ranges
 - Can be executed in blocks, separating the factorial, axial, and center-point portions
 - We have 3 factors in this experiment
 
