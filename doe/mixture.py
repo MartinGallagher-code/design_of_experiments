@@ -55,6 +55,10 @@ class ScheffeModel:
     residual_ms: float
     terms: list[ScheffeTerm] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # The terms the runs cannot estimate (a component no run contains, a
+    # pair never blended): their coefficients are the least-squares fit's
+    # arbitrary minimum-norm choice, not estimates (DOE-034 F25).
+    not_estimable: list[str] = field(default_factory=list)
 
 
 def fit_scheffe(
@@ -107,8 +111,26 @@ def fit_scheffe(
         beta, *_ = np.linalg.lstsq(rows, y, rcond=None)
     except np.linalg.LinAlgError:
         return None
+    labels = scheffe_labels(component_names, model_form)
+    # A coefficient is estimable when its unit vector lies in the row space
+    # of the design matrix (Searle, Linear Models): the projection onto that
+    # space, pinv(X) X (the least-squares solution of X B = X), leaves it
+    # unchanged, so its diagonal entry is 1.
+    # A term that is not (no run contains the component) gets the fit's
+    # minimum-norm value (0 for a component no run contains), which the
+    # model's notes say is not an estimate.
+    projection = np.linalg.lstsq(rows, rows, rcond=None)[0]
+    estimable = np.abs(np.diag(projection) - 1.0) < 1e-8
+    not_estimable = [label for label, ok in zip(labels, estimable) if not ok]
     n = len(valid)
-    p = rows.shape[1]
+    # The parameters the runs estimate: the rank of the design matrix.
+    p = int(np.linalg.matrix_rank(rows))
+    est_notes = [
+        f"{', '.join(not_estimable)}: not estimable, because the runs do not "
+        "vary it on its own (a component no run contains, or a pair no run "
+        "blends); the coefficient shown is not an estimate, and the model "
+        "cannot predict blends that depend on it."
+    ] if not_estimable else []
     if n <= p:
         return ScheffeModel(
             response_name=response_name,
@@ -119,11 +141,12 @@ def fit_scheffe(
             adj_r_squared=float("nan"),
             residual_ms=float("nan"),
             terms=[ScheffeTerm(label=label, coefficient=float(b))
-                   for label, b in zip(scheffe_labels(component_names, model_form), beta)],
+                   for label, b in zip(labels, beta)],
             notes=[
                 f"Saturated fit (n={n} <= p={p}); coefficients reported "
                 "without t-tests."
-            ],
+            ] + est_notes,
+            not_estimable=not_estimable,
         )
 
     y_pred = rows @ beta
@@ -140,18 +163,16 @@ def fit_scheffe(
         cov = mse * np.linalg.pinv(rows.T @ rows)
         se = np.sqrt(np.maximum(np.diag(cov), 0.0))
     except np.linalg.LinAlgError:
-        se = np.full(p, np.nan)
+        se = np.full(rows.shape[1], np.nan)
 
     try:
         from scipy.stats import t as _t
     except Exception:
         _t = None
 
-    labels = scheffe_labels(component_names, model_form)
-
     terms: list[ScheffeTerm] = []
     for i, label in enumerate(labels):
-        s = float(se[i]) if np.isfinite(se[i]) else None
+        s = float(se[i]) if np.isfinite(se[i]) and estimable[i] else None
         t_val = (float(beta[i] / s) if s and s > 0 else None)
         p_val = None
         if _t is not None and t_val is not None and df_error > 0:
@@ -174,6 +195,8 @@ def fit_scheffe(
         adj_r_squared=adj_r2,
         residual_ms=mse,
         terms=terms,
+        notes=est_notes,
+        not_estimable=not_estimable,
     )
 
 

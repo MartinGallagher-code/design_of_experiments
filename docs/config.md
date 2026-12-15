@@ -159,8 +159,8 @@ known key and is read as `fixed_factors`, but only when there is no
   "name":        "yield",
   "optimize":    "maximize",   // maximize | minimize
   "unit":        "%",
-  "weight":      1.0,           // for multi-objective desirability
-  "bounds":      [0, 100],      // optional [low, high]
+  "weight":      1.0,           // for multi-objective desirability; above 0
+  "bounds":      [0, 100],      // optional [low, high], low below high
   "description": "Mol % converted"
 }
 ```

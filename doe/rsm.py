@@ -1400,19 +1400,12 @@ def characterize_stationary_point(
         return None
 
     b = np.array([coefs.get(fname, 0.0) for fname in factor_names], dtype=float)
+    y0 = coefs.get("intercept", 0.0)
 
-    # Solve H x* = -b. Use pseudo-inverse so a flat / ridge direction
-    # produces the minimum-norm stationary point along the well-defined axes.
     try:
-        x_star = -np.linalg.pinv(H) @ b
+        eigvals, eigvecs = np.linalg.eigh(H)  # symmetric: real, sorted ascending
     except np.linalg.LinAlgError:
         return None
-
-    # Predicted value at x*: y0 + b·x* + 0.5 x*ᵀ H x*
-    y0 = coefs.get("intercept", 0.0)
-    y_star = float(y0 + b @ x_star + 0.5 * x_star @ H @ x_star)
-
-    eigvals, eigvecs = np.linalg.eigh(H)  # H is symmetric, eigvals real & sorted ascending
     eigvals = np.real(eigvals)
 
     max_abs = float(np.max(np.abs(eigvals))) if eigvals.size else 0.0
@@ -1421,7 +1414,7 @@ def characterize_stationary_point(
             nature="flat",
             coded_location={f: 0.0 for f in factor_names},
             natural_location=_decode_settings({f: 0.0 for f in factor_names}, factor_names, factors),
-            predicted_value=y_star,
+            predicted_value=float(y0),
             eigenvalues=[0.0] * n,
             eigenvectors=eigvecs.tolist(),
             factor_order=list(factor_names),
@@ -1435,18 +1428,59 @@ def characterize_stationary_point(
     pos = (eigvals > 0) & ~near_zero
     neg = (eigvals < 0) & ~near_zero
 
+    # Solve H x* = -b in the eigenbasis over the well-defined axes only: a
+    # near-zero eigenvalue is left out, so the point is the minimum-norm
+    # stationary point along the other axes (the point of the ridge nearest
+    # the centre). Inverting an eigenvalue that is zero to rounding sent the
+    # point 1e13 coded units away (DOE-034 F21).
+    slopes = eigvecs.T @ b                  # the gradient along each axis
+    along = np.zeros(n)
+    along[~near_zero] = -slopes[~near_zero] / eigvals[~near_zero]
+    x_star = eigvecs @ along
+
+    # Along a near-zero axis the stationary point is where the slope is
+    # spent: at the axis' own -slope/eigenvalue when that eigenvalue is not
+    # zero to rounding, nowhere when it is and the slope is not. Myers,
+    # Montgomery and Anderson-Cook tell a stationary ridge (that point in
+    # the design region) from a rising ridge (it far outside: the response
+    # keeps rising, or falling, along the ridge) by where that point lies.
+    scale = max(max_abs, float(np.max(np.abs(b))))
+    full = along.copy()
+    finite = True
+    for i in np.flatnonzero(near_zero):
+        if abs(slopes[i]) <= 1e-9 * scale:
+            continue
+        if abs(eigvals[i]) <= 1e-9 * max_abs:
+            finite = False
+            break
+        full[i] = -slopes[i] / eigvals[i]
+    x_full = eigvecs @ full
+    full_inside = finite and bool(np.all(np.abs(x_full) <= 1.0 + 1e-9))
+
     ridge_direction = None
+    remote = False
     if near_zero.any():
         # Pick the eigenvector with the smallest |λ| as the ridge axis.
         idx = int(np.argmin(np.abs(eigvals)))
         ridge_vec = eigvecs[:, idx]
         ridge_direction = {fname: float(ridge_vec[i]) for i, fname in enumerate(factor_names)}
-        if pos.any() and not neg.any():
-            nature = "ridge"  # min along well-defined axes, indeterminate elsewhere
-        elif neg.any() and not pos.any():
-            nature = "rising_ridge"
-        else:
+        if pos.any() == neg.any():
             nature = "saddle"
+        elif full_inside:
+            nature = "stationary_ridge"
+            notes.append(
+                "The surface is nearly flat along the ridge axis: the "
+                f"{'maximum' if neg.any() else 'minimum'} is a ridge of settings "
+                "that give about the same response, not a single point.")
+        else:
+            remote = True
+            nature = "rising_ridge" if neg.any() else "falling_ridge"
+            notes.append(
+                f"The response keeps {'rising' if neg.any() else 'falling'} along "
+                "the ridge axis, with no stationary point in the design region; "
+                "the location is the point of the ridge nearest the design centre.")
+        if finite and not remote:
+            x_star = x_full
     else:
         if pos.all():
             nature = "minimum"
@@ -1455,8 +1489,10 @@ def characterize_stationary_point(
         else:
             nature = "saddle"
 
+    # Predicted value at x*: y0 + b·x* + 0.5 x*ᵀ H x*
+    y_star = float(y0 + b @ x_star + 0.5 * x_star @ H @ x_star)
     coded_location = {fname: float(x_star[i]) for i, fname in enumerate(factor_names)}
-    inside = bool(np.all(np.abs(x_star) <= 1.0 + 1e-9))
+    inside = not remote and bool(np.all(np.abs(x_star) <= 1.0 + 1e-9))
 
     return StationaryPoint(
         nature=nature,
@@ -1514,9 +1550,14 @@ def steepest_ascent(
     The gradient in coded space is the vector of linear coefficients.
     Returns a list of dicts, each with factor settings at that step. The
     path is meant to leave the design region, so a whole-number factor's
-    setting is rounded but not clamped to its levels. A factor with more
-    than two levels coded by its levels has no gradient: it is held at the
-    level whose effect is best in *direction*, on every step.
+    setting is rounded but not clamped to its levels. A factor coded by its
+    levels (categorical, with two levels or more) has no gradient: it is
+    held at the level whose effect is best in *direction*, on every step
+    from step 0, and its effect is added once and left out of the gradient's
+    normalisation (a path of steepest ascent exists only over continuous
+    factors). Each step's predicted value is the model's at the settings
+    printed: a whole-number factor's rounded setting, not the unrounded
+    point (DOE-034 F20, F22).
     """
     coefs = model.coefficients
     factor_map = {f.name: f for f in factors}
@@ -1526,7 +1567,7 @@ def steepest_ascent(
     held_effect = 0.0
     for fname in factor_names:
         factor = factor_map[fname]
-        if _is_indicator_coded(factor):
+        if not _is_numeric_coded(factor):
             effects = {
                 lv: sum(float(coefs.get(c, 0.0)) * v for c, v in
                         zip(_factor_columns(factor), _encode_columns(lv, factor)))
@@ -1536,7 +1577,8 @@ def steepest_ascent(
             held_effect += effects[held[fname]]
 
     # Gradient = linear coefficients
-    gradient = np.array([coefs.get(fname, 0.0) for fname in factor_names])
+    gradient = np.array([0.0 if fname in held else coefs.get(fname, 0.0)
+                         for fname in factor_names])
     if direction == "minimize":
         gradient = -gradient
 
@@ -1553,21 +1595,15 @@ def steepest_ascent(
         predicted = coefs.get("intercept", 0.0) + held_effect
         for i, fname in enumerate(factor_names):
             factor = factor_map[fname]
-            coded_val = coded_point[i]
-            predicted += coefs.get(fname, 0.0) * coded_val
-
-            # Decode to natural units, over the factor's whole range
             if fname in held:
                 settings[fname] = held[fname]
-            elif factor.type in ("continuous", "ordinal"):
-                try:
-                    settings[fname] = format_level(
-                        factor, _decode_factor_value(coded_val, factor), clamp=False,
-                    )
-                except ValueError:
-                    settings[fname] = f"{coded_val:.4f}"
-            else:
-                settings[fname] = _decode_categorical(coded_val, factor)
+                continue
+            # Decode to natural units, over the factor's whole range, and
+            # predict at the setting written (rounded for a whole number).
+            settings[fname] = format_level(
+                factor, _decode_factor_value(coded_point[i], factor), clamp=False)
+            predicted += coefs.get(fname, 0.0) * _encode_factor_value(
+                settings[fname], factor)
 
         pathway.append({
             "step": step,

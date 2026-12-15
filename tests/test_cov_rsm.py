@@ -240,10 +240,10 @@ def test_characterize_no_factors():
 
 
 def test_characterize_pinv_linalg_error():
-    """LinAlgError from pinv -> None (lines 649-650)."""
+    """LinAlgError from eigh -> None (lines 649-650)."""
     model = _make_model({"A^2": 1.0, "A": 1.0})
     factors = [Factor(name="A", levels=["0", "10"], type="continuous")]
-    with patch("numpy.linalg.pinv", side_effect=np.linalg.LinAlgError("bad")):
+    with patch("numpy.linalg.eigh", side_effect=np.linalg.LinAlgError("bad")):
         assert characterize_stationary_point(model, ["A"], factors) is None
 
 
@@ -260,7 +260,9 @@ def test_characterize_flat():
 
 
 def test_characterize_ridge():
-    """Near-zero eigenvalue with positive others -> ridge (line 685)."""
+    """Near-zero eigenvalue with positive others, and a slope along it that
+    puts the stationary point at B = -0.2/0.002 = -100, far outside: a
+    falling ridge (DOE-034 F24)."""
     model = _make_model({"A^2": 1.0, "B^2": 0.001, "A": 0.5, "B": 0.2})
     factors = [
         Factor(name="A", levels=["0", "10"], type="continuous"),
@@ -268,7 +270,7 @@ def test_characterize_ridge():
     ]
     sp = characterize_stationary_point(model, ["A", "B"], factors)
     assert sp is not None
-    assert sp.nature == "ridge"
+    assert sp.nature == "falling_ridge"
     assert sp.ridge_direction is not None
 
 
@@ -333,16 +335,16 @@ def test_steepest_ascent_zero_gradient():
 
 
 def test_steepest_ascent_decode_branches():
-    """Non-numeric continuous + categorical decode (lines 802-803, 805)."""
+    """A non-numeric continuous factor and a categorical one are held."""
     model = _make_model({"intercept": 0.0, "A": 2.0, "B": 1.0})
     factors = [
         Factor(name="A", levels=["a", "b"], type="continuous"),   # 802-803
         Factor(name="B", levels=["lo", "hi"], type="categorical"),  # 805
     ]
     path = steepest_ascent(model, ["A", "B"], factors, direction="maximize", n_steps=1)
-    assert len(path) == 2
-    # A decodes via the string fallback; B decodes to a level label.
-    assert path[1]["settings"]["B"] in ("lo", "hi")
+    # Neither is a numeric factor: both are held at a level, so there is no
+    # path (DOE-034 F20).
+    assert path == []
 
 
 # ---------------------------------------------------------------------------

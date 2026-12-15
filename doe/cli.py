@@ -1242,6 +1242,9 @@ def _run_optimize(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
                 print(f"{fname:>14}", end="")
             print(f"{'Predicted':>14}")
             print("-" * (6 + 14 * (len(matrix.factor_names) + 1)))
+            if not pathway:
+                # Only numeric factors move along a path (DOE-034 F20).
+                print("No path: the linear model has no slope in any numeric factor.")
             for pt in pathway:
                 settings = cast("dict[str, object]", pt['settings'])
                 broken = _broken_constraint(cfg, settings)
