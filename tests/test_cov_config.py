@@ -87,6 +87,12 @@ class TestConfigParsing:
         with pytest.raises(ValueError, match="Unexpected factor format"):
             _parse_factors([42])
 
+    def test_response_unexpected_format(self):
+        # load_config's type check (DOE-033) stops this first; the parser
+        # still refuses it when called directly.
+        with pytest.raises(ValueError, match="Unexpected response format"):
+            _parse_responses([42])
+
     def test_response_dict_missing_name(self):
         # line 120
         with pytest.raises(ValueError, match="Response must have a name"):
