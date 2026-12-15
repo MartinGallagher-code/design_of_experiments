@@ -6,6 +6,21 @@ Thank you for your interest in contributing to the Design of Experiments (DOE) H
 
 Please review our [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before contributing. We are committed to providing a welcoming and inclusive environment for all contributors.
 
+## The contributor licence agreement
+
+This project is under the licence in its `LICENSE` file, and may also be
+offered under commercial licences. So that a contribution can be offered
+both ways, every pull request needs its author's agreement to the
+[contributor licence agreement](CLA.md). You keep the copyright in your
+work. Agree by leaving this line in the pull request's description (the
+template has it):
+
+> I have read CLA.md and agree to it for this contribution and my later ones.
+
+Once is enough: it covers your later pull requests too. A pull request
+without it is not merged. If you contribute for an employer, check first
+that they allow it.
+
 ## Getting Started
 
 ### Development Setup
@@ -132,6 +147,8 @@ Describe:
    - Type of change (bug fix, feature, refactor, docs)
    - Testing performed
    - Confirmation that tests pass and coverage doesn't decrease
+   - The contributor licence agreement line, left in place (see
+     [The contributor licence agreement](#the-contributor-licence-agreement))
 
 6. **Address review feedback** — maintainers will review and may request changes
 
@@ -235,7 +252,7 @@ Found a security vulnerability? Please **do not** open a public issue. Instead, 
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the [GPL-3.0-or-later](LICENSE) license.
+By contributing, you agree that your contributions will be licensed under the [GPL-3.0-or-later](LICENSE) license, and, under the [contributor licence agreement](CLA.md), that the maintainer may also offer them under commercial licences.
 
 ---
 

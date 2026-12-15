@@ -40,3 +40,7 @@ If this PR introduces breaking changes, describe them here and explain the migra
 
 ## Notes for Reviewers
 Any specific areas you'd like reviewers to focus on? Any questions?
+
+## Contributor licence agreement
+
+I have read CLA.md and agree to it for this contribution and my later ones.
