@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "doehelper"
-version = "0.8.20"
+version = "0.8.21"
 description = "A Design of Experiments (DOE) helper tool"
 readme = "README.md"
 authors = [{name = "Martin J. Gallagher"}]
@@ -90,6 +90,12 @@ only_mutate = [
 ]
 also_copy = ["docs/", "doe.py", "README.md", "CHANGELOG.md", "CITATION.cff", "mkdocs.yml"]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]
+# Each mutant's tests run in a process forked from a server that has run no
+# tests (DOE-040): forked straight from mutmut's main process, which has, a
+# worker inherits the suite's leftovers (a filled cache, a changed directory)
+# and some mutants end "suspicious" or survive only because of them.
+process_isolation = "forkserver"
+forkserver_warmup = "import"
 
 [tool.mypy]
 # No explicit python_version: current mypy releases refuse to target 3.9, so
