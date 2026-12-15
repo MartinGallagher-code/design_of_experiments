@@ -220,7 +220,10 @@ inside each whole plot.
   are a row of their own in the whole-plot stratum (`Block`, not tested),
   and Whole-Plot Error is what is left between whole plots of the same
   level in the same block, as in Montgomery's split-plot ANOVA with the
-  replicates as blocks (see [Validation](validation.md)).
+  replicates as blocks (see [Validation](validation.md)). Every row is a
+  sequential (Type I) sum of squares, in that order, so with runs missing
+  (`--partial`, `--filter-runs`) the rows and the two errors still add up
+  to the total.
 - **Achieved power.** The same split: the whole-plot factor's power and
   minimum detectable effect come from Whole-Plot Error (a note under the
   table gives its MS and df), every other factor's from Subplot Error.
