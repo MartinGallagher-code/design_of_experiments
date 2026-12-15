@@ -182,7 +182,7 @@ docker run --rm -i rocker/r-ver:4.4 bash -c '
   < tests/reference/r/dsd.R > tests/reference/daewr_dsd.json
 ```
 
-## Mutation testing of the statistical core (DOE-032)
+## Mutation testing of the statistical core (DOE-032, DOE-040)
 
 Line coverage says which lines the tests run, not whether they check what
 those lines compute. Mutation testing asks the second question: it makes one
@@ -194,22 +194,31 @@ checking that line's result.
 
 DOE-032 ran [mutmut](https://github.com/boxed/mutmut) over the eight modules
 that compute the statistics, then added tests with hand-worked values for the
-survivors and fixed the faults they pointed to.
+survivors and fixed the faults they pointed to. DOE-040 ran it again from
+scratch on 0.8.15's code, added tests for the report functions DOE-032 had
+left open, fixed the fault they found and triaged every survivor.
 
 ### How to rerun it
 
 mutmut is a development dependency (Python 3.10 and later) and is configured
 in `pyproject.toml` (`[tool.mutmut]`). It is **not** run in CI: the whole run
-is about 13,000 mutants and takes hours. Run it one module at a time, with at
-most half the machine's CPUs:
+is about 13,400 mutants and takes many hours on a laptop. Run it one module
+at a time, with at most half the machine's CPUs, from a fresh `mutants/`
+directory:
 
 ```bash
 pip install -e ".[dev]"
+rm -rf mutants
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MPLBACKEND=Agg
 mutmut run --max-children 5 "doe.power.*"      # one module; 5 = half of 10 CPUs
 mutmut results --all true > mutmut-results.txt  # every mutant and its status
 mutmut show doe.power.x_achieved_power__mutmut_12   # one mutant's diff
 ```
+
+The thread variables matter: without them numpy's BLAS threads crash the
+first test pass on macOS. Do not merge, rebase or switch branches in the
+tree while mutmut runs: a test file that changes under it fails to collect,
+and every mutant tested meanwhile is marked suspicious.
 
 The modules are `analysis`, `rsm`, `power`, `aliasing`, `design`,
 `optimize`, `adaptive` and `mixture`. To count one module's results:
@@ -219,16 +228,27 @@ grep "^ *doe\.power\." mutmut-results.txt | awk '{print $2}' | sort | uniq -c
 ```
 
 mutmut works in a `mutants/` copy of the tree (ignored by git). It reruns a
-mutant only when its function or the tests change.
+mutant only when its function or the tests change; naming mutants on the
+command line (`mutmut run "doe.optimize.x_recommend__mutmut_*"`) reruns them
+whatever their stored result.
+
+`pyproject.toml` sets `process_isolation = "forkserver"`. With mutmut's
+default, each mutant's tests run in a process forked from mutmut's main
+process, which has already run the whole suite once and so holds its
+leftovers: the minimum-aberration catalogue already read, the working
+directory changed. In DOE-040's first pass that made 728 mutants
+*suspicious* (each, run on its own, was killed) and let the catalogue
+reader's mutants survive. Forked from a server that has only imported the
+package, the workers start clean.
 
 ### Scores
 
 The score is the share of mutants killed (a timeout counts as killed: the
-mutant made the tests hang). *Before* is the suite and code of 0.8.8, every
-mutant run. *After* is DOE-032's tests and fixes, run before the branch took
-in 0.8.9 to 0.8.14: all of `design` again (its code changed), and in the
-other modules every mutant the before run did not kill (adding tests cannot
-revive a killed one).
+mutant made the tests hang).
+
+DOE-032: *before* is the suite and code of 0.8.8, every mutant run. *After*
+is DOE-032's tests and fixes, run before the branch took in 0.8.9 to 0.8.14
+(see the [0.8.15 changelog](https://github.com/MartinGallagher-code/design_of_experiments/blob/main/CHANGELOG.md)).
 
 | Module | Mutants before | Score before | Mutants after | Killed after | Survived after | Not run after | Score after (of those run) |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -242,21 +262,53 @@ revive a killed one).
 | `mixture` | 436 | 80.0% | 436 | 401 | 35 | 0 | 92.0% |
 | **all eight** | 13171 | 72.4% | 13180 | 10283 | 1494 | 1403 | 87.3% |
 
-*Not run* are mutants whose after result is missing: the tree was being
-merged with 0.8.14 while they ran, so their tests failed to collect and
-mutmut marked them suspicious; there was no time for another pass. All of
-them outside `design` survived the before run; most are in the plotting
-functions (`plot_diagnostics`, `plot_rsm_surface`, `plot_normal_effects`,
-...), `analyze` and `generate_design`. Counting them as survivors, the
-after score is 10,283 of 13,180, 78.0% (72.4% before). `design` has 9 more
-mutants after because its Taguchi and fold-over code grew; the mutants of
-DOE-032's own conference-matrix helpers are left out, because 0.8.12's
-`doe/conference.py` (not one of the eight modules) replaced them in the
-merge.
+DOE-040: a fresh `mutants/` directory on 0.8.15's code with DOE-040's tests
+and fix (0.8.16). It ran in passes, in the time the ticket had: first the
+functions DOE-032 left open and all of `optimize`, then every mutant that
+had survived or come out suspicious there again with the newest tests (a
+test added later cannot revive a killed mutant, so a kill stands), then
+the mutants not yet run, smallest modules first.
+
+| Module | Mutants | Killed | Survived | Not run | Score (of those run) |
+|---|---:|---:|---:|---:|---:|
+| `analysis` | 3696 | 694 | 268 | 2734 | 72.1% |
+| `rsm` | 2383 | 821 | 112 | 1450 | 88.0% |
+| `power` | 470 | 444 | 26 | 0 | 94.5% |
+| `aliasing` | 472 | 443 | 29 | 0 | 93.9% |
+| `design` | 2496 | 1642 | 229 | 625 | 87.8% |
+| `optimize` | 1640 | 1491 | 149 | 0 | 90.9% |
+| `adaptive` | 1834 | 1551 | 283 | 0 | 84.6% |
+| `mixture` | 436 | 401 | 35 | 0 | 92.0% |
+| **all eight** | 13427 | 7487 | 1131 | 4809 | 86.9% |
+
+None is left suspicious; the 17 timeouts count as killed. `optimize` rose from DOE-032's 79.9% to 90.9%, every
+mutant run: `multi_objective`'s survivors fell from 191 to 84,
+`_multi_objective_mixture`'s from 44 to 9. `adaptive` rose from 83.6% to
+84.6%. `analysis` reads low because the part that ran is mostly
+`export_csv`, whose 237 survivors are all presentation.
+
+**Not run: 4,809 mutants**, all in `analysis` (2,734), `rsm` (1,450) and
+`design` (625); every mutant of the other five modules ran. The ticket's
+time ran out before them. By function, the largest are `analyze` (454),
+`plot_rsm_surface` (399), `_compute_anova` (286), `rsm._optimize_coded`
+(285), `compute_cross_validation` (270), `plot_diagnostics` (249),
+`fit_rsm` (190), `_compute_ordinal_trends` (187), `generate_design` (181),
+`plot_normal_effects` (158), `rsm._optimize_levels` (153),
+`_compute_main_effects` (143), `plot_half_normal_effects` (141),
+`design._d_optimal` (138), `steepest_ascent` (129) and `_check_size` (124),
+then 41 smaller functions. Their last results are DOE-032's, on older code
+(most were killed there).
+Finish the run with
+
+```bash
+mutmut run --max-children 5 "doe.analysis.*" "doe.rsm.*" "doe.design.*"
+```
+
+which runs only the mutants that have no result yet.
 
 ### Faults found
 
-Each fault is fixed in 0.8.15 with a test that fails on the old code:
+DOE-032's faults are fixed in 0.8.15 with a test that fails on the old code:
 
 - **A-efficiency** (`evaluate_design`, shown by `doe info`) was
   `p / trace((X'X)^-1)`, a number that grew with the run count (8.0 for a
@@ -280,49 +332,61 @@ Each fault is fixed in 0.8.15 with a test that fails on the old code:
   design (orthogonality, the three centre settings per factor, the fold-over)
   run against it.
 
+DOE-040's fault is fixed in 0.8.16 with a test that fails on 0.8.15:
+
+- **`doe optimize --multi` with a response that has no data** searched no
+  grid at all. The response was skipped for the observed runs, as the
+  warning says, but every grid point was ruled out for lacking a
+  prediction for it, so the recommendation silently fell back on the best
+  observed run. The grid now skips it too, as the mixture version did.
+
 ### The survivors that are left
 
-`docs/mutation-survivors.txt` lists every survivor of the after run,
-grouped by function, with the reason the function's survivors are left.
-Of the 1,494:
+`docs/mutation-survivors.txt` lists every survivor of DOE-040's run,
+grouped by function, with the category and the reason for that function's
+survivors; each reason was written after reading every one of the
+function's diffs. Of the 1,131:
 
-- **Presentation** (266): `export_csv`, the printed notes of the response
-  surface and of the constrained mixture optimum. The mutants change text,
-  titles or layout, not a computed value.
-- **Search** (346): the adaptive strategies, the Gaussian-process proposal,
-  the D-optimal exchanges, the Latin hypercube and the response-surface
-  and simplex optimisers. Their mutants change seeds, start points,
-  candidate counts, iteration limits and tie-breaks; the tests pin the
-  optimum each search reaches, which these do not move.
-- **Equivalent** (362): the smaller groups, from the triage of the before
-  run's survivors. The kinds:
+- **Presentation** (254): `export_csv` (237), the state file's
+  indentation, the wording of two notes and of the constrained mixture
+  optimum and the mixture recommendation. The mutants change text, titles
+  or layout, not a computed value.
+- **Search** (300): the adaptive strategies, the Gaussian-process proposal
+  and its candidate set, the D-optimal augment, the Latin hypercube, the
+  constrained response-surface search, the simplex optimiser and the
+  minimum-detectable-effect bisection. Their mutants change seeds, start
+  points, candidate counts, iteration limits, tolerances and tie-breaks;
+  the tests pin the result each search reaches, which these do not move.
+- **Equivalent** (301): mutants that cannot change a result. The kinds:
     - run and block ids set by a generator that `_apply_blocks` or
       `_randomize_run_order` then overwrites;
     - `getattr` defaults for attributes that always exist, `dtype=float`
-      or `None`, the arguments of `typing.cast`, `float("INF")`;
-    - model-type strings other than `"quadratic"`, which is the only one
-      `_build_design_matrix` treats specially;
-    - a positive rescaling of an objective (`2.0` or `-2.0` for `1.0` /
-      `-1.0`), and the seeds and start points of local searches;
-    - `uniform(-1, size)` where `size` is 1, and `>=` for `>` at ties of
-      measure zero;
-    - an affine recoding, or another reference level, in
-      `_anova_model_terms`: a sequential sum of squares depends only on the
-      span a term adds;
-    - in `_sequential_fit`, a first-pass change the second pass undoes, and
-      its tolerance constants;
-    - the direction signs of the pattern search, which tries both;
-    - `n_columns - 2` in `_d_optimal` (2k always dominates) and
-      `len(candidates) < n_runs` (the same set either way);
-    - `max_iters` of 100 or 101, `combinations(range(4), 5)` (empty either
-      way), a loop over `j` that a symmetric matrix makes redundant;
-    - Taguchi's array list, which is sorted by run count, so the first
-      array that fits is also the smallest;
-    - the run order passed to the stationary-point step (the fit keeps it),
-      `has_blocks >= 1` for a single block key, a pure-error `len >= 1`
-      (a singleton adds nothing), and `clamp=None` where `False` is meant.
-- **Open** (520): `optimize.multi_objective` (191), `recommend` (60),
-  `_multi_objective_mixture` (44), `_recommend_mixture`, `model_quality`
-  and `adaptive.plan_next_batch` mix printed report text with values, and
-  their survivors were not triaged one by one. The values the tests pin
-  are killed; the rest are left for a follow-up ticket.
+      or `None`, the arguments of `typing.cast`, `float("INF")`, `/` for
+      `//` on an even product;
+    - model-type strings other than `"quadratic"`, the only one
+      `_build_design_matrix` treats specially, and response names used only
+      in labels;
+    - `<=` for `<` at ties of measure zero, and guards at 0 or 1 that the
+      values never come near (column norms of `sqrt(n)`, a design's
+      determinant);
+    - on +-1 columns, `/` for `*`, a swapped sign coding, `< 1` for `< 0`;
+    - a positive rescaling of an objective, or a desirability of 2 that is
+      clipped to 1;
+    - the catalogue's file name in upper case, which the case-insensitive
+      macOS file system of the run still finds;
+    - Taguchi's array list, sorted by run count, so the first array that
+      fits is also the smallest.
+- **Open** (276): test gaps left for a follow-up ticket, each named in the
+  file: `optimize.multi_objective` (84) and `recommend` (34), whose
+  remaining survivors are partly equivalent (cast arguments, model-type
+  strings) and partly unchecked defaults and rare-branch messages;
+  `rsm.compute_model_adequacy` (36: the outlier and Durbin-Watson
+  thresholds), `optimize_surface` (24: the dictionaries of its early
+  returns) and `characterize_stationary_point` (23: the no-quadratic return
+  and the eigenvalue boundaries); `analysis._compute_split_plot_anova` (25:
+  the row labels and 0-df guards) and `design.augment_design` (25: error
+  wording and run ids); `adaptive.plan_next_batch` (18: the default
+  directory, a message, strategy names whose misspelling falls to a
+  strategy with the same runs in the tests), and 7 in the adaptive state
+  file (`stop_reason` is not checked to survive a save and load, among
+  them).

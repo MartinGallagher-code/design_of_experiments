@@ -5,6 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.16] — 2026-12-14
+
+The mutation testing finished (shared_tools ticket DOE-040).
+
+### Fixed
+
+- `doe optimize --multi` searched no grid at all when one of the responses
+  had no data: that response was skipped for the observed runs, as the
+  warning says, but every grid point was ruled out for lacking it, so the
+  recommendation fell back on the best observed run. The response is now
+  skipped on the grid too, as the mixture version already did.
+
+### Added
+
+- Tests (`tests/test_mutation_reports.py`) that compare the whole printed
+  report of `doe optimize` (plain and mixture, single and `--multi`) on
+  studies worked by hand, so a changed word, unit or rule is caught as well
+  as a changed value.
+- Tests (`tests/test_mutation_finish.py`) for what the fresh run showed
+  unchecked: the fold-over's metadata, the D-optimal augment's run count,
+  the refusal of star points, a blocked split-plot ANOVA worked by hand,
+  the catalogue read afresh, Resolution VI by construction, the adaptive
+  batch's record and shortfall message, and the mixture report's
+  lack-of-fit verdict.
+
+### Changed
+
+- mutmut runs each mutant's tests in a process forked from a clean server
+  (`process_isolation = "forkserver"` in `pyproject.toml`): forked from
+  mutmut's own process, a worker inherited the suite's leftovers, and 728
+  mutants came out "suspicious" or survived only because of them.
+- `docs/validation.md` and `docs/mutation-survivors.txt`: a fresh mutmut
+  run of the eight modules, every survivor categorised after reading its
+  diff, and what was not run recorded.
+
 ## [0.8.15] — 2026-12-14
 
 Mutation testing of the statistical core (shared_tools ticket DOE-032).
