@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass, field, asdict
 from typing import TYPE_CHECKING, Callable, cast
 from collections.abc import Mapping
@@ -234,7 +235,8 @@ def plan_next_batch(
                 f"{len(new_runs)} feasible run(s) kept"
                 + (" (replacements drawn)." if len(new_runs) == adaptive_cfg.batch_size
                    else f" (no feasible replacement found for the other "
-                        f"{adaptive_cfg.batch_size - len(new_runs)}).")
+                        f"{adaptive_cfg.batch_size - len(new_runs)})."),
+                file=sys.stderr,
             )
 
     state.completed_phases.append({

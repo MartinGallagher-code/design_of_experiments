@@ -300,8 +300,10 @@ many it lists and in whatever order: `["1", "4", "16", "32"]` is coded over
 stationary point, `--steepest`, `next-batch`, `augment`, `sensitivity`) is
 decoded on that same scale.
 A two-level categorical factor is one term, −1 for the first of its `levels`
-(sorted) and +1 for the second. One with k > 2 levels is k − 1 effect-coded
-terms, `name[level]` for each level but the first sorted: a run at that level
+(in the order the config lists them) and +1 for the second, so `["low", "high"]`
+gives a coefficient with the sign of `analyze`'s main effect (high minus low).
+One with k > 2 levels is k − 1 effect-coded terms, `name[level]` for each
+level but the first the config lists: a run at that level
 is 1 in its own term and 0 in the others, and a run at the first level is −1
 in all of them. So each term is a level's difference from the average of the
 levels, and the order of the levels does not change any prediction. In the

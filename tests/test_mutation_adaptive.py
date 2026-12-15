@@ -325,7 +325,7 @@ class TestPlanNextBatch:
         matrix, cfg = self._study(tmp_path, constraints=["A + B <= 4"])
         acfg = AdaptiveConfig(strategy="model_guided", batch_size=3, stopping_max_phases=10)
         new, _ = plan_next_batch(matrix, cfg, acfg, seed=4)
-        assert capsys.readouterr().out.strip() == (
+        assert capsys.readouterr().err.strip() == (
             "Constraints removed 2 proposed run(s) that broke them; 3 feasible run(s) "
             "kept (replacements drawn).")
         assert new.metadata["n_infeasible_dropped"] == 2

@@ -127,19 +127,32 @@ def _factor_range(factor: Factor) -> tuple[float, float]:
     return min(values), max(values)
 
 
+def _coded_levels(factor: Factor) -> list[str]:
+    """*factor*'s levels in the order the fit codes them: the order the
+    config lists them, each once.
+
+    The same order ``analysis`` takes a text factor's levels in
+    (``analysis._level_order``), so a two-level factor written ``low, high``
+    is coded -1 at ``low`` and +1 at ``high``, and its coefficient has the
+    sign of its main effect (DOE-034 follow-up). Before, the levels were
+    sorted alphabetically here, and ``high`` came first.
+    """
+    return list(dict.fromkeys(factor.levels))
+
+
 def _encode_factor_value(value: str, factor: Factor) -> float:
     """Encode a factor value as a numeric value for regression.
 
     - For continuous/ordinal factors: normalize as (value - center) / half_range,
       over the factor's whole range (``_factor_range``)
-    - For categorical factors with 2 levels: encode as -1/+1
+    - For categorical factors with 2 levels: encode as -1/+1, the first
+      of the config's levels (``_coded_levels``) -1
     - For categorical factors with >2 levels: encode as index, a single
       coordinate for code that samples a point in coded space (the fit does
       not use it: it gives such a factor indicator columns, ``_encode_columns``)
 
     ``_decode_factor_value`` and ``_decode_categorical`` are its inverses.
     """
-    levels = factor.levels
     if factor.type in ("continuous", "ordinal"):
         try:
             low, high = _factor_range(factor)
@@ -152,15 +165,15 @@ def _encode_factor_value(value: str, factor: Factor) -> float:
         except ValueError:
             pass
 
-    # Categorical encoding
-    sorted_levels = sorted(levels)
-    if len(sorted_levels) == 2:
-        return -1.0 if value == sorted_levels[0] else 1.0
+    # Categorical encoding, in the config's order of the levels
+    levels = _coded_levels(factor)
+    if len(levels) == 2:
+        return -1.0 if value == levels[0] else 1.0
     else:
         # Multi-level categorical: use index-based encoding centered around 0
-        idx = sorted_levels.index(value) if value in sorted_levels else 0
-        center = (len(sorted_levels) - 1) / 2.0
-        half_range = (len(sorted_levels) - 1) / 2.0
+        idx = levels.index(value) if value in levels else 0
+        center = (len(levels) - 1) / 2.0
+        half_range = (len(levels) - 1) / 2.0
         if half_range == 0:
             return 0.0
         return (idx - center) / half_range
@@ -185,19 +198,19 @@ def _decode_categorical(coded: float, factor: Factor) -> str:
     """The level nearest *coded* for a factor the fit codes by its levels:
     the inverse of ``_encode_factor_value``'s categorical coding.
 
-    The levels are taken in sorted order, as the fit takes them: with two,
-    a positive value is the second of them sorted, and anything else the
-    first; with more, the level whose index is nearest.
+    The levels are taken in the config's order, as the fit takes them
+    (``_coded_levels``): with two, a positive value is the second of them,
+    and anything else the first; with more, the level whose index is nearest.
     """
-    sorted_levels = sorted(factor.levels)
-    if len(sorted_levels) == 2:
-        return sorted_levels[1] if coded > 0 else sorted_levels[0]
-    center = (len(sorted_levels) - 1) / 2.0
-    half_range = (len(sorted_levels) - 1) / 2.0
+    levels = _coded_levels(factor)
+    if len(levels) == 2:
+        return levels[1] if coded > 0 else levels[0]
+    center = (len(levels) - 1) / 2.0
+    half_range = (len(levels) - 1) / 2.0
     if half_range == 0:
-        return sorted_levels[0]
+        return levels[0]
     idx = int(round(center + coded * half_range))
-    return sorted_levels[max(0, min(len(sorted_levels) - 1, idx))]
+    return levels[max(0, min(len(levels) - 1, idx))]
 
 
 def _is_numeric_coded(factor: Factor) -> bool:
@@ -225,18 +238,19 @@ def _factor_columns(factor: Factor) -> list[str]:
     One column, named after the factor, for a numeric factor and for a
     factor coded by its levels that has at most two (coded -1 and +1).
     A factor coded by its levels that has k > 2 gets k - 1 effect-coded
-    columns, ``name[level]`` for every level but the first in sorted order.
+    columns, ``name[level]`` for every level but the first the config lists
+    (``_coded_levels``).
     """
     if not _is_indicator_coded(factor):
         return [factor.name]
-    return [f"{factor.name}[{lv}]" for lv in sorted(set(factor.levels))[1:]]
+    return [f"{factor.name}[{lv}]" for lv in _coded_levels(factor)[1:]]
 
 
 def _encode_columns(value: str, factor: Factor) -> list[float]:
     """*value* coded as *factor*'s columns (``_factor_columns``).
 
     Effect coding for a factor with k > 2 levels: the column of the run's
-    level is 1 and the others 0, and the first level in sorted order (the
+    level is 1 and the others 0, and the first level the config lists (the
     one without a column) is -1 in every column. Each column then sums to
     zero over the levels, so all of them at 0 is the average of the levels,
     and which level is first changes the coefficients but not one
@@ -244,7 +258,7 @@ def _encode_columns(value: str, factor: Factor) -> list[float]:
     """
     if not _is_indicator_coded(factor):
         return [_encode_factor_value(value, factor)]
-    levels = sorted(set(factor.levels))
+    levels = _coded_levels(factor)
     if value == levels[0]:
         return [-1.0] * (len(levels) - 1)
     return [1.0 if value == lv else 0.0 for lv in levels[1:]]
@@ -692,7 +706,7 @@ def _optimize_levels(
         return _optimize_coded(model.coefficients, factor_names, factors,
                                direction, n_restarts, feasible=feasible)
     free = [f for f in factor_names if f not in fixed]
-    level_lists = [sorted(set(factor_map[f].levels)) for f in fixed]
+    level_lists = [_coded_levels(factor_map[f]) for f in fixed]
     sign = 1.0 if direction == "maximize" else -1.0
     best: dict[str, object] = {}
     best_key: tuple[bool, float] = (False, -np.inf)
@@ -1571,7 +1585,7 @@ def steepest_ascent(
             effects = {
                 lv: sum(float(coefs.get(c, 0.0)) * v for c, v in
                         zip(_factor_columns(factor), _encode_columns(lv, factor)))
-                for lv in sorted(set(factor.levels))
+                for lv in _coded_levels(factor)
             }
             held[fname] = max(effects, key=lambda lv: sign * effects[lv])
             held_effect += effects[held[fname]]

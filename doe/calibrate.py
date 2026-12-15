@@ -115,8 +115,11 @@ def calibrate(
     initial_kwargs = {p.name: p.initial for p in params}
     sample = sim(dict(runs_with_data[0].factor_values), **initial_kwargs)
     if not isinstance(sample, dict):
-        raise TypeError(
-            f"Simulator returned {type(sample).__name__}; expected dict."
+        # A ValueError, so the command prints one "Error:" line and exits 1
+        # rather than a TypeError traceback (DOE-034 follow-up).
+        raise ValueError(
+            f"Simulator returned {type(sample).__name__}; expected dict "
+            f"of response name -> value (e.g. {{\"y\": 1.5}})."
         )
     candidate_responses = set(sample.keys()) & {
         k for r in runs_with_data for k in observed[r.run_id]
@@ -253,9 +256,12 @@ def _residual_metrics(
     per_resp: dict[str, list[float]] = {name: [] for name in response_names}
     for run in runs:
         try:
-            result = sim(dict(run.factor_values), **kwargs)
+            raw: object = sim(dict(run.factor_values), **kwargs)
         except Exception:
             continue
+        if not isinstance(raw, dict):
+            continue  # counted as a failed run, as an exception is
+        result = raw
         for name in response_names:
             if name not in observed[run.run_id] or name not in result:
                 continue

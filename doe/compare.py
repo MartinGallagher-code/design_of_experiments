@@ -17,11 +17,13 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
 from collections.abc import Iterable
 
+from .analysis import _factor_lookup, _level_order
 from .models import (
     ComparisonReport, ResponseComparison, PerRunDelta, EffectDelta,
-    DeltaDecomposition, ExperimentRun, DOEConfig,
+    DeltaDecomposition, ExperimentRun, DOEConfig, Factor,
 )
 
 
@@ -35,8 +37,9 @@ def compare_sessions(
     Each ``*_dir`` is a directory containing ``run_*.json`` result files
     (and optionally a ``design_matrix.json`` from the runner). Runs are
     matched between sessions by the canonical tuple of factor values from
-    each side's design matrix, falling back to the ``cfg``'s design when
-    a session-local matrix is absent.
+    each side's design matrix, falling back to the design saved in the
+    ``cfg``'s ``out_directory`` when a session-local matrix is absent
+    (``_load_session_runs``).
 
     Raises ``ValueError`` if the two sides disagree on factor names /
     levels, or if no runs match.
@@ -85,6 +88,7 @@ def compare_sessions(
             cand_data=cand_data,
             n_baseline=len(baseline_runs),
             n_candidate=len(candidate_runs),
+            factors=cfg.factors,
         )
         if rc is not None:
             response_reports.append(rc)
@@ -101,37 +105,53 @@ def compare_sessions(
     )
 
 
+def _read_matrix_runs(cfg: DOEConfig, matrix_path: str, where: str) -> list[ExperimentRun]:
+    """The runs of the saved design at *matrix_path*, after checking its
+    factors are the config's."""
+    with open(matrix_path) as f:
+        data = json.load(f)
+    runs = [
+        ExperimentRun(
+            run_id=r["run_id"],
+            block_id=r["block_id"],
+            factor_values=r["factor_values"],
+        )
+        for r in data["runs"]
+    ]
+    _validate_factor_alignment(cfg, data.get("factor_names", []), where)
+    return runs
+
+
 def _load_session_runs(cfg: DOEConfig, session_dir: str) -> list[ExperimentRun]:
     """Return the runs that belong to this session.
 
-    Prefers ``<session_dir>/design_matrix.json`` (the runner copies it in
-    when ``--session`` is used). Falls back to regenerating from ``cfg``
-    so older sessions without an embedded matrix still work, but warns
-    the caller via the returned matrix only.
+    Reads ``<session_dir>/design_matrix.json`` (the runner copies it in
+    when ``--session`` is used). A session without one (an older session,
+    or results copied by hand) uses the design ``doe generate`` saved in
+    the config's ``out_directory``, with a note on stderr. With neither,
+    it refuses: regenerating the design would draw a new random run order,
+    so ``run_<id>.json`` would be paired with another run's settings
+    (DOE-034 follow-up).
     """
     if not os.path.isdir(session_dir):
         raise FileNotFoundError(f"Session directory not found: '{session_dir}'")
 
     matrix_path = os.path.join(session_dir, "design_matrix.json")
     if os.path.isfile(matrix_path):
-        with open(matrix_path) as f:
-            data = json.load(f)
-        runs = [
-            ExperimentRun(
-                run_id=r["run_id"],
-                block_id=r["block_id"],
-                factor_values=r["factor_values"],
-            )
-            for r in data["runs"]
-        ]
-        _validate_factor_alignment(cfg, data.get("factor_names", []), session_dir)
-        return runs
+        return _read_matrix_runs(cfg, matrix_path, session_dir)
 
-    # Fallback: regenerate from config (no seed → run-ID alignment may differ
-    # but matching is by factor-value tuple, so this is still safe).
-    from .design import generate_design
-    matrix = generate_design(cfg)
-    return matrix.runs
+    out_dir = cfg.out_directory or "results"
+    saved = os.path.join(out_dir, "design_matrix.json")
+    if os.path.isfile(saved):
+        print(f"Note: no design_matrix.json in '{session_dir}'; using the design "
+              f"saved in '{saved}' to read its run IDs.", file=sys.stderr)
+        return _read_matrix_runs(cfg, saved, out_dir)
+    raise ValueError(
+        f"No design_matrix.json in '{session_dir}' or in '{out_dir}', so its "
+        f"run IDs cannot be matched to factor settings (regenerating the design "
+        f"would give a new run order). Copy the design_matrix.json that "
+        f"'doe generate' wrote for these runs into '{session_dir}'."
+    )
 
 
 def _validate_factor_alignment(cfg: DOEConfig, names_in_matrix: Iterable[str], session_dir: str) -> None:
@@ -213,6 +233,7 @@ def _compare_response(
     cand_data: dict[int, dict[str, object]],
     n_baseline: int,
     n_candidate: int,
+    factors: list[Factor] | None = None,
 ) -> ResponseComparison | None:
     per_run: list[PerRunDelta] = []
     for key in matched_keys:
@@ -250,10 +271,10 @@ def _compare_response(
 
     t_stat, p_value, d = _paired_test(deltas)
     effect_deltas = _compute_effect_deltas(
-        per_run=per_run, factor_names=factor_names,
+        per_run=per_run, factor_names=factor_names, factors=factors,
     )
     decomposition = _decompose_delta(
-        per_run=per_run, factor_names=factor_names,
+        per_run=per_run, factor_names=factor_names, factors=factors,
     )
 
     return ResponseComparison(
@@ -295,13 +316,16 @@ def _paired_test(deltas: list[float]) -> tuple[float | None, float | None, float
 def _compute_effect_deltas(
     per_run: list[PerRunDelta],
     factor_names: list[str],
+    factors: list[Factor] | None = None,
 ) -> list[EffectDelta]:
     """Compute the difference in main effects (one number per factor) between
     the two sessions, restricted to the matched runs.
 
     Main effect = mean(response | factor=high) - mean(response | factor=low).
-    For numeric factors with two extremes we pick min/max as low/high. For
-    multi-level factors we just take the lowest and highest sorted values.
+    Low and high are the first and last of the levels in the order
+    ``doe analyze`` takes them (``analysis._level_order``): numbers in
+    numeric order, text levels in the order *factors* (the config) lists
+    them. So an effect here has the sign ``doe analyze`` prints for it.
     """
     if not per_run:
         return []
@@ -316,10 +340,11 @@ def _compute_effect_deltas(
                 kv[name] = val
         factor_values_by_key[r.run_key] = kv
 
+    by_name = _factor_lookup(factors)
     out: list[EffectDelta] = []
     for fname in factor_names:
-        levels = sorted({fvs[fname] for fvs in factor_values_by_key.values()
-                         if fname in fvs}, key=_sort_key)
+        levels = _level_order({fvs[fname] for fvs in factor_values_by_key.values()
+                               if fname in fvs}, by_name.get(fname))
         if len(levels) < 2:
             continue
         low, high = levels[0], levels[-1]
@@ -351,21 +376,16 @@ def _compute_effect_deltas(
     return out
 
 
-def _sort_key(value: str) -> tuple[int, float | str]:
-    try:
-        return (0, float(value))
-    except (TypeError, ValueError):
-        return (1, value)
-
-
 def _decompose_delta(
     per_run: list[PerRunDelta],
     factor_names: list[str],
+    factors: list[Factor] | None = None,
 ) -> DeltaDecomposition | None:
     """Fit y = β0 + βs·s + Σ βi·xi + Σ γi·s·xi on the pooled matched data.
 
     s = -1 for baseline, +1 for candidate. xi is each factor's coded value
-    in [-1, +1]. βs (intercept-shift coefficient) maps to a uniform 2·βs
+    in [-1, +1]: -1 at its first level and +1 at its second, in the order
+    ``doe analyze`` takes them (``analysis._level_order``). βs (intercept-shift coefficient) maps to a uniform 2·βs
     shift in mean response between sessions. γi (per-factor session
     interaction) maps to a 2·γi change in main-effect size.
 
@@ -391,11 +411,12 @@ def _decompose_delta(
                 kv[name] = val
         factor_values_by_key[r.run_key] = kv
 
+    by_name = _factor_lookup(factors)
     levels_per_factor: dict[str, list[str]] = {}
     for fname in factor_names:
-        levels = sorted(
+        levels = _level_order(
             {fvs[fname] for fvs in factor_values_by_key.values() if fname in fvs},
-            key=_sort_key,
+            by_name.get(fname),
         )
         if len(levels) != 2:
             return DeltaDecomposition(

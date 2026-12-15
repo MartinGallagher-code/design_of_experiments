@@ -23,10 +23,10 @@ from .compare import (
     _load_results,
     runs_by_key,
     _coerce,
-    _sort_key,
 )
+from .analysis import _factor_lookup, _level_order
 from .models import (
-    DOEConfig, ExperimentRun, SessionTrendEntry, TrendReport, TrendResponse,
+    DOEConfig, ExperimentRun, Factor, SessionTrendEntry, TrendReport, TrendResponse,
 )
 
 
@@ -87,6 +87,7 @@ def trend_sessions(cfg: DOEConfig, session_dirs: list[str]) -> TrendReport:
             matched_keys=matched_keys,
             session_runs=session_runs,
             session_data=session_data,
+            factors=cfg.factors,
         )
         if tr is not None:
             response_reports.append(tr)
@@ -107,6 +108,7 @@ def _trend_for_response(
     matched_keys: list[str],
     session_runs: list[dict[str, ExperimentRun]],
     session_data: list[dict[int, dict[str, object]]],
+    factors: list[Factor] | None = None,
 ) -> TrendResponse | None:
     try:
         import numpy as np
@@ -160,11 +162,14 @@ def _trend_for_response(
     # every two-level factor with both levels present in matched data.
     levels_per_factor: dict[str, list[str]] = {}
     twolevel_names: list[str] = []
+    # Levels in the order doe analyze takes them, so a text factor's slope
+    # has the sign of its analyze effect (DOE-034 follow-up).
+    by_name = _factor_lookup(factors)
     for fname in factor_names:
-        levels = sorted(
+        levels = _level_order(
             {factor_values_by_key[k][fname] for k in matched_keys_with_data
              if fname in factor_values_by_key[k]},
-            key=_sort_key,
+            by_name.get(fname),
         )
         levels_per_factor[fname] = levels
         if len(levels) == 2:
