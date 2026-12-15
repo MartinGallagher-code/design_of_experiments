@@ -469,7 +469,7 @@ def render_json(
         factor = predictor.factor_map[name]
         levels = numeric_levels(factor)
         if levels is None:
-            coding[name] = {"type": "categorical", "levels": sorted(factor.levels)}
+            coding[name] = {"type": "categorical", "levels": list(dict.fromkeys(factor.levels))}
         else:
             coding[name] = {"type": "numeric", "low": json_setting(min(levels)),
                             "high": json_setting(max(levels))}

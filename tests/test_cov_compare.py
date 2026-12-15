@@ -27,7 +27,7 @@ from doe.models import (
 from doe import compare as compare_mod
 from doe.compare import (
     compare_sessions, export_compare_csv, export_compare_html,
-    _load_session_runs, _load_results, _coerce, _paired_test, _sort_key,
+    _load_session_runs, _load_results, _coerce, _paired_test,
     _compute_effect_deltas, _decompose_delta, _render_delta_dotplot,
     _anchor_id_local,
 )
@@ -325,14 +325,15 @@ def test_load_session_runs_missing_dir_raises():
         _load_session_runs(cfg, "/definitely/not/a/real/dir")
 
 
-def test_load_session_runs_fallback_generates_design(tmp_path):
-    """No design_matrix.json -> fall back to generate_design(cfg)."""
+def test_load_session_runs_without_a_matrix_is_refused(tmp_path, monkeypatch):
+    """No design_matrix.json in the session or out_directory: refused, not
+    regenerated with a new random run order (DOE-034 follow-up)."""
+    monkeypatch.chdir(tmp_path)
     cfg = _make_config({"A": ["0", "1"], "B": ["0", "1"]}, ["y"])
     session_dir = str(tmp_path / "no_matrix")
     os.makedirs(session_dir, exist_ok=True)
-    runs = _load_session_runs(cfg, session_dir)
-    # full factorial of 2x2 = 4 runs regenerated from config
-    assert len(runs) == 4
+    with pytest.raises(ValueError, match="run IDs cannot be matched"):
+        _load_session_runs(cfg, session_dir)
 
 
 def test_load_results_skips_missing_and_corrupt(tmp_path):
@@ -373,11 +374,6 @@ def test_paired_test_scipy_missing(monkeypatch):
     t, p, d = _paired_test([1.0, 2.0, 3.0, 2.5])
     assert t is not None and d is not None
     assert p is None  # scipy import failed -> p is None
-
-
-def test_sort_key_numeric_and_nonnumeric():
-    assert _sort_key("2") == (0, 2.0)
-    assert _sort_key("abc") == (1, "abc")
 
 
 def test_compute_effect_deltas_empty():
@@ -763,7 +759,7 @@ def test_calibrate_non_dict_simulator_raises():
     runs = _mk_runs([(1, {"x": "1"})])
     observed = {1: {"y": 1.0}}
     params = [CalibrationParam("k", 0.5, 0.0, 1.0)]
-    with pytest.raises(TypeError, match="expected dict"):
+    with pytest.raises(ValueError, match="expected dict"):
         calibrate(runs, observed, lambda f, **k: 5.0, params)
 
 

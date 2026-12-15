@@ -75,6 +75,19 @@ def test_sn_ratio_refusals(sn_type, values, why):
     assert sn is None and why in reason
 
 
+def test_sn_response_table_takes_text_levels_in_config_order():
+    # The response table orders a categorical factor's text levels as the
+    # config lists them (analysis._level_order), like the rest of analyze:
+    # "low" before "high", not alphabetically.
+    fac = Factor(name="Mode", levels=["low", "high"], type="categorical")
+    runs = [ExperimentRun(run_id=i, block_id=1, factor_values={"Mode": lv})
+            for i, lv in enumerate(["low", "low", "high", "high"], start=1)]
+    sn = compute_signal_to_noise(runs, {1: 1.0, 2: 2.0, 3: 3.0, 4: 4.0},
+                                 ["Mode"], [fac], "smaller_the_better")
+    assert list(sn.effects[0].level_means) == ["low", "high"]
+    assert sn.effects[0].best_level == "low"
+
+
 def test_sn_type_defaults_from_optimize_on_taguchi_only():
     assert sn_type_for(ResponseVar("y", optimize="maximize"), "taguchi") == "larger_the_better"
     assert sn_type_for(ResponseVar("y", optimize="minimize"), "taguchi") == "smaller_the_better"

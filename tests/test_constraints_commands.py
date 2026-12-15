@@ -115,7 +115,7 @@ def test_generate_with_constraint_naming_a_fixed_factor(tmp_path, capsys):
                                     levels=("0", "4", "10")))
     matrix = generate_design(cfg, seed=1)
     assert matrix.runs and all(_feasible(r) for r in matrix.runs)
-    assert "Constraints removed" in capsys.readouterr().out
+    assert "Constraints removed" in capsys.readouterr().err  # a message: stderr
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +149,7 @@ def test_next_batch_reports_when_no_replacement_is_found(tmp_path, capsys):
     new, _ = plan_next_batch(matrix, cfg, AdaptiveConfig(strategy="balanced", batch_size=2), seed=7)
     assert new.runs == []
     assert new.metadata["n_infeasible_dropped"] == 2
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert "Constraints removed 2 proposed run(s)" in out
     assert "no feasible replacement found for the other 2" in out
 
@@ -212,7 +212,7 @@ def test_augment_drops_and_reports_infeasible_runs(tmp_path, capsys, augment_typ
     assert all(float(r.factor_values["x"]) + float(r.factor_values["y"]) + 2 <= 9 for r in added)
     assert augmented.metadata["n_infeasible_dropped"] > 0
     assert augmented.metadata["n_augmented_runs"] == len(added)
-    assert f"new {augment_type} run(s)" in capsys.readouterr().out
+    assert f"new {augment_type} run(s)" in capsys.readouterr().err
     assert [r.run_id for r in added] == list(range(len(matrix.runs) + 1,
                                                    len(matrix.runs) + 1 + len(added)))
 

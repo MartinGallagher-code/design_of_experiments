@@ -194,14 +194,15 @@ class TestCheckSurfaceOptimum:
 # ---------------------------------------------------------------------------
 
 class TestDecodeCategorical:
+    # The levels in the config's order (DOE-034 follow-up), not sorted.
     def test_two_levels_zero_is_the_first(self):
-        assert _decode_categorical(0.0, _cat("C", "ba")) == "a"
-        assert _decode_categorical(0.1, _cat("C", "ba")) == "b"
+        assert _decode_categorical(0.0, _cat("C", "ba")) == "b"
+        assert _decode_categorical(0.1, _cat("C", "ba")) == "a"
 
-    @pytest.mark.parametrize("coded,level", [(-0.6, "b"), (0.0, "c"), (1.0, "d"), (-1.0, "a")])
+    @pytest.mark.parametrize("coded,level", [(-0.6, "c"), (0.0, "b"), (1.0, "a"), (-1.0, "d")])
     def test_four_levels(self, coded, level):
-        # index = round(1.5 + 1.5 coded): -0.6 -> 0.6 -> 1; 0 -> 1.5 -> 2
-        # (half to even); 1 -> 3; -1 -> 0.
+        # index = round(1.5 + 1.5 coded) into d, c, b, a: -0.6 -> 0.6 -> 1;
+        # 0 -> 1.5 -> 2 (half to even); 1 -> 3; -1 -> 0.
         assert _decode_categorical(coded, _cat("C", "dcba")) == level
 
 
@@ -288,9 +289,10 @@ class TestSteepestAscent:
         f = [Factor("O", ["0", "10"], type="ordinal", dtype="float"),
              Factor("N", ["low", "high"], type="continuous")]
         path = steepest_ascent(_model({"O": 1.0, "N": 1.0}), ["O", "N"], f, n_steps=1)
-        # N's levels are not numbers: it is held at its better level, "low"
-        # (coded +1 in sorted order), not stepped as a coordinate (DOE-034 F20).
-        assert path[1]["settings"] == {"O": "7.5", "N": "low"}
+        # N's levels are not numbers: it is held at its better level, "high"
+        # (coded +1, the second the config lists), not stepped as a
+        # coordinate (DOE-034 F20).
+        assert path[1]["settings"] == {"O": "7.5", "N": "high"}
         assert path[1]["predicted_value"] == pytest.approx(0.5 + 1.0)
 
     def test_default_direction_is_maximize(self):

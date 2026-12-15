@@ -822,20 +822,17 @@ def multi_objective(
         predictions = {}
         individual_d = {}
 
-        all_valid = True
+        # A response with no data was skipped above (it has no model), as
+        # it is for the observed runs; it must not rule the grid out.
         for resp in cfg.responses:
             if resp.name not in rsm_models:
-                all_valid = False
-                break
+                continue
 
             pred = float(grid_predictions[resp.name][i])
             predictions[resp.name] = pred
             low, high = resp_bounds[resp.name]
             d = _desirability(pred, low, high, resp.optimize)
             individual_d[resp.name] = d
-
-        if not all_valid:
-            continue
 
         # Overall desirability
         total_weight = sum(resp.weight for resp in cfg.responses if resp.name in individual_d)

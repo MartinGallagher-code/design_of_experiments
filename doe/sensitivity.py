@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 import numpy as np
 import numpy.typing as npt
 
+from .models import Factor
+
 
 @dataclass
 class SobolIndex:
@@ -308,5 +310,42 @@ def make_rsm_predictor(
                 y = y + cross * coded[:, i] * coded[:, j]
             y = y + coefs.get(f"{fi}^2", 0.0) * coded[:, i] ** 2
         return y
+
+    return predictor
+
+
+def make_level_predictor(
+    coefs: dict[str, float],
+    model_type: str,
+    factor_names: list[str],
+    factors: list[Factor],
+    categorical: dict[str, list[str]],
+) -> Callable[[np.ndarray], np.ndarray]:
+    """A predictor for a surrogate fitted with factors coded by their levels.
+
+    A factor in *categorical* (name -> its levels) is sampled over
+    ``[0, L)`` for its L levels and read as level ``floor(x)``: a draw
+    uniform over the levels, a valid input distribution for Saltelli's
+    estimators, which ask only that the inputs be independent. Every other
+    factor's column holds its natural value. Each point is predicted by the
+    fitted model itself (``rsm.predict_runs``), so the categorical factors
+    keep their effect-coded columns and interactions.
+    """
+    from .models import ExperimentRun
+    from .rsm import predict_runs
+
+    def predictor(X_natural: np.ndarray) -> np.ndarray:
+        X = np.asarray(X_natural, dtype=float)
+        runs = []
+        for row in X:
+            settings: dict[str, str] = {}
+            for name, value in zip(factor_names, row):
+                levels = categorical.get(name)
+                if levels is None:
+                    settings[name] = repr(float(value))
+                else:
+                    settings[name] = levels[min(len(levels) - 1, max(0, int(value)))]
+            runs.append(ExperimentRun(run_id=0, block_id=1, factor_values=settings))
+        return predict_runs(coefs, runs, factor_names, factors, model_type)
 
     return predictor

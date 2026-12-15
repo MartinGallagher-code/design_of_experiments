@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import math
 import random
+import sys
 from typing import TYPE_CHECKING, Any
 
 from .levels import format_level, is_whole_number
@@ -167,7 +168,8 @@ def generate_design(cfg: DOEConfig, seed: int | None = None) -> DesignMatrix:
         if dropped:
             print(
                 f"Constraints removed {len(dropped)}/{len(dropped) + len(runs)} runs"
-                f" — {len(runs)} remain."
+                f" — {len(runs)} remain.",
+                file=sys.stderr,
             )
         # Renumber so run_ids are dense after filtering.
         for new_id, run in enumerate(runs, start=1):
@@ -1478,12 +1480,9 @@ def _fold_level(factor: Factor, value: str) -> str:
 
 def _mixture_settings(cfg: DOEConfig, shares: list[float]) -> dict[str, str]:
     """A blend of the mixture components, given as proportions adding to 1,
-    in the components' units: written as the mixture designs write their
-    runs (``_mixture_simplex_centroid``)."""
-    from .mixture import component_span
-    lows, spans = component_span(cfg.factors)
-    return {f.name: f"{lows[j] + shares[j] * spans[j]:.6g}"
-            for j, f in enumerate(cfg.factors)}
+    in the components' units: each component's ``_mixture_level``, the one
+    conversion the mixture designs write their runs with."""
+    return {f.name: _mixture_level(f, share) for f, share in zip(cfg.factors, shares)}
 
 
 def _mixture_axial_blends(q: int) -> list[list[float]]:
@@ -1720,7 +1719,8 @@ def augment_design(
         if dropped:
             print(
                 f"Constraints removed {len(dropped)}/{len(added)} new {augment_type} "
-                f"run(s) — {len(kept)} added."
+                f"run(s) — {len(kept)} added.",
+                file=sys.stderr,
             )
         added = kept
 
@@ -1851,7 +1851,11 @@ def _log_sweep(cfg: DOEConfig) -> list[ExperimentRun]:
 def _mixture_level(factor: Factor, proportion: float) -> str:
     """A mixture component's setting at *proportion*: ``levels[0] + p *
     (levels[1] - levels[0])`` when its first two levels are numbers
-    (``mixture.component_span``), else the proportion itself."""
+    (``mixture.component_span``), else the proportion itself.
+
+    The one place a proportion becomes a setting: the designs
+    (``_mixture_simplex_*``, the centre point) and ``augment``/``next-batch``
+    (``_mixture_settings``) all write their blends with it."""
     if len(factor.levels) >= 2:
         try:
             low = float(factor.levels[0])
