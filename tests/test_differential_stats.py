@@ -485,8 +485,9 @@ def _products(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 @given(split_plot_cases())
 def test_split_plot_anova_matches_sequential_fit(case: Case) -> None:
     """The split-plot ANOVA is the Type I (sequential) ANOVA of
-    ``W + plot + subplot mains + W×subplot + subplot×subplot``: the
-    whole-plot factor, then the whole plots within it (Whole-Plot Error),
+    ``Block + W + plot + subplot mains + W×subplot + subplot×subplot``: the
+    blocks, the whole-plot factor, then the whole plots within them
+    (Whole-Plot Error),
     then the subplot stratum's terms after the whole plots, and the residual
     (Subplot Error), as numpy's lstsq refits give them, missing runs or
     not."""
@@ -495,7 +496,8 @@ def test_split_plot_anova_matches_sequential_fit(case: Case) -> None:
     y = _y(case)
     cols = {n: _dummies([r.factor_values[n] for r in case.runs]) for n in names}
     plots = _dummies([f"{r.block_id}-{r.whole_plot_id}" for r in case.runs])
-    terms = [("W (whole-plot)", cols["W"]), ("Whole-Plot Error", plots)]
+    blocks = _dummies([str(r.block_id) for r in case.runs])
+    terms = [("Block", blocks), ("W (whole-plot)", cols["W"]), ("Whole-Plot Error", plots)]
     terms += [(s, cols[s]) for s in subs]
     terms += [(f"W*{s}", _products(cols["W"], cols[s])) for s in subs]
     terms += [(f"{a}*{b}", _products(cols[a], cols[b])) for a, b in combinations(subs, 2)]

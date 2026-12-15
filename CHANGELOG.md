@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.8.9] — 2026-12-14
+## [0.8.10] — 2026-12-14
 
 Differential and property-based tests of doehelper against statsmodels,
 numpy and scipy (shared_tools ticket DOE-031), and the two faults they found.
@@ -20,11 +20,13 @@ numpy and scipy (shared_tools ticket DOE-031), and the two faults they found.
   parameters, not 10), and aliased interactions (AB = CD in a Resolution IV
   fraction) count once; before, such a fit could report its adjusted R²
   as plain R², or no Model Adequacy at all.
-- The split-plot ANOVA's subplot rows are sequential sums of squares after
-  the whole plots. With a run missing (`--partial`, `--filter-runs`) the
-  level means are no longer orthogonal to the whole plots: the rows used
-  to overstate the subplot terms, stop adding up to the total, and leave
-  Subplot Error clamped at zero.
+- Every row of the split-plot ANOVA is a sequential sum of squares: the
+  blocks, the whole-plot factor, Whole-Plot Error, then the subplot terms
+  after the whole plots. With a run missing (`--partial`, `--filter-runs`)
+  the level means are no longer orthogonal to the whole plots or the
+  blocks: the rows used to overstate the subplot terms, stop adding up to
+  the total, and leave Subplot Error clamped at zero. Complete designs
+  give the same table as before.
 
 ### Tests
 
@@ -44,6 +46,43 @@ numpy and scipy (shared_tools ticket DOE-031), and the two faults they found.
   The `doe` profile in `tests/conftest.py` is derandomised with 100
   examples per test (about ten seconds); `HYPOTHESIS_PROFILE=thorough`
   runs a random search of 1000.
+
+## [0.8.9] — 2026-12-14
+
+doehelper's statistics validated against textbook, NIST and R results
+(shared_tools ticket DOE-030).
+
+### Added
+
+- `tests/reference/`: a suite that runs published data sets through
+  doehelper and compares the results with the values printed in
+  Montgomery's *Design and Analysis of Experiments* (Examples 3.1, 6.1, 6.2,
+  8.1, 11.2, 11.5 and Section 14.4), Box, Hunter and Hunter's pilot-plant
+  example, Myers, Montgomery and Anderson-Cook's ChemReact data, NIST's
+  certified ANOVA results (SiRstv, SmLs01, SmLs04, SmLs07, AtmWtAg) and
+  values computed by R (rsm, pwr, FrF2, DoE.base), which are stored in the
+  repository so CI does not need R. Effects, ANOVA, lack of fit, Lenth's
+  method, response surfaces and their stationary points, Scheffé mixture
+  fits, split-plot ANOVA, power, fraction choice and alias structure are
+  covered, and one example goes through `doe generate` and `doe analyze`.
+- `docs/validation.md`: what is validated against what, and each
+  convention in which doehelper's output differs from a book's (the
+  Hessian's eigenvalues are twice the canonical form's; three-factor
+  interactions are Lack of Fit; the 9- and 10-factor Resolution IV
+  fractions are not minimum aberration).
+
+### Fixed
+
+- The split-plot ANOVA of a design with `block_count` above 1 has a
+  `Block` row in the whole-plot stratum, and Whole-Plot Error no longer
+  includes the differences between blocks. The whole-plot factor's F test
+  (and its achieved power) now has the textbook error term and df: on
+  Montgomery's tensile-strength data the pulp test goes from F = 3.38,
+  p = 0.10 to the book's F = 7.08, p = 0.049.
+- The ANOVA's sums of squares are computed from the responses' deviations
+  from their mean, so data with a large common offset keep their digits
+  (NIST SmLs07: 4 correct digits instead of 3). Ordinary data are
+  unchanged.
 
 ## [0.8.8] — 2026-12-14
 
