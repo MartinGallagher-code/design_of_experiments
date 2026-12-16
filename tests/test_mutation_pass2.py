@@ -1687,3 +1687,308 @@ def test_fractional_factorial_without_pydoe3_says_how_to_install_it(monkeypatch)
         _fractional_factorial(_design_cfg(factors, "fractional_factorial"))
     assert str(err.value) == ("pyDOE3 is required for Fractional Factorial designs. "
                               "Install it with: pip install pyDOE3")
+
+
+def _mo_output(tmp_path, capsys, factors, points, results, responses, constraints=(),
+               partial=False):
+    """multi_objective's report for *points* with *results* (one dict per
+    run, None for a run with no file)."""
+    import os
+
+    from doe.models import DesignMatrix, DOEConfig, ExperimentRun
+    from doe.optimize import multi_objective
+    names = [f.name for f in factors]
+    runs = [ExperimentRun(i, 1, {n: str(v) for n, v in zip(names, p)})
+            for i, p in enumerate(points, 1)]
+    for i, result in enumerate(results, 1):
+        if result is not None:
+            with open(os.path.join(tmp_path, f"run_{i}.json"), "w") as f:
+                json.dump(result, f)
+    cfg = DOEConfig(factors=factors, fixed_factors={}, responses=responses, block_count=1,
+                    test_script="t.sh", operation="full_factorial", processed_directory="",
+                    out_directory=str(tmp_path), constraints=list(constraints))
+    capsys.readouterr()
+    multi_objective(DesignMatrix(runs, names, "full_factorial"), cfg, partial=partial)
+    return capsys.readouterr().out
+
+
+def _floats(names, unit=""):
+    return [Factor(n, ["0", "10"], "continuous", dtype="float", unit=unit if n == "A" else "")
+            for n in names]
+
+
+_GRID3 = [(a, b) for a in (0, 5, 10) for b in (0, 5, 10)]
+
+
+def _yz():
+    from doe.models import ResponseVar
+    return [ResponseVar("y", "maximize"), ResponseVar("z", "minimize")]
+
+
+def _block(out, start, stop=""):
+    """The lines of *out* from the one starting *start* to the next blank."""
+    lines = out.splitlines()
+    i = next(i for i, line in enumerate(lines) if line.startswith(start))
+    j = next((k for k in range(i, len(lines)) if lines[k] == ""), len(lines))
+    return lines[i:j]
+
+
+class TestMultiObjectiveReport:
+    """y = A + B is maximised and z = A minimised on 0..10 x 0..10 unless a
+    test says otherwise. With no bounds given, each response's are its
+    observed range widened by 5% at each end."""
+
+    def test_only_runs_with_every_response_are_ranked(self, tmp_path, capsys):
+        """Run 1 has only y, run 2 only z and run 9 no file. y spans 0..15
+        (bounds -0.75..15.75) and z 0..10 (-0.5..10.5): run 3 (0, 10) has
+        d_y = 10.75 / 16.5 and d_z = 10.5 / 11, so D = 0.7886; run 6
+        (5, 10) 0.9545 and 0.5, D = 0.6908; run 5 (5, 5) 0.6515 and 0.5,
+        D = 0.5708."""
+        results = [{"y": a + b, "z": a} for a, b in _GRID3]
+        results[0], results[1], results[8] = {"y": 0}, {"z": 0}, None
+        out = _mo_output(tmp_path, capsys, _floats("AB"), _GRID3, results, _yz(), partial=True)
+        assert _block(out, "Top 3 observed runs") == [
+            "Top 3 observed runs by overall desirability:",
+            "  1. Run #3 (D=0.7886): A=0, B=10",
+            "  2. Run #6 (D=0.6908): A=5, B=10",
+            "  3. Run #5 (D=0.5708): A=5, B=5"]
+
+    def test_weights_that_add_up_to_one(self, tmp_path, capsys):
+        """Weights 0.25 and 0.75, z = A + 2B: B only costs, so B = 0, and
+        D(A) = exp(0.25 ln((A + 1) / 22) + 0.75 ln((31.5 - A) / 33)) peaks
+        at A = 7.125; on the grid A = 7, D = 0.6211."""
+        from doe.models import ResponseVar
+        responses = [ResponseVar("y", "maximize", weight=.25),
+                     ResponseVar("z", "minimize", weight=.75)]
+        out = _mo_output(tmp_path, capsys, _floats("AB"), _GRID3,
+                         [{"y": a + b, "z": a + 2 * b} for a, b in _GRID3], responses)
+        assert "Overall desirability: D = 0.6211" in out
+        assert _block(out, "Recommended settings:") == [
+            "Recommended settings:", "  A = 7", "  B = 0", "  (from RSM model prediction)"]
+        # Run 4 (5, 0): exp(0.25 ln(6 / 22) + 0.75 ln(26.5 / 33)) = 0.6130.
+        assert _block(out, "Top 3 observed runs") == [
+            "Top 3 observed runs by overall desirability:",
+            "  1. Run #4 (D=0.6130): A=5, B=0",
+            "  2. Run #7 (D=0.6098): A=10, B=0",
+            "  3. Run #2 (D=0.5241): A=0, B=5"]
+
+    def test_a_quadratic_is_tried_from_one_run_more_than_its_terms(self, tmp_path, capsys):
+        """Two factors: six quadratic terms, so seven runs try the quadratic,
+        which fits y = -(A - 5)^2 - (B - 5)^2 + AB / 10 exactly."""
+        points = _GRID3[:7]
+        out = _mo_output(tmp_path, capsys, _floats("AB"), points,
+                         [{"y": -(a - 5) ** 2 - (b - 5) ** 2 + a * b / 10, "z": a + b}
+                          for a, b in points], _yz())
+        assert "  y: R² = 1.0000 (quadratic)" in out
+
+    def test_no_run_with_every_response(self, tmp_path, capsys):
+        results = [{"y": a + b} if i < 4 else {"z": a} for i, (a, b) in enumerate(_GRID3)]
+        out = _mo_output(tmp_path, capsys, _floats("AB"), _GRID3, results, _yz())
+        assert out == "No runs with complete data for all responses.\n"
+
+    def test_no_feasible_run_but_a_feasible_grid_point(self, tmp_path, capsys):
+        """1 <= A + B <= 4 rules out every run (sums 0, 5, 10, ...); on the
+        grid the best is A = 0, B = 4: d_y = 5 / 22, d_z = 10.5 / 11,
+        D = 0.4658."""
+        out = _mo_output(tmp_path, capsys, _floats("AB"), _GRID3,
+                         [{"y": a + b, "z": a} for a, b in _GRID3], _yz(),
+                         ["A + B >= 1", "A + B <= 4"])
+        assert "Overall desirability: D = 0.4658" in out
+        assert _block(out, "Recommended settings:") == [
+            "Recommended settings:", "  A = 0", "  B = 4", "  (from RSM model prediction)"]
+
+    def test_no_note_when_nothing_is_desirable(self, tmp_path, capsys):
+        """Bounds 100..200 for y, which never passes 20: D = 0 everywhere,
+        and no constraint was broken to say so about."""
+        from doe.models import ResponseVar
+        out = _mo_output(tmp_path, capsys, _floats("AB"), _GRID3,
+                         [{"y": a + b, "z": a} for a, b in _GRID3],
+                         [ResponseVar("y", "maximize", bounds=[100, 200]),
+                          ResponseVar("z", "minimize")])
+        assert "Overall desirability: D = 0.0000" in out
+        assert "Note:" not in out
+
+    def _centre_study(self, tmp_path, capsys, constraints):
+        """A 2^2 factorial and three centre runs: y = A + B, 3 more at the
+        centre, so y's quadratic has its squares only in total and the grid
+        is not searched; z = 20 - A - B. A is in mm."""
+        points = [(0, 0), (10, 0), (0, 10), (10, 10), (5, 5), (5, 5), (5, 5)]
+        results = [{"y": a + b + (3 if a == 5 else 0), "z": 20 - a - b} for a, b in points]
+        return _mo_output(tmp_path, capsys, _floats("AB", unit="mm"), points, results, _yz(),
+                          constraints)
+
+    def test_the_best_feasible_observed_run_without_a_grid(self, tmp_path, capsys):
+        """A + B <= 10 rules out (10, 10). y spans 0..20 and z 0..20 (bounds
+        -1..21): a centre run has d_y = 14 / 22 and d_z = 11 / 22, D =
+        0.5641, above (10, 0)'s 0.5; the first centre run is run 5."""
+        out = self._centre_study(tmp_path, capsys, ["A + B <= 10"])
+        assert "Overall desirability: D = 0.5641" in out
+        assert _block(out, "Recommended settings:") == [
+            "Recommended settings:", "  A = 5 mm", "  B = 5", "  (from observed run #5)"]
+        from doe.rsm import RSMModel
+        note = RSMModel("y", {}, 0, 0, {}, 0, pooled_squares=["A^2", "B^2"],
+                        curvature_df=1).curvature_note()
+        assert (f"Note: y: {note}. The model grid is not searched; the settings are "
+                "the best observed run's.") in out.splitlines()
+
+    def test_three_factors_are_searched_on_the_full_grid(self, tmp_path, capsys):
+        """y = A + B and z = A + C on the 2^3 corners (bounds -1..21 for
+        both): B = 10 and C = 0, and D(A) = (A + 11)(21 - A) / 22^2 peaks
+        at A = 5, a grid point: D = 16 / 22 = 0.7273."""
+        import itertools
+        points = list(itertools.product((0, 10), repeat=3))
+        out = _mo_output(tmp_path, capsys, _floats("ABC"), points,
+                         [{"y": a + b, "z": a + c} for a, b, c in points], _yz())
+        assert "Overall desirability: D = 0.7273" in out
+        assert _block(out, "Recommended settings:") == [
+            "Recommended settings:", "  A = 5", "  B = 10", "  C = 0",
+            "  (from RSM model prediction)"]
+
+    def test_four_factors_are_searched_by_5000_seeded_draws(self, tmp_path, capsys):
+        """Four factors: 5000 uniform draws per factor from default_rng(0),
+        factor by factor; the best by D (worked out here from the exact
+        fits y = A + B, z = A + C) is recommended."""
+        import itertools
+
+        import numpy as np
+        points = list(itertools.product((0, 10), repeat=4))
+        out = _mo_output(tmp_path, capsys, _floats("ABCD"), points,
+                         [{"y": a + b, "z": a + c} for a, b, c, d in points], _yz())
+        rng = np.random.default_rng(0)
+        a, b, c, d = (rng.uniform(0.0, 10.0, size=5000) for _ in range(4))
+        dy = np.clip((a + b + 1) / 22, 0, 1)
+        dz = np.clip((21 - a - c) / 22, 0, 1)
+        i = int(np.argmax(np.sqrt(dy * dz)))
+        assert _block(out, "Recommended settings:") == [
+            "Recommended settings:", f"  A = {a[i]:.4g}", f"  B = {b[i]:.4g}",
+            f"  C = {c[i]:.4g}", f"  D = {d[i]:.4g}", "  (from RSM model prediction)"]
+
+    @pytest.mark.parametrize("constraints, expected", [
+        # Blue adds 3 to y: y = A + 3 [blue], z = A / 2 (bounds -0.65..13.65
+        # and -0.25..5.25). Blue peaks at A = 3.425, red at A = 4.925.
+        ((), ["  A = 3 mm", "  C = blue"]),
+        (['C == "red"', "A <= 8"], ["  A = 5 mm", "  C = red"]),
+    ])
+    def test_a_categorical_factor_on_the_grid(self, tmp_path, capsys, constraints, expected):
+        points = [(a, c) for a in (0, 10) for c in ("red", "blue")]
+        factors = [Factor("A", ["0", "10"], "continuous", dtype="float", unit="mm"),
+                   Factor("C", ["red", "blue"], "categorical")]
+        out = _mo_output(tmp_path, capsys, factors, points,
+                         [{"y": a + (3 if c == "blue" else 0), "z": a / 2} for a, c in points],
+                         _yz(), constraints)
+        assert _block(out, "Recommended settings:") == [
+            "Recommended settings:", *expected, "  (from RSM model prediction)"]
+
+    def test_a_grid_point_on_a_constraint_is_feasible(self, tmp_path, capsys):
+        """A and B on 0..1: the grid's fourth A is 3 * 0.1 = 0.30000000000000004
+        in floating point, written 0.3, which satisfies A <= 0.3. y = A is
+        maximised and z = B minimised, so the best feasible point is A = 0.3,
+        B = 0."""
+        factors = [Factor(n, ["0", "1"], "continuous", dtype="float") for n in "AB"]
+        points = [(a, b) for a in (0, .5, 1) for b in (0, .5, 1)]
+        out = _mo_output(tmp_path, capsys, factors, points,
+                         [{"y": a, "z": b} for a, b in points], _yz(), ["A <= 0.3"])
+        assert _block(out, "Recommended settings:") == [
+            "Recommended settings:", "  A = 0.3", "  B = 0", "  (from RSM model prediction)"]
+
+    def test_of_equally_desirable_grid_points_the_first_by_a_then_b(self, tmp_path, capsys):
+        """y = A + B with bounds 0..14.5 is fully desirable from A + B = 15 on,
+        and z = A with bounds 10..20 everywhere: D = 1 on every grid point
+        with A + B >= 15, above every run's (A + B <= 10). The first of them
+        in A, then B, is A = 5, B = 10."""
+        from doe.models import ResponseVar
+        points = [(0, 0), (10, 0), (0, 10), (5, 5)]
+        out = _mo_output(tmp_path, capsys, _floats("AB"), points,
+                         [{"y": a + b, "z": a} for a, b in points],
+                         [ResponseVar("y", "maximize", bounds=[0, 14.5]),
+                          ResponseVar("z", "minimize", bounds=[10, 20])])
+        assert "Overall desirability: D = 1.0000" in out
+        assert _block(out, "Recommended settings:") == [
+            "Recommended settings:", "  A = 5", "  B = 10", "  (from RSM model prediction)"]
+
+    def test_a_whole_number_factor_is_searched_at_whole_numbers(self, tmp_path, capsys):
+        """A whole number on 0..5, y = A maximised with bounds -0.5..5 and z =
+        A minimised (bounds -0.25..5.25): D(A)^2 = (A + 0.5)(5.25 - A) / 5.5^2
+        peaks at A = 2.375; of the whole numbers A = 2 is best, D =
+        sqrt(2.5 * 3.25) / 5.5 = 0.5183 (2.5 would give 0.5222)."""
+        from doe.models import ResponseVar
+        factors = [Factor("A", ["0", "5"], "continuous", dtype="int")]
+        out = _mo_output(tmp_path, capsys, factors, [(0,), (5,)],
+                         [{"y": a, "z": a} for (a,) in [(0,), (5,)]],
+                         [ResponseVar("y", "maximize", bounds=[-0.5, 5]),
+                          ResponseVar("z", "minimize")])
+        assert "Overall desirability: D = 0.5183" in out
+        assert _block(out, "Recommended settings:") == [
+            "Recommended settings:", "  A = 2", "  (from RSM model prediction)"]
+
+    def test_an_unlocated_surface_recommends_no_grid_point_however_good(self, tmp_path, capsys):
+        """Runs on 2.5..7.5 inside the factors' 0..10: y = 20 - A - B, 0.5
+        more at the centre, and z = A + B, both with bounds 0..20. The model
+        puts the grid's first point (0, 0) above every run, but y's
+        curvature is unlocated, so the best observed run, (2.5, 2.5) at D =
+        0.75, is recommended."""
+        from doe.models import ResponseVar
+        points = [(2.5, 2.5), (7.5, 2.5), (2.5, 7.5), (7.5, 7.5), (5, 5), (5, 5), (5, 5)]
+        out = _mo_output(tmp_path, capsys, _floats("AB"), points,
+                         [{"y": 20 - a - b + (0.5 if a == 5 else 0), "z": a + b}
+                          for a, b in points],
+                         [ResponseVar("y", "maximize", bounds=[0, 20]),
+                          ResponseVar("z", "minimize", bounds=[0, 20])])
+        assert "Overall desirability: D = 0.7500" in out
+        assert _block(out, "Recommended settings:") == [
+            "Recommended settings:", "  A = 2.5", "  B = 2.5", "  (from observed run #1)"]
+
+    def test_a_categorical_level_that_reads_as_a_number_keeps_its_text(self, tmp_path, capsys):
+        """Supplier codes 01, 02 and 03 are whole numbers as text, but a
+        categorical level is written as given: supplier 02 adds 3 to y, so
+        the recommendation names "02", not 2."""
+        points = [(a, c) for a in (0, 10) for c in ("01", "02", "03")]
+        factors = [Factor("A", ["0", "10"], "continuous", dtype="float"),
+                   Factor("Supplier", ["01", "02", "03"], "categorical")]
+        out = _mo_output(tmp_path, capsys, factors, points,
+                         [{"y": a + (3 if c == "02" else 0), "z": a / 2} for a, c in points],
+                         _yz())
+        assert _block(out, "Recommended settings:")[2] == "  Supplier = 02"
+
+    def test_no_quadratic_from_as_many_runs_as_its_terms(self, tmp_path, capsys):
+        """Six runs on three levels of each factor estimate all six of a
+        quadratic's terms but leave no residual: it is not tried, and the
+        linear model is used though y = A + B - (A - 5)^2 / 5 is curved."""
+        points = [(0, 0), (10, 0), (0, 10), (10, 10), (5, 0), (0, 5)]
+        out = _mo_output(tmp_path, capsys, _floats("AB"), points,
+                         [{"y": a + b - (a - 5) ** 2 / 5, "z": a} for a, b in points], _yz())
+        assert "  y: R² = 0.9224 (linear)" in out.splitlines()
+
+
+class TestFractionSearch:
+    """design._fractional_factorial_matrix's search for the smallest fraction."""
+
+    def test_a_resolution_above_the_factor_count_is_refused_over_budget(self):
+        """Resolution V on 4 factors needs the full 2^4: refused under a
+        budget of 10 runs (though 2 x 4 = 8 is under it), built under 16."""
+        from doe.design import _fractional_factorial_matrix
+        assert _fractional_factorial_matrix(4, 5, max_runs=10) is None
+        assert _fractional_factorial_matrix(4, 5, max_runs=16).shape == (16, 4)
+
+    @pytest.mark.parametrize("min_res", [0, 3])
+    def test_past_the_catalogue_every_interaction_is_offered_longest_first(
+            self, monkeypatch, min_res):
+        """130 factors need 2^8 runs, past the minimum-aberration catalogue
+        (80 factors in 256 runs), so the generator search picks the other
+        122: it is offered every interaction of the 8 base factors, the
+        8-letter word first and the 2-letter ones last."""
+        from itertools import combinations
+
+        import doe.design as design
+        offered = []
+
+        def search(base_letters, interactions, n_extra, factor_names):
+            offered.append((base_letters, interactions, n_extra))
+            return interactions[:n_extra]
+
+        monkeypatch.setattr(design, "_best_generator_choice", search)
+        matrix = design._fractional_factorial_matrix(130, min_res)
+        assert matrix.shape == (256, 130)
+        letters = list("abcdefgh")
+        assert offered == [(letters, ["".join(c) for r in range(8, 1, -1)
+                                      for c in combinations(letters, r)], 122)]
