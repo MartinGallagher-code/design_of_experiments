@@ -299,7 +299,7 @@ class TestPlanNextBatch:
         matrix, cfg = self._study(tmp_path, constraints=["A + B <= 8"])
         acfg = AdaptiveConfig(strategy=strategy, batch_size=4, stopping_max_phases=10)
         new, _ = plan_next_batch(matrix, cfg, acfg, seed=2)
-        assert "Constraints removed" not in capsys.readouterr().out
+        assert "Constraints removed" not in capsys.readouterr().err
         assert all(float(r.factor_values["A"]) + float(r.factor_values["B"]) <= 8
                    for r in new.runs)
 

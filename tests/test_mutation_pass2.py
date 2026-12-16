@@ -1,0 +1,1689 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Martin J. Gallagher
+"""DOE-040, second pass: hand-checked values for the survivors of the fresh
+mutation run on 0.9.2's code.
+
+Each test names what it pins and works the expected value out in its
+comment. docs/mutation-survivors.txt lists the survivors left, with the
+reason each is equivalent, presentation or search.
+"""
+
+import json
+
+import pytest
+
+from doe.adaptive import AdaptiveState, _load_state, _save_state, _state_filename
+from doe.models import Factor
+from doe.rsm import RSMModel, optimize_surface
+
+# gain in coded units c (x = 5 + 5c): -(5c - 5)^2 for each factor, highest
+# (0) at x = y = 10 (test_constraints_commands' surface).
+_XY = [Factor("x", ["0", "10"], "continuous"), Factor("y", ["0", "10"], "continuous")]
+_GAIN = {"intercept": -50.0, "x": 50.0, "y": 50.0, "x^2": -25.0, "y^2": -25.0, "x*y": 0.0}
+
+
+class TestAdaptiveStateFile:
+    def test_stop_reason_survives_a_save_and_load(self, tmp_path):
+        state = AdaptiveState(phase=2, total_runs=7,
+                              completed_phases=[{"phase": 1, "n_runs": 3}],
+                              should_stop=True, stop_reason="Maximum phases reached (2)")
+        _save_state(state, str(tmp_path))
+        assert _load_state(str(tmp_path)) == state
+
+    def test_the_file_is_indented_json(self, tmp_path):
+        _save_state(AdaptiveState(phase=1, total_runs=3), str(tmp_path))
+        text = (tmp_path / "adaptive_state.json").read_text()
+        assert text == json.dumps({"phase": 1, "total_runs": 3, "completed_phases": [],
+                                   "should_stop": False, "stop_reason": ""}, indent=2)
+
+    def test_an_x_at_either_end_of_the_name_is_kept(self):
+        """Only underscores are stripped from the ends of the safe name."""
+        assert _state_filename("Xray_X") == "adaptive_state_Xray_X.json"
+        assert _state_filename("_x_") == "adaptive_state_x.json"
+
+
+class TestOptimizeSurfaceResults:
+    """The whole dictionary ``optimize_surface`` returns on each of its
+    paths, not only the settings."""
+
+    def test_pooled_curvature_has_no_optimum(self):
+        """Squared terms estimated only in total (centre points): no
+        located optimum, and the model's own note says why."""
+        model = RSMModel("gain", dict(_GAIN), 1.0, 1.0, {}, 0.0,
+                         pooled_squares=["x^2", "y^2"], curvature_df=1)
+        assert optimize_surface(model, ["x", "y"], _XY) == {
+            "optimal_settings": {}, "predicted_value": 0.0,
+            "converged": False, "accepted": False,
+            "reason": model.curvature_note()}
+
+    def test_constrained_optimum(self):
+        """x + y + z <= 10 with z = 2: the best point with x + y <= 8 is
+        x = y = 4, where each factor gives -(5(-0.2) - 5)^2 = -36."""
+        model = RSMModel("gain", dict(_GAIN), 1.0, 1.0, {}, 0.0)
+        r = optimize_surface(model, ["x", "y"], _XY,
+                             constraints=["x + y + z <= 10"], fixed_factors={"z": "2"})
+        assert r == {
+            "optimal_settings": {"x": "4", "y": "4"},
+            "predicted_value": pytest.approx(-72.0),
+            "converged": False, "accepted": True,
+            "reason": ("The unconstrained optimum (x=10, y=10) breaks the constraint "
+                       "'x + y + z <= 10'; this is the best point found that "
+                       "satisfies every constraint"),
+            "unconstrained_settings": {"x": "10", "y": "10"},
+            "broken_constraint": "x + y + z <= 10"}
+
+    def test_no_feasible_point(self):
+        model = RSMModel("gain", dict(_GAIN), 1.0, 1.0, {}, 0.0)
+        assert optimize_surface(model, ["x", "y"], _XY, constraints=["x < -1"]) == {
+            "optimal_settings": {}, "predicted_value": 0.0,
+            "converged": False, "accepted": False,
+            "reason": ("The unconstrained optimum (x=10, y=10) breaks the constraint "
+                       "'x < -1', and no sampled point in the factor ranges "
+                       "satisfies every constraint"),
+            "unconstrained_settings": {"x": "10", "y": "10"},
+            "broken_constraint": "x < -1"}
+
+
+# ---------------------------------------------------------------------------
+# adaptive._mixture_batch and _mixture_model_guided (DOE-034 F18)
+# ---------------------------------------------------------------------------
+
+def _blend_cfg(constraints=()):
+    from doe.models import DOEConfig, ResponseVar
+    factors = [Factor(n, ["0", "100"], type="continuous", dtype="float") for n in "abc"]
+    return DOEConfig(factors=factors, fixed_factors={},
+                     responses=[ResponseVar("y", "maximize"), ResponseVar("z", "minimize")],
+                     block_count=1, test_script="", operation="mixture_simplex_centroid",
+                     processed_directory="", out_directory="", constraints=list(constraints))
+
+
+# The seven simplex-centroid blends, as proportions of a, b, c.
+_CENTROID = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (.5, .5, 0), (.5, 0, .5), (0, .5, .5),
+             (1 / 3, 1 / 3, 1 / 3)]
+
+
+def _blend_runs(blends):
+    from doe.models import ExperimentRun
+    return [ExperimentRun(i, 1, {n: f"{100 * p:.6g}" for n, p in zip("abc", b)})
+            for i, b in enumerate(blends, start=1)]
+
+
+def _y(b):
+    a, bb, c = b
+    return 10 * a + 12 * bb + 8 * c + 20 * a * bb + 5 * a * c - 10 * bb * c
+
+
+def _z(b):
+    a, bb, c = b
+    return 3 * a + bb + 2 * c + 4 * a * bb
+
+
+def _settings(cfg, shares):
+    from doe.design import _mixture_settings
+    return _mixture_settings(cfg, list(shares))
+
+
+def _explore_picks(known, n, rng, feasible=None, cfg=None):
+    """explore as its docstring has it: for each run, of uniformly random
+    blends (max(100, 20 n) of them), the one farthest from every blend so
+    far; with a constraint, the farthest one that satisfies it."""
+    import numpy as np
+    points, picks = np.array(known, dtype=float), []
+    for _ in range(n):
+        cand = rng.dirichlet(np.ones(3), size=max(100, n * 20))
+        nearest = np.array([min(np.linalg.norm(c - p) for p in points) for c in cand])
+        order = sorted(range(len(cand)), key=lambda j: -nearest[j])
+        pick = order[0]
+        if feasible is not None:
+            pick = next((j for j in order if feasible(_settings(cfg, cand[j]))), pick)
+        picks.append(cand[pick])
+        points = np.vstack([points, cand[pick]])
+    return picks
+
+
+def _refine_picks(best, n, rng, feasible=None, cfg=None):
+    """refine: each run (1 - s) best + s d, s uniform on [0, 0.25] and d a
+    uniform blend, redrawn (up to 50 times) until it satisfies the
+    constraints."""
+    import numpy as np
+    picks = []
+    for _ in range(n):
+        for _draw in range(50):
+            s = rng.uniform(0.0, 0.25)
+            shares = (1 - s) * np.array(best) + s * rng.dirichlet(np.ones(3))
+            if feasible is None or feasible(_settings(cfg, shares)):
+                break
+        picks.append(shares)
+    return picks
+
+
+class TestMixtureNextBatch:
+    def _batch(self, strategy, n, seed=3, constraints=(), resp=0, blends=_CENTROID,
+               values=None):
+        import numpy as np
+        from doe.adaptive import _mixture_batch
+        from doe.constraints import broken_constraint, parse_constraints
+        cfg = _blend_cfg(constraints)
+        runs = _blend_runs(blends)
+        f = _y if resp == 0 else _z
+        responses = {r.run_id: (values[i] if values else f(b))
+                     for i, (r, b) in enumerate(zip(runs, blends))}
+        feasible = None
+        if constraints:
+            parsed = parse_constraints(list(constraints))
+            feasible = lambda s: broken_constraint(s, parsed, {}) is None  # noqa: E731
+        out = _mixture_batch(strategy, runs, responses, cfg.responses[resp], cfg, n,
+                             np.random.default_rng(seed), 10, feasible, seed)
+        return out, cfg, runs, responses, feasible
+
+    def test_explore_takes_the_farthest_blend_each_time(self):
+        """Six runs, so 120 candidates each (20 n > 100)."""
+        import numpy as np
+        out, cfg, *_ = self._batch("explore", 6)
+        expected = _explore_picks(_CENTROID, 6, np.random.default_rng(3))
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in expected]
+        assert [(r.run_id, r.block_id) for r in out] == [(i, 1) for i in range(11, 17)]
+
+    def test_explore_skips_blends_that_break_a_constraint(self):
+        import numpy as np
+        out, cfg, _, _, feasible = self._batch("explore", 3, constraints=["c <= 20"])
+        expected = _explore_picks(_CENTROID, 3, np.random.default_rng(3), feasible, cfg)
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in expected]
+        assert all(float(r.factor_values["c"]) <= 20 for r in out)
+
+    def test_explore_with_no_feasible_blend_keeps_the_farthest(self):
+        """No blend has a + b + c above 100: the farthest blend is kept,
+        for plan_next_batch to drop and report."""
+        import numpy as np
+        out, cfg, *_ = self._batch("explore", 2, constraints=["a + b + c > 101"])
+        expected = _explore_picks(_CENTROID, 2, np.random.default_rng(3))
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in expected]
+
+    def test_refine_steps_from_the_best_blend(self):
+        """y is highest at the a-b edge midpoint (0.5, 0.5, 0): 16."""
+        import numpy as np
+        out, cfg, *_ = self._batch("refine", 8)
+        expected = _refine_picks((.5, .5, 0), 8, np.random.default_rng(3))
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in expected]
+        assert [(r.run_id, r.block_id) for r in out] == [(i, 1) for i in range(11, 19)]
+        # Each proposal is at most a quarter of the way to another blend.
+        for r in out:
+            shares = [float(r.factor_values[n]) / 100 for n in "abc"]
+            assert max(abs(s - b) for s, b in zip(shares, (.5, .5, 0))) <= .25 + 1e-6
+
+    def test_refine_minimises_from_the_lowest_blend(self):
+        """z (minimise) is lowest at the b vertex (0, 1, 0): 1."""
+        import numpy as np
+        out, cfg, *_ = self._batch("refine", 4, resp=1)
+        expected = _refine_picks((0, 1, 0), 4, np.random.default_rng(3))
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in expected]
+
+    def test_refine_centres_on_the_best_feasible_blend(self):
+        """b <= 40 rules out the blends with b = 0.5 or 1, the best among
+        them (0.5, 0.5, 0) included. Of the rest the centroid is best:
+        y = 10 + 15/9 = 11.67, over (0.5, 0, 0.5) at 10.25, a at 10 and c
+        at 8. (The centroid's run is written 33.3333, so that is its blend.)"""
+        import numpy as np
+        out, cfg, _, _, feasible = self._batch("refine", 3, constraints=["b <= 40"])
+        best = (.333333, .333333, .333333)
+        assert _y(best) == pytest.approx(11.667, abs=1e-3)
+        expected = _refine_picks(best, 3, np.random.default_rng(3), feasible, cfg)
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in expected]
+
+    def test_refine_with_no_feasible_run_centres_on_the_best(self):
+        import numpy as np
+        out, cfg, _, _, feasible = self._batch("refine", 2, constraints=["a > 101"])
+        expected = _refine_picks((.5, .5, 0), 2, np.random.default_rng(3), feasible, cfg)
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in expected]
+
+    @pytest.mark.parametrize("n, n_refine", [(1, 1), (2, 1), (4, 2), (5, 2)])
+    def test_balanced_is_half_refine_then_explore(self, n, n_refine):
+        """refine for n // 2 runs (at least 1), explore for the rest (at
+        least 1), from one random stream: a batch of 1 gets one of each."""
+        import numpy as np
+        out, cfg, *_ = self._batch("balanced", n)
+        rng = np.random.default_rng(3)
+        refined = _refine_picks((.5, .5, 0), n_refine, rng)
+        explored = _explore_picks(_CENTROID, max(1, n - n_refine), rng)
+        assert [r.factor_values for r in out] == [_settings(cfg, p)
+                                                  for p in refined + explored]
+        assert [r.run_id for r in out] == list(range(11, 11 + len(refined) + len(explored)))
+
+    def test_bayesian_proposes_by_expected_improvement(self, capsys):
+        import numpy as np
+        from doe.adaptive import _propose_ei_batch
+        from doe.bo import fit_gp
+        out, cfg, runs, responses, _ = self._batch("bayesian", 3, seed=4)
+        known = np.array(_CENTROID, dtype=float)
+        y = np.array([responses[r.run_id] for r in runs])
+        gp = fit_gp(known, y, seed=4)
+        chosen = _propose_ei_batch(gp, 3, lambda k, g: g.dirichlet(np.ones(3), size=k),
+                                   direction="maximize", seed=4)
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in chosen]
+        assert [(r.run_id, r.block_id) for r in out] == [(11, 1), (12, 1), (13, 1)]
+        assert capsys.readouterr().out == ""
+
+    def test_bayesian_minimises(self, capsys):
+        import numpy as np
+        from doe.adaptive import _propose_ei_batch
+        from doe.bo import fit_gp
+        out, cfg, runs, responses, _ = self._batch("bayesian", 2, seed=4, resp=1)
+        gp = fit_gp(np.array(_CENTROID, dtype=float),
+                    np.array([responses[r.run_id] for r in runs]), seed=4)
+        chosen = _propose_ei_batch(gp, 2, lambda k, g: g.dirichlet(np.ones(3), size=k),
+                                   direction="minimize", seed=4)
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in chosen]
+
+    def test_bayesian_that_cannot_fit_explores_and_says_so(self, capsys, monkeypatch):
+        import numpy as np
+        from doe import bo
+
+        def fail(*a, **k):
+            raise np.linalg.LinAlgError("singular")
+        monkeypatch.setattr(bo, "fit_gp", fail)
+        out, cfg, *_ = self._batch("bayesian", 2, seed=4)
+        assert capsys.readouterr().out == (
+            "Note: bayesian could not fit its Gaussian process (singular); "
+            "these runs come from the explore strategy instead.\n")
+        expected = _explore_picks(_CENTROID, 2, np.random.default_rng(4))
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in expected]
+
+
+class TestMixtureModelGuided:
+    def _batch(self, n, resp=0, blends=_CENTROID, seed=7):
+        return TestMixtureNextBatch()._batch("model_guided", n, seed=seed, resp=resp,
+                                             blends=blends)
+
+    def _expected(self, cfg, runs, responses, resp, n, seed, blends):
+        """The Scheffé optimum, then the candidates (max(200, 50 n) uniform
+        blends) in order of prediction variance x'(X'X)^-1 x, each kept if
+        more than 0.2 from every blend kept, then explore for any left."""
+        import numpy as np
+        from doe.mixture import fit_scheffe, optimize_on_simplex, scheffe_form, scheffe_row
+        model = fit_scheffe(runs, responses, list("abc"),
+                            model_form=scheffe_form(3, len(runs)))
+        opt = optimize_on_simplex(model, cfg.factors, cfg.responses[resp].optimize)
+        rng = np.random.default_rng(seed)
+        X = np.array([scheffe_row(list(b), model.model_form) for b in blends])
+        inv = np.linalg.pinv(X.T @ X)
+        cand = rng.dirichlet(np.ones(3), size=max(200, n * 50))
+        var = [scheffe_row(list(c), model.model_form) @ inv
+               @ scheffe_row(list(c), model.model_form) for c in cand]
+        kept = [np.array(opt.proportions)]
+        for j in sorted(range(len(cand)), key=lambda j: -var[j]):
+            if len(kept) == n:
+                break
+            if all(np.linalg.norm(cand[j] - k) > 0.2 for k in kept):
+                kept.append(cand[j])
+        kept += _explore_picks(blends, n - len(kept), rng) if len(kept) < n else []
+        return model, opt, kept
+
+    def test_optimum_then_the_most_uncertain_blends(self, capsys):
+        out, cfg, runs, responses, _ = self._batch(4)
+        model, opt, kept = self._expected(cfg, runs, responses, 0, 4, 7, _CENTROID)
+        assert model.model_form == "quadratic"
+        assert out[0].factor_values == {"a": "45", "b": "55", "c": "0"}
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in kept]
+        assert [r.run_id for r in out] == [11, 12, 13, 14]
+        assert capsys.readouterr().out == ""
+
+    def test_minimise_starts_at_the_lowest_blend(self):
+        """z = 3a + b + 2c + 4ab is lowest at the b vertex: 1."""
+        out, cfg, runs, responses, _ = self._batch(2, resp=1)
+        assert out[0].factor_values == {"a": "0", "b": "100", "c": "0"}
+        _, _, kept = self._expected(cfg, runs, responses, 1, 2, 7, _CENTROID)
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in kept]
+
+    def test_too_few_runs_for_a_quadratic_fit_the_linear_form(self, capsys):
+        """Four blends leave no degree of freedom over the quadratic form's
+        six terms, so the linear form (three terms) is fitted
+        (``scheffe_form``) and the batch starts at its optimum."""
+        blends = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1 / 3, 1 / 3, 1 / 3)]
+        out, cfg, runs, responses, _ = self._batch(2, blends=blends)
+        model, opt, kept = self._expected(cfg, runs, responses, 0, 2, 7, blends)
+        assert model.model_form == "linear"
+        assert capsys.readouterr().out == ""
+        assert out[0].factor_values == _settings(cfg, opt.proportions)
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in kept]
+
+    def test_a_batch_larger_than_the_spaced_blends_is_topped_up_by_explore(self):
+        out, cfg, runs, responses, _ = self._batch(30)
+        _, _, kept = self._expected(cfg, runs, responses, 0, 30, 7, _CENTROID)
+        assert len(kept) == 30
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in kept]
+        assert [r.run_id for r in out] == list(range(11, 41))
+
+    def test_without_a_model_of_every_term_it_explores_and_says_so(self, capsys):
+        """Every blend has a = 0, so a's term cannot be estimated."""
+        import numpy as np
+        blends = [(0, 1, 0), (0, .5, .5), (0, 0, 1), (0, .25, .75)]
+        out, cfg, *_ = self._batch(2, blends=blends)
+        assert capsys.readouterr().out == (
+            "Note: model_guided has no Scheffé model that estimates every term from "
+            "these runs; these runs come from the explore strategy instead.\n")
+        expected = _explore_picks(blends, 2, np.random.default_rng(7))
+        assert [r.factor_values for r in out] == [_settings(cfg, p) for p in expected]
+
+
+# ---------------------------------------------------------------------------
+# design: the mixture candidates and efficiencies, Resolution V generators,
+# the categorical signs of a definitive screening design
+# ---------------------------------------------------------------------------
+
+def test_mixture_candidates_of_three_components():
+    """Every vertex, every edge midpoint, the centroid, then the axial
+    blends: (q + 1) / 2q = 2/3 of one component and 1/2q = 1/6 of each other."""
+    from doe.design import _mixture_candidates
+    third, sixth = 1 / 3, 1 / 6
+    expected = [[1, 0, 0], [0, 1, 0], [0, 0, 1],
+                [.5, .5, 0], [.5, 0, .5], [0, .5, .5],
+                [third, third, third],
+                [2 / 3, sixth, sixth], [sixth, 2 / 3, sixth], [sixth, sixth, 2 / 3]]
+    got = _mixture_candidates(3)
+    assert len(got) == len(expected)
+    for point, want in zip(got, expected):
+        assert point == pytest.approx(want)
+
+
+@pytest.mark.parametrize("k, n_extra, generators", [
+    # 2^(8-2): G = ABCD, H = ABEF; the words ABCDG, ABEFH and CDEFGH are
+    # all five letters or more, so it is Resolution V.
+    (6, 2, ["abcd", "abef"]),
+    # 2^(11-4): columns 15, 51, 85 and 106 of the 128-run base.
+    (7, 4, ["abcd", "abef", "aceg", "bdfg"]),
+])
+def test_resolution_v_generators_name_only_their_letters(k, n_extra, generators):
+    from doe.design import _resolution_generators
+    assert _resolution_generators(list("abcdefg"[:k]), n_extra) == generators
+
+
+class TestMixtureDesignEfficiency:
+    """``_evaluate_mixture_design`` scores the blends as proportions,
+    whatever units the components are written in."""
+
+    def _eval(self, blends, low, high):
+        from doe.design import _evaluate_mixture_design
+        from doe.models import DesignMatrix, DOEConfig, ExperimentRun
+        factors = [Factor(n, [str(low), str(high)], type="continuous", dtype="float")
+                   for n in "abc"]
+        cfg = DOEConfig(factors=factors, fixed_factors={}, responses=[], block_count=1,
+                        test_script="", operation="mixture_simplex_lattice",
+                        processed_directory="", out_directory="")
+        runs = [ExperimentRun(i, 1, {n: str(low + p * (high - low)) for n, p in zip("abc", b)})
+                for i, b in enumerate(blends, start=1)]
+        return _evaluate_mixture_design(DesignMatrix(runs, list("abc"), "x"), cfg)
+
+    def test_the_lattice_twice_scores_100_percent(self):
+        """The {3, 2} lattice run twice (12 runs) is fitted with the
+        quadratic form (p = 6) and is its own reference: M = M*, so D is
+        100%; every point has leverage 6/12, so G = 6 / (12 x 0.5) = 100%."""
+        lattice = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (.5, .5, 0), (.5, 0, .5), (0, .5, .5)]
+        for low, high in [(0, 1), (10, 30), (0, 100)]:
+            m = self._eval(lattice * 2, low, high)
+            assert m == {"scheffe_terms": 6.0, "d_efficiency": pytest.approx(100.0),
+                         "g_efficiency": pytest.approx(100.0)}
+
+    def test_the_centroid_design_in_any_units(self):
+        """The 7-run simplex-centroid design scores the same in 10..30 as
+        in proportions: the quadratic form's |X'X/7| over the lattice's."""
+        centroid = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (.5, .5, 0), (.5, 0, .5), (0, .5, .5),
+                    (1 / 3, 1 / 3, 1 / 3)]
+        base = self._eval(centroid, 0, 1)
+        assert base["scheffe_terms"] == 6.0 and 0 < base["d_efficiency"] < 100
+        assert self._eval(centroid, 10, 30) == pytest.approx(base)
+
+
+class TestCategoricalZeroSigns:
+    def _score(self, c, cols, signs):
+        import itertools
+        return sum(signs[j] * c[j, k] + signs[k] * c[k, j] > 0
+                   for j, k in itertools.combinations(cols, 2))
+
+    def test_up_to_twelve_columns_the_first_best_assignment(self):
+        """Every assignment is tried, in itertools.product order, and the
+        first with the fewest bad pairs wins."""
+        import itertools
+        from doe.conference import conference_matrix
+        from doe.design import _categorical_zero_signs
+        c = conference_matrix(14)
+        cols = list(range(12))
+        signs = _categorical_zero_signs(c, cols, {j: j for j in cols})
+        first_best = min((dict(zip(cols, combo))
+                          for combo in itertools.product((1.0, -1.0), repeat=12)),
+                         key=lambda s: self._score(c, cols, s))
+        assert signs == first_best
+
+    @pytest.mark.parametrize("n_cols", [13, 14])
+    def test_past_twelve_single_flips_until_none_helps(self, n_cols):
+        """Signs of +-1 that no single flip improves."""
+        from doe.conference import conference_matrix
+        from doe.design import _categorical_zero_signs
+        c = conference_matrix(14)
+        cols = list(range(n_cols))
+        signs = _categorical_zero_signs(c, cols, {j: j for j in cols})
+        assert sorted(signs) == cols
+        assert set(signs.values()) <= {1.0, -1.0}
+        score = self._score(c, cols, signs)
+        for j in cols:
+            flipped = {**signs, j: -signs[j]}
+            assert self._score(c, cols, flipped) >= score
+
+    def test_flips_continue_until_a_pass_changes_nothing(self):
+        """A symmetric +-1 matrix (seed 0) where the first pass of flips
+        leaves a flip that still helps: a later pass must make it."""
+        import numpy as np
+        from doe.design import _categorical_zero_signs
+        a = np.random.default_rng(0).choice([-1.0, 1.0], size=(14, 14))
+        c = np.triu(a, 1)
+        c = c + c.T
+        cols = list(range(14))
+        signs = _categorical_zero_signs(c, cols, {j: j for j in cols})
+        score = self._score(c, cols, signs)
+        assert all(self._score(c, cols, {**signs, j: -signs[j]}) >= score for j in cols)
+
+
+class TestDOptimalAugmentExchange:
+    def _cfg(self, factors, operation="full_factorial"):
+        from doe.models import DOEConfig
+        return DOEConfig(factors=factors, fixed_factors={}, responses=[], block_count=1,
+                         test_script="t.sh", operation=operation, processed_directory="",
+                         out_directory="")
+
+    @pytest.mark.parametrize("n_new, seed", [(3, 0), (4, 2), (5, 0)])
+    def test_swaps_continue_until_none_helps(self, n_new, seed):
+        """From (0, 0), the added runs are such that no single run swapped
+        for another candidate (the 3 x 3 grid) raises det(X'X); these
+        starts need more than one pass of swaps to get there."""
+        import itertools
+        import numpy as np
+        from doe.design import _d_optimal_augment
+        from doe.models import ExperimentRun
+        from doe.rsm import _build_design_matrix
+        f = [Factor(n, ["0", "10"], "continuous") for n in "AB"]
+
+        def det(runs):
+            X, _ = _build_design_matrix(runs, ["A", "B"], f, model_type="linear")
+            return np.linalg.det(X.T @ X)
+        existing = [ExperimentRun(1, 1, {"A": "0", "B": "0"})]
+        out = _d_optimal_augment(existing, self._cfg(f), n_new, 1, 1, seed=seed)
+        new, best = out[1:], det(out)
+        for i, c in itertools.product(range(n_new),
+                                      itertools.product(("0", "5", "10"), repeat=2)):
+            trial = new[:i] + [ExperimentRun(0, 2, dict(zip("AB", c)))] + new[i + 1:]
+            assert det(existing + trial) <= best * (1 + 1e-9)
+
+    def test_a_mixture_is_scored_on_the_quadratic_form_when_it_fits(self):
+        """The three vertices plus four blends make seven runs, enough for
+        the quadratic Scheffé form (six terms and one to spare). Its three
+        cross terms need blends with two components, so the edge midpoints
+        must all be among the added runs (the linear form would not need
+        them: more vertices score higher there)."""
+        from doe.design import _d_optimal_augment
+        from doe.models import ExperimentRun
+        f = [Factor(n, ["0", "100"], type="continuous", dtype="float") for n in "abc"]
+        existing = [ExperimentRun(i, 1, dict(zip("abc", v))) for i, v in
+                    enumerate([("100", "0", "0"), ("0", "100", "0"), ("0", "0", "100")], 1)]
+        out = _d_optimal_augment(existing, self._cfg(f, "mixture_simplex_lattice"), 4, 3, 1,
+                                 mixture=True)
+        added = [tuple(r.factor_values[n] for n in "abc") for r in out[3:]]
+        for midpoint in [("50", "50", "0"), ("50", "0", "50"), ("0", "50", "50")]:
+            assert midpoint in added
+
+
+class TestAugmentMessages:
+    """The wording of augment_design's refusals, notes and warnings, and
+    the bound on the number of centre runs."""
+
+    def _square(self, operation="full_factorial"):
+        import itertools
+        from .test_mutation_design import _cfg, _cont, _matrix
+        f = [_cont("A", "1", "3", dtype="float"), _cont("B", "1", "3", dtype="float")]
+        m = _matrix(list(itertools.product((1, 3), repeat=2)), "AB")
+        return m, _cfg(f, operation)
+
+    def _blends(self):
+        from .test_mutation_design import _cfg, _matrix
+        f = [Factor(n, ["0", "100"], type="continuous", dtype="float") for n in "abc"]
+        m = _matrix([(100, 0, 0), (0, 100, 0), (0, 0, 100), (50, 50, 0)], "abc")
+        return m, _cfg(f, "mixture_simplex_centroid")
+
+    def test_centre_runs_up_to_the_run_limit(self, monkeypatch):
+        from doe import design
+        from doe.design import augment_design
+        monkeypatch.setattr(design, "MAX_RUNS", 3)
+        m, cfg = self._square()
+        out = augment_design(m, cfg, "center_points", n_center=3, seed=1)
+        assert out.metadata["n_augmented_runs"] == 3
+        with pytest.raises(ValueError) as err:
+            augment_design(m, cfg, "center_points", n_center=4, seed=1)
+        assert str(err.value) == "--center 4 is more runs than doe builds (3)."
+
+    def test_no_centre_runs_is_refused(self):
+        from doe.design import augment_design
+        m, cfg = self._square()
+        with pytest.raises(ValueError) as err:
+            augment_design(m, cfg, "center_points", n_center=0)
+        assert str(err.value) == "center_points needs at least one centre run"
+
+    def test_an_unknown_type_is_refused(self):
+        from doe.design import augment_design
+        m, cfg = self._square()
+        with pytest.raises(ValueError) as err:
+            augment_design(m, cfg, "mirror")
+        assert str(err.value) == ("Unknown augment_type: mirror. Choose from: "
+                                  "fold_over, star_points, center_points, d_optimal")
+
+    def test_star_points_need_a_numeric_factor(self):
+        from doe.design import augment_design
+        from .test_mutation_design import _cfg, _matrix
+        f = [Factor("T", ["x", "y"], type="categorical")]
+        with pytest.raises(ValueError) as err:
+            augment_design(_matrix([("x",), ("y",)], "T"), _cfg(f), "star_points")
+        assert str(err.value) == ("star_points needs at least one continuous or ordinal "
+                                  "factor with numeric levels")
+
+    def test_a_new_block_of_centre_points_is_confounded_with_curvature(self):
+        """The 2^2 factorial has no centre run, so a block of centre runs
+        is the only place curvature shows: the block's shift and the
+        squared terms cannot be told apart."""
+        from doe.design import augment_design
+        m, cfg = self._square()
+        out = augment_design(m, cfg, "center_points", seed=1)
+        assert out.metadata["warnings"] == [
+            "block 2 is confounded with curvature: a quadratic fit cannot tell the new "
+            "block's shift from the squared terms, so neither can be estimated. Centre "
+            "points in the earlier block(s) separate them (doe generate "
+            "--replicate-center N)"]
+
+    def test_a_mixture_cannot_be_folded_over(self):
+        from doe.design import augment_design
+        m, cfg = self._blends()
+        with pytest.raises(ValueError) as err:
+            augment_design(m, cfg, "fold_over")
+        assert str(err.value) == (
+            "fold_over is not defined for a mixture design: mirroring a blend's "
+            "components does not give a blend (they would no longer add to 100%). "
+            "Use center_points, star_points (axial check blends) or d_optimal")
+
+    def test_a_mixture_is_starred_with_its_axial_blends(self):
+        """Three axial blends (2/3 of one component, 1/6 of each other)
+        and the two default centre runs at the centroid."""
+        from doe.design import augment_design
+        m, cfg = self._blends()
+        out = augment_design(m, cfg, "star_points", seed=1)
+        assert out.metadata["notes"] == [
+            "mixture design: the star points are the axial check blends, halfway from "
+            "the centroid to each vertex (--alpha and --out-of-range do not apply)"]
+        assert out.metadata["warnings"] == []
+        assert sorted(tuple(r.factor_values.values()) for r in out.runs[4:]) == [
+            ("16.6667", "16.6667", "66.6667"), ("16.6667", "66.6667", "16.6667"),
+            ("33.3333", "33.3333", "33.3333"), ("33.3333", "33.3333", "33.3333"),
+            ("66.6667", "16.6667", "16.6667")]
+
+
+# ---------------------------------------------------------------------------
+# optimize: the mixture report (recommend) and multi-objective search
+# ---------------------------------------------------------------------------
+
+def _abc_study(tmp_path, points, ys, responses):
+    from .test_mutation_optimize import _mixture_study
+    return _mixture_study(tmp_path, points, ys, responses)
+
+
+_ABC_CENTROID = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (.5, .5, 0), (.5, 0, .5), (0, .5, .5),
+                 (1 / 3, 1 / 3, 1 / 3)]
+
+
+def test_mixture_optimum_names_its_model_after_the_response():
+    """The Scheffé model mixture_optimum returns carries the response's name."""
+    from doe.models import ExperimentRun, Factor
+    from doe.optimize import mixture_optimum
+    runs = [ExperimentRun(i, 1, dict(zip("ABC", map(repr, b))))
+            for i, b in enumerate(_ABC_CENTROID, 1)]
+    ys = {r.run_id: float(i) for i, r in enumerate(runs, 1)}
+    factors = [Factor(n, ["0", "1"], type="continuous") for n in "ABC"]
+    model, _point = mixture_optimum(runs, ys, list("ABC"), factors, "Y1", "maximize")
+    assert model.response_name == "Y1"
+
+
+class TestRecommendMixtureReport:
+    def _report(self, tmp_path, capsys, points, ys):
+        from doe.models import ResponseVar
+        from doe.optimize import _recommend_mixture
+        matrix, cfg = _abc_study(tmp_path, points, [{"Y": y} for y in ys],
+                                 [ResponseVar("Y", "maximize")])
+        _recommend_mixture(matrix.runs, {r.run_id: y for r, y in zip(matrix.runs, ys)},
+                           list("ABC"), cfg, "Y", "maximize")
+        return capsys.readouterr().out
+
+    def test_a_negative_coefficient_has_no_plus_sign(self, tmp_path, capsys):
+        """y = A + 2B + 3C - 8AC exactly: the A*C coefficient is -8."""
+        ys = [a + 2 * b + 3 * c - 8 * a * c for a, b, c in _ABC_CENTROID]
+        out = self._report(tmp_path, capsys, _ABC_CENTROID, ys)
+        lines = out.splitlines()
+        assert f"    {'A':30s} +1.0000" in lines
+        assert f"    {'A*C':30s} -8.0000" in lines
+
+    def test_terms_after_one_that_is_not_estimable_are_listed(self, tmp_path, capsys):
+        """No run contains A, so A, A*B and A*C are not estimable; B, C and
+        B*C still are (y = 2B + 3C + 4BC on the B-C edge, run at four
+        points: one degree of freedom over the three terms)."""
+        points = [(0, 1, 0), (0, 0, 1), (0, .5, .5), (0, .25, .75)] * 2
+        ys = [2 * b + 3 * c + 4 * b * c for _, b, c in points]
+        out = self._report(tmp_path, capsys, points, ys)
+        coefs = out.split("  Coefficients:\n")[1].split("\n\n")[0].splitlines()
+        assert [line.split()[0] for line in coefs] == ["A", "B", "C", "A*B", "A*C", "B*C"]
+        assert [line.split(None, 1)[1] for line in coefs] == [
+            "not estimable", "+2.0000", "+3.0000", "not estimable", "not estimable",
+            "+4.0000"]
+        assert ("  Mixture optimum not found (Scheffé quadratic model):\n"
+                "    A, A*B, A*C cannot be estimated from these runs (no run varies it "
+                "on its own), so the model cannot say which blend is best; add runs "
+                "that contain it.\n\n") in out
+
+    def test_no_runs_no_model(self, tmp_path, capsys):
+        from doe.models import ResponseVar
+        from doe.optimize import _recommend_mixture
+        _, cfg = _abc_study(tmp_path, _ABC_CENTROID, [{"Y": 1.0}] * 7,
+                            [ResponseVar("Y", "maximize")])
+        _recommend_mixture([], {}, list("ABC"), cfg, "Y", "maximize")
+        assert capsys.readouterr().out == (
+            "  No Scheffé model could be fitted to these runs, so there is no "
+            "predicted optimum.\n\n")
+
+
+class TestMultiObjectiveMixtureEdges:
+    def test_a_response_whose_model_cannot_rank_is_skipped_and_the_rest_used(
+            self, tmp_path, capsys):
+        """Y1 is measured only at the B vertex, so its (linear) model has A
+        and C terms no run estimates and it is skipped; Y2 and Y3, measured
+        everywhere, are still optimised together."""
+        from doe.models import ResponseVar
+        from doe.optimize import multi_objective
+        ys = []
+        for a, b, c in _ABC_CENTROID:
+            y = {"Y2": a + 2 * b + 3 * c, "Y3": 3 * a + 2 * b + c}
+            if b == 1:
+                y["Y1"] = 5.0
+            ys.append(y)
+        matrix, cfg = _abc_study(tmp_path, _ABC_CENTROID, ys,
+                                 [ResponseVar("Y1", "maximize"), ResponseVar("Y2", "maximize"),
+                                  ResponseVar("Y3", "maximize")])
+        multi_objective(matrix, cfg, results_dir=str(tmp_path))
+        out = capsys.readouterr().out
+        assert out.startswith(
+            "Warning: response 'Y1': A, C cannot be estimated from these runs, so its "
+            "model cannot rank the blends; skipping.\n")
+        assert "MULTI-OBJECTIVE OPTIMIZATION (mixture)" in out
+        assert "Not enough responses" not in out
+
+    def test_no_constraint_note_without_constraints(self, tmp_path, capsys):
+        """Bounds no blend reaches make every desirability 0: D = 0 is
+        reported, and with no constraint there is nothing to note."""
+        from doe.models import ResponseVar
+        from doe.optimize import multi_objective
+        ys = [{"Y1": a + 2 * b + 3 * c, "Y2": 3 * a + 2 * b + c} for a, b, c in _ABC_CENTROID]
+        matrix, cfg = _abc_study(tmp_path, _ABC_CENTROID, ys,
+                                 [ResponseVar("Y1", "maximize", bounds=[100.0, 200.0]),
+                                  ResponseVar("Y2", "maximize")])
+        multi_objective(matrix, cfg, results_dir=str(tmp_path))
+        out = capsys.readouterr().out
+        assert "Overall desirability: D = 0.0000\n" in out
+        assert "Note:" not in out
+
+
+# ---------------------------------------------------------------------------
+# analysis.export_csv: every file it writes, row by row
+# ---------------------------------------------------------------------------
+
+def _full_report():
+    """A report with every section export_csv writes, the values chosen so
+    each prints as a short literal."""
+    from doe.models import (
+        AchievedPower, AchievedPowerEntry, AliasEntry, AliasStructure, AnalysisReport,
+        AnovaRow, AnovaTable, CrossValidation, CrossValidationFold, EffectResult,
+        InteractionEffect, LenthAnalysis, LenthEffect, ModelAdequacy, OrdinalTrendResult,
+        ResponseAnalysis, SignalToNoise, SNEffect, SNSetting, StationaryPoint)
+    alias = AliasStructure(
+        "fractional_factorial", 3,
+        main_effects=[AliasEntry("A"), AliasEntry("B", [("A*C", 1.0), ("C*D", 0.5)])],
+        two_factor_interactions=[AliasEntry("A*B"), AliasEntry("A*C", [("B", 1.0)])])
+    anova = AnovaTable(
+        rows=[AnovaRow("A", 1, 8.0, 8.0, 32.0, 0.01), AnovaRow("B", 1, 2.0, 2.0)],
+        error_row=AnovaRow("Error", 2, 0.5, 0.25),
+        total_row=AnovaRow("Total", 4, 10.5, 2.625),
+        lack_of_fit_row=AnovaRow("Lack of Fit", 1, 0.3, 0.3, 1.5, 0.4),
+        pure_error_row=AnovaRow("Pure Error", 1, 0.2, 0.2),
+        lenth=LenthAnalysis(0.75, 1.0, 3, margin_of_error=2.5, simultaneous_margin=None,
+                            effects=[LenthEffect("A", 4.0, 5.0, 0.02, True, False),
+                                     LenthEffect("B", 1.0)]),
+        aliased_terms=["C"])
+    first = ResponseAnalysis(
+        "y/a b",
+        effects=[EffectResult("A", 4.0, 0.5, 80.0, 3.0, 5.0),
+                 EffectResult("T", 1.5, None, 20.0)],
+        summary_stats={"A": {"0": {"n": 2, "mean": 1.0, "std": 0.5, "min": 0.5, "max": 1.5}}},
+        interactions=[InteractionEffect("A", "B", 0.5, 2.0)],
+        anova_table=anova,
+        ordinal_trends=[OrdinalTrendResult("O", "y", 1.25, 3.0, None, None, -0.5, 0.25,
+                                           2.0, 0.3, 0.6, 0.7)],
+        model_adequacy=ModelAdequacy("linear", 8, 3, 0.9, 0.85, 0.8, 1.5,
+                                     durbin_watson=2.1, max_leverage=0.6,
+                                     leverage_threshold=0.75, high_leverage_run_ids=[3, 5],
+                                     max_cooks_distance=0.4, cooks_threshold=0.5),
+        stationary_point=StationaryPoint(
+            "rising_ridge", {"A": 0.5}, {"A": "12"}, 7.5, [-1.0, 0.000123456789],
+            [[1.0, 0.0], [0.0, 1.0]], ["A", "B"], False, ridge_direction={"B": 1.0}),
+        achieved_power=AchievedPower(8, 4, 0.25, 0.5, 0.05, 1.0, 0.8, per_factor=[
+            AchievedPowerEntry("A", 2, 0.9, 0.7, "Residual"),
+            AchievedPowerEntry("B", 3, 0.1, float("inf"), "Whole-Plot Error")]),
+        cross_validation=CrossValidation("linear", 2, 4, 0.5, 0.4, 0.75, folds=[
+            CrossValidationFold(1, [1, 2], [1.0, 2.5], [1.5, 2.0]),
+            CrossValidationFold(2, [3], [3.0], [3.0])], seed=11),
+        signal_to_noise=SignalToNoise(
+            "larger_the_better", "-10 log10 mean(1/y^2)",
+            settings=[SNSetting([1, 4], {"A": "0"}, 2, 2.0, 0.5, 5.5),
+                      SNSetting([2], {"A": "1"}, 1, 3.0, None, 9.5)],
+            effects=[SNEffect("A", {"0": 5.5, "1": 9.5}, 4.0, 1, "1")]))
+    pure = AnovaRow("Pure Error", 1, 0.25, 0.25)
+    second = ResponseAnalysis("z", effects=[], summary_stats={},
+                              anova_table=AnovaTable(
+                                  rows=[AnovaRow("A", 1, 1.0, 1.0, 4.0, 0.2)],
+                                  error_row=pure, pure_error_row=pure,
+                                  total_row=None, error_method="replicates"),
+                              signal_to_noise=SignalToNoise("nominal_the_best", "",
+                                                            refusal="no replicates"))
+    return AnalysisReport({"y/a b": first, "z": second}, alias_structure=alias)
+
+
+class TestExportCsv:
+    def _rows(self, path):
+        import csv
+        with open(path, newline="") as f:
+            return list(csv.reader(f))
+
+    def test_every_file_and_row(self, tmp_path):
+        import os
+        from doe.analysis import export_csv
+        out = str(tmp_path / "csv")
+        created = export_csv(_full_report(), out)
+        names = ["alias_structure", "main_effects_y_a_b", "summary_stats_y_a_b",
+                 "anova_y_a_b", "lenth_y_a_b", "interactions_y_a_b", "ordinal_trends_y_a_b",
+                 "model_adequacy_y_a_b", "achieved_power_y_a_b", "cross_validation_y_a_b",
+                 "sn_ratios_y_a_b", "sn_effects_y_a_b", "stationary_point_y_a_b",
+                 "main_effects_z", "summary_stats_z", "anova_z"]
+        assert created == [os.path.join(out, n + ".csv") for n in names]
+        assert sorted(os.listdir(out)) == sorted(n + ".csv" for n in names)
+        rows = {n: self._rows(os.path.join(out, n + ".csv")) for n in names}
+        assert rows["alias_structure"] == [
+            ["effect_kind", "effect", "aliased_with", "abs_correlation"],
+            ["main", "A", "", ""],
+            ["main", "B", "A*C", "1.000000"], ["main", "B", "C*D", "0.500000"],
+            ["two_factor", "A*C", "B", "1.000000"]]
+        assert rows["main_effects_y_a_b"] == [
+            ["factor_name", "main_effect", "std_error", "pct_contribution", "ci_low", "ci_high"],
+            ["A", "4.0", "0.5", "80.0", "3.0", "5.0"],
+            ["T", "1.5", "", "20.0", "", ""]]
+        assert rows["summary_stats_y_a_b"] == [
+            ["factor", "level", "n", "mean", "std", "min", "max"],
+            ["A", "0", "2", "1.0", "0.5", "0.5", "1.5"]]
+        assert rows["anova_y_a_b"] == [
+            ["source", "df", "ss", "ms", "f_value", "p_value"],
+            ["A", "1", "8.0", "8.0", "32.0", "0.01"], ["B", "1", "2.0", "2.0", "", ""],
+            ["Lack of Fit", "1", "0.3", "0.3", "1.5", "0.4"],
+            ["Pure Error", "1", "0.2", "0.2", "", ""],
+            ["Error", "2", "0.5", "0.25", "", ""], ["Total", "4", "10.5", "2.625", "", ""],
+            ["C (aliased)", "", "", "", "", ""]]
+        assert rows["lenth_y_a_b"] == [
+            ["term", "effect", "t_ratio", "p_value", "active", "simultaneously_active"],
+            ["__summary__", "", "", "", "", ""],
+            ["pse", "0.75", "", "", "", ""], ["df", "1.0", "", "", "", ""],
+            ["n_effects", "3", "", "", "", ""], ["margin_of_error", "2.5", "", "", "", ""],
+            ["simultaneous_margin", "", "", "", "", ""],
+            ["A", "4.0", "5.0", "0.02", "True", "False"],
+            ["B", "1.0", "", "", "False", "False"]]
+        assert rows["interactions_y_a_b"] == [
+            ["factor_a", "factor_b", "interaction_effect", "pct_contribution"],
+            ["A", "B", "0.5", "2.0"]]
+        assert rows["ordinal_trends_y_a_b"] == [
+            ["factor", "linear_coefficient", "linear_ss", "linear_f", "linear_p",
+             "quadratic_coefficient", "quadratic_ss", "quadratic_f", "quadratic_p",
+             "r_squared_linear", "r_squared_quadratic"],
+            ["O", "1.25", "3.0", "", "", "-0.5", "0.25", "2.0", "0.3", "0.6", "0.7"]]
+        assert rows["model_adequacy_y_a_b"] == [
+            ["metric", "value"], ["model_type", "linear"], ["n_observations", "8"],
+            ["n_parameters", "3"], ["r_squared", "0.9"], ["adj_r_squared", "0.85"],
+            ["predicted_r_squared", "0.8"], ["press", "1.5"], ["shapiro_w", ""],
+            ["shapiro_p", ""], ["durbin_watson", "2.1"], ["runorder_drift_slope", ""],
+            ["runorder_drift_p", ""], ["max_leverage", "0.6"], ["leverage_threshold", "0.75"],
+            ["high_leverage_run_ids", "3;5"], ["max_cooks_distance", "0.4"],
+            ["cooks_threshold", "0.5"], ["high_influence_run_ids", ""]]
+        assert rows["achieved_power_y_a_b"] == [
+            ["scope", "factor", "n_levels", "power_at_delta", "mde_at_target", "error_term"],
+            ["__summary__", "", "", "", "", ""],
+            ["n_runs", "", "", "8", "", ""], ["df_error", "", "", "4", "", ""],
+            ["sigma", "", "", "0.5", "", ""], ["residual_ms", "", "", "0.25", "", ""],
+            ["alpha", "", "", "0.05", "", ""], ["delta", "", "", "1.0", "", ""],
+            ["target_power", "", "", "0.8", "", ""],
+            ["per_factor", "A", "2", "0.9", "0.7", "Residual"],
+            ["per_factor", "B", "3", "0.1", "", "Whole-Plot Error"]]
+        assert rows["cross_validation_y_a_b"] == [
+            ["scope", "fold", "run_id", "predicted", "actual", "absolute_error"],
+            ["__summary__", "", "", "", "", ""],
+            ["model_type", "", "", "linear", "", ""], ["k", "", "", "2", "", ""],
+            ["seed", "", "", "11", "", ""], ["n_observations", "", "", "4", "", ""],
+            ["rmse_cv", "", "", "0.5", "", ""], ["mae_cv", "", "", "0.4", "", ""],
+            ["r_squared_cv", "", "", "0.75", "", ""],
+            ["fold", "1", "1", "1.0", "1.5", "0.5"], ["fold", "1", "2", "2.5", "2.0", "0.5"],
+            ["fold", "2", "3", "3.0", "3.0", "0.0"]]
+        assert rows["sn_ratios_y_a_b"] == [
+            ["run_ids", "A", "n", "mean", "std", "sn_ratio_db"],
+            ["1;4", "0", "2", "2.0", "0.5", "5.5"], ["2", "1", "1", "3.0", "", "9.5"]]
+        assert rows["sn_effects_y_a_b"] == [
+            ["sn_type", "factor", "level", "mean_sn_db", "delta", "rank", "best_level"],
+            ["larger_the_better", "A", "0", "5.5", "4.0", "1", "1"],
+            ["larger_the_better", "A", "1", "9.5", "4.0", "1", "1"]]
+        assert rows["stationary_point_y_a_b"] == [
+            ["metric", "value"], ["nature", "rising_ridge"], ["predicted_value", "7.5"],
+            ["inside_design_region", "False"], ["eigenvalues", "-1;0.000123457"],
+            ["coded[A]", "0.5"], ["natural[A]", "12"], ["coded[B]", "0.0"],
+            ["natural[B]", ""], ["ridge_axis[B]", "1.0"]]
+        assert rows["main_effects_z"] == [
+            ["factor_name", "main_effect", "std_error", "pct_contribution", "ci_low", "ci_high"]]
+        assert rows["summary_stats_z"] == [["factor", "level", "n", "mean", "std", "min", "max"]]
+        # Error estimated from replicates is the pure-error row: not repeated.
+        assert rows["anova_z"] == [["source", "df", "ss", "ms", "f_value", "p_value"],
+                                   ["A", "1", "1.0", "1.0", "4.0", "0.2"],
+                                   ["Pure Error", "1", "0.25", "0.25", "", ""]]
+
+    def test_no_row_ends_in_two_carriage_returns_where_text_mode_translates(
+            self, tmp_path, monkeypatch):
+        r"""csv ends every row with \r\n itself. On Windows a file opened in
+        text mode without newline="" writes each \n as \r\n, so rows
+        would end \r\r\n; this opens files that way and checks none do."""
+        import builtins
+
+        import doe.analysis
+        from doe.analysis import export_csv
+        real = builtins.open
+
+        def windows_open(file, mode="r", *args, newline=None, **kwargs):
+            if "b" not in mode and newline is None:
+                newline = "\r\n"
+            return real(file, mode, *args, newline=newline, **kwargs)
+        monkeypatch.setattr(doe.analysis, "open", windows_open, raising=False)
+        created = export_csv(_full_report(), str(tmp_path))
+        assert len(created) == 16
+        for path in created:
+            with real(path, "rb") as f:
+                data = f.read()
+            assert data.endswith(b"\r\n") and b"\r\r\n" not in data, path
+
+    def test_diagnostics_that_are_set_and_a_single_sn_setting(self, tmp_path):
+        """Every optional adequacy diagnostic set but Durbin-Watson, an
+        ordinal trend with only its linear test, and S/N ratios from one
+        setting (its two factors name the columns)."""
+        import os
+
+        from doe.analysis import export_csv
+        from doe.models import (
+            AnalysisReport, ModelAdequacy, OrdinalTrendResult, ResponseAnalysis,
+            SignalToNoise, SNSetting)
+        analysis = ResponseAnalysis(
+            "y", effects=[], summary_stats={},
+            ordinal_trends=[OrdinalTrendResult("O", "y", 1.25, 3.0, 4.5, 0.0625,
+                                               -0.5, 0.25, None, None, 0.6, 0.7)],
+            model_adequacy=ModelAdequacy("quadratic", 9, 6, 0.95, 0.9, 0.75, 2.5,
+                                         shapiro_w=0.96, shapiro_p=0.5,
+                                         runorder_drift_slope=-0.125,
+                                         runorder_drift_p=0.25,
+                                         high_influence_run_ids=[2, 7]),
+            signal_to_noise=SignalToNoise(
+                "larger_the_better", "-10 log10 mean(1/y^2)",
+                settings=[SNSetting([1, 2], {"A": "0", "B": "x"}, 2, 2.0, 0.5, 5.5)]))
+        export_csv(AnalysisReport({"y": analysis}), str(tmp_path))
+
+        def rows(name):
+            return self._rows(os.path.join(tmp_path, name + ".csv"))
+        assert rows("ordinal_trends_y")[1:] == [
+            ["O", "1.25", "3.0", "4.5", "0.0625", "-0.5", "0.25", "", "", "0.6", "0.7"]]
+        assert rows("model_adequacy_y") == [
+            ["metric", "value"], ["model_type", "quadratic"], ["n_observations", "9"],
+            ["n_parameters", "6"], ["r_squared", "0.95"], ["adj_r_squared", "0.9"],
+            ["predicted_r_squared", "0.75"], ["press", "2.5"], ["shapiro_w", "0.96"],
+            ["shapiro_p", "0.5"], ["durbin_watson", ""], ["runorder_drift_slope", "-0.125"],
+            ["runorder_drift_p", "0.25"], ["max_leverage", "0.0"],
+            ["leverage_threshold", "0.0"], ["high_leverage_run_ids", ""],
+            ["max_cooks_distance", "0.0"], ["cooks_threshold", "0.0"],
+            ["high_influence_run_ids", "2;7"]]
+        assert rows("sn_ratios_y") == [
+            ["run_ids", "A", "B", "n", "mean", "std", "sn_ratio_db"],
+            ["1;2", "0", "x", "2", "2.0", "0.5", "5.5"]]
+
+
+def test_fit_scheffe_notes_the_terms_it_cannot_estimate():
+    """No run contains A: A, A*B and A*C are not estimable, and the note
+    names all three."""
+    from doe.mixture import fit_scheffe
+    from doe.models import ExperimentRun
+    blends = [(0, 1, 0), (0, 0, 1), (0, .5, .5), (0, .25, .75)] * 2
+    runs = [ExperimentRun(i, 1, dict(zip("ABC", map(str, b)))) for i, b in enumerate(blends, 1)]
+    model = fit_scheffe(runs, {r.run_id: 1.0 + i for i, r in enumerate(runs)}, list("ABC"))
+    assert model.not_estimable == ["A", "A*B", "A*C"]
+    assert model.notes[0] == (
+        "A, A*B, A*C: not estimable, because the runs do not vary it on its own (a "
+        "component no run contains, or a pair no run blends); the coefficient shown "
+        "is not an estimate, and the model cannot predict blends that depend on it.")
+
+
+class TestSplitPlotStrata:
+    def _anova(self, cells, factors, names):
+        """cells: (block, whole plot, settings, y) per run."""
+        from doe.analysis import _compute_split_plot_anova
+        from doe.models import ExperimentRun
+        runs = [ExperimentRun(i, b, s, whole_plot_id=wp)
+                for i, (b, wp, s, _) in enumerate(cells, start=1)]
+        y = {i: v for i, (*_, v) in enumerate(cells, start=1)}
+        return _compute_split_plot_anova(runs, y, names, factors)
+
+    def test_one_degree_of_freedom_of_subplot_error(self):
+        """A 2^3 factorial in W (whole plot, one per level), S and T, with
+        y = 10 + 3W + 2S + T + 0.5WS + WST in +-1 coding, plus U held at one
+        level. Each two-level term's SS is 8 b^2: W 72, S 32, T 8, W*S 2,
+        W*T and S*T 0; W*S*T (8) is the subplot error, on 1 df. F(S) =
+        32/8 = 4, F(T) = 1, F(W*S) = 0.25; W has no whole-plot error df, so
+        no F. U and its interactions have no df and an MS of 0."""
+        import itertools
+        from scipy.stats import f as f_dist
+        factors = [Factor("W", ["-1", "1"], role="whole_plot"), Factor("S", ["-1", "1"]),
+                   Factor("T", ["-1", "1"]), Factor("U", ["5", "6"])]
+        cells = []
+        for w, s, t in itertools.product((-1, 1), repeat=3):
+            y = 10 + 3 * w + 2 * s + t + .5 * w * s + w * s * t
+            cells.append((1, 1 if w < 0 else 2, {"W": str(w), "S": str(s), "T": str(t),
+                                                 "U": "5"}, y))
+        table = self._anova(cells, factors, ["W", "S", "T", "U"])
+        rows = {r.source: r for r in table.rows}
+        assert (rows["W (whole-plot)"].ss, rows["W (whole-plot)"].f_value) == (
+            pytest.approx(72.0), None)
+        assert rows["Whole-Plot Error"].df == 0
+        for name, ss in [("S", 32.0), ("T", 8.0), ("W*S", 2.0), ("W*T", 0.0), ("S*T", 0.0)]:
+            assert (rows[name].df, rows[name].ss) == (1, pytest.approx(ss, abs=1e-9))
+            assert rows[name].f_value == pytest.approx(ss / 8, abs=1e-9)
+            assert rows[name].p_value == pytest.approx(f_dist.sf(ss / 8, 1, 1))
+        for name in ("U", "W*U", "S*U", "T*U"):
+            assert (rows[name].df, rows[name].ms) == (0, 0.0)
+        assert (table.error_row.df, table.error_row.ss, table.error_row.ms) == (
+            1, pytest.approx(8.0), pytest.approx(8.0))
+        assert (table.total_row.df, table.total_row.ss) == (7, pytest.approx(122.0))
+
+    def test_three_blocks(self):
+        """Three blocks, each a whole plot at W = 9 and at W = 10, split
+        over S. y = 10 + (block - 2) + W term + S term: the block means are
+        9, 10 and 11, so SS(Block) = 4 (1 + 0 + 1) = 8 on 2 df, MS 4."""
+        factors = [Factor("W", ["9", "10"], role="whole_plot"), Factor("S", ["1", "2"])]
+        cells = []
+        for block in (1, 2, 3):
+            for wp, w in ((1, "9"), (2, "10")):
+                for s in ("1", "2"):
+                    y = 10 + (block - 2) + (2 if w == "10" else 0) + (1 if s == "2" else 0)
+                    cells.append((block, wp, {"W": w, "S": s}, y))
+        rows = {r.source: r for r in self._anova(cells, factors, ["W", "S"]).rows}
+        assert (rows["Block"].df, rows["Block"].ss, rows["Block"].ms) == (
+            2, pytest.approx(8.0), pytest.approx(4.0))
+        assert rows["Block"].f_value is None
+
+    @pytest.mark.parametrize("n, ms", [(1, 0.0), (2, 2.0)])
+    def test_total_mean_square_of_one_and_two_runs(self, n, ms):
+        """y = 3 and 5: the total SS is 2 on 1 df; one run has no df and MS 0."""
+        factors = [Factor("W", ["9", "10"], role="whole_plot"), Factor("S", ["1", "2"])]
+        cells = [(1, 1, {"W": "9", "S": "1"}, 3.0), (1, 2, {"W": "10", "S": "1"}, 5.0)][:n]
+        total = self._anova(cells, factors, ["W", "S"]).total_row
+        assert (total.df, total.ms) == (n - 1, ms)
+
+
+    def test_a_large_common_offset_changes_no_sum_of_squares(self):
+        """Two replicates of a 2^3 in W (whole plot), S and T, one run
+        missing so no column is balanced: adding 1e9 to every response
+        moves no row's SS, because the fit works on deviations from the
+        mean."""
+        import itertools
+        factors = [Factor("W", ["-1", "1"], role="whole_plot"), Factor("S", ["-1", "1"]),
+                   Factor("T", ["-1", "1"])]
+
+        def table(offset):
+            cells = []
+            for rep in (1, 2):
+                for w, s, t in itertools.product((-1, 1), repeat=3):
+                    if (rep, w, s, t) == (2, 1, 1, 1):
+                        continue
+                    y = offset + 10 + 3 * w + 2 * s + t + .5 * w * s + w * s * t
+                    cells.append((1, (1 if w < 0 else 2) + 2 * (rep - 1),
+                                  {"W": str(w), "S": str(s), "T": str(t)},
+                                  y + (.25 * t if rep == 2 else 0)))
+            tab = self._anova(cells, factors, ["W", "S", "T"])
+            return [(r.source, r.df, r.ss) for r in tab.rows + [tab.error_row]]
+        base, shifted = table(0.0), table(1e9)
+        assert [r[:2] for r in shifted] == [r[:2] for r in base]
+        assert [r[2] for r in shifted] == pytest.approx([r[2] for r in base], rel=1e-9)
+
+# model_guided on a 3 x 3 grid in 0..10 (coded x = (A - 5) / 5, z likewise)
+# with y = 10 + 2x - z - 3x^2 - 2z^2 + xz.  Its peak solves 2 - 6x + z = 0
+# and -1 - 4z + x = 0: x = 7/23, z = -4/23, so A = 150/23, B = 95/23.  Its
+# lowest point is the corner x = -1, z = 1 (y = 1): A = 0, B = 10.
+_MG_FACTORS = [Factor("A", ["0", "10"], "continuous", dtype="float"),
+               Factor("B", ["0", "10"], "continuous", dtype="float")]
+_MG_GRID = [(a, b) for a in (0, 5, 10) for b in (0, 5, 10)]
+
+
+def _mg_study(points=_MG_GRID, direction="maximize", constraints=(), fixed=None):
+    from doe.models import DesignMatrix, DOEConfig, ExperimentRun, ResponseVar
+    cfg = DOEConfig(factors=_MG_FACTORS, fixed_factors=dict(fixed or {}),
+                    responses=[ResponseVar("y", direction)], block_count=1,
+                    test_script="t.sh", operation="full_factorial",
+                    processed_directory="", out_directory=".",
+                    constraints=list(constraints))
+    runs = [ExperimentRun(i, 1, {"A": str(a), "B": str(b)})
+            for i, (a, b) in enumerate(points, 1)]
+    ys = {}
+    for run, (a, b) in zip(runs, points):
+        x, z = (a - 5) / 5, (b - 5) / 5
+        ys[run.run_id] = 10 + 2 * x - z - 3 * x * x - 2 * z * z + x * z
+    return runs, ys, cfg, DesignMatrix(runs, ["A", "B"], "full_factorial")
+
+
+def _mg_variance_picks(n, seed):
+    """The quadratic model's highest-variance candidates, worked out apart
+    from adaptive.py: max(200, 50n) uniform draws in the coded square,
+    ranked by f(x)'(X'X)^-1 f(x) with f = (1, x, z, xz, x^2, z^2) over the
+    grid, taken greedily more than 0.4 apart, as (A, B)."""
+    import numpy as np
+
+    def f(x, z):
+        return [1, x, z, x * z, x * x, z * z]
+    grid = np.array([f((a - 5) / 5, (b - 5) / 5) for a, b in _MG_GRID])
+    inv = np.linalg.inv(grid.T @ grid)
+    cands = np.random.default_rng(seed).uniform(-1, 1, size=(max(200, 50 * n), 2))
+    lev = [np.array(f(*c)) @ inv @ np.array(f(*c)) for c in cands]
+    chosen: list[int] = []
+    for i in np.argsort(lev)[::-1]:
+        if all(np.hypot(*(cands[i] - cands[j])) > 0.4 for j in chosen):
+            chosen.append(int(i))
+            if len(chosen) == n:
+                break
+    assert len(chosen) == n
+    return [(5 + 5 * cands[i][0], 5 + 5 * cands[i][1]) for i in chosen]
+
+
+def _points(runs):
+    """Every run's A and B, flattened (A1, B1, A2, B2, ...) for pytest.approx."""
+    return [float(r.factor_values[f]) for r in runs for f in ("A", "B")]
+
+
+class TestModelGuidedStrategy:
+    @pytest.mark.parametrize("n, model_type", [(6, "linear"), (7, "quadratic")])
+    def test_quadratic_needs_one_run_more_than_its_six_terms(self, monkeypatch, n,
+                                                             model_type):
+        """Two factors: a quadratic has 1 + 2*2 + 1 = 6 terms, so it is fitted
+        from 7 runs; 6 runs get a linear model."""
+        import numpy as np
+
+        import doe.rsm
+        from doe.adaptive import _model_guided_strategy
+        real, seen = doe.rsm.fit_rsm, []
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs["model_type"])
+            return real(*args, **kwargs)
+        monkeypatch.setattr(doe.rsm, "fit_rsm", spy)
+        runs, ys, cfg, matrix = _mg_study(_MG_GRID[:n])
+        _model_guided_strategy(runs, ys, cfg.responses[0], cfg, matrix, 2,
+                               np.random.default_rng(0), n)
+        assert seen == [model_type]
+
+    @pytest.mark.parametrize("direction, constraints, fixed, optimum, batch", [
+        ("maximize", (), None, (150 / 23, 95 / 23), 10),
+        ("minimize", (), None, (0, 10), 4),
+        # T is fixed at 6, so A + T <= 8 is A <= 2: on x = -0.6 the surface
+        # is highest where -1.6 - 4z = 0, z = -0.4, B = 3.
+        ("maximize", ["A + T <= 8"], {"T": "6"}, (2, 3), 4),
+    ])
+    def test_the_optimum_then_the_highest_variance_runs(self, direction, constraints,
+                                                        fixed, optimum, batch):
+        """The batch is the model's optimum (run 10, block 1), then the
+        highest-variance candidates (runs 11 on)."""
+        import numpy as np
+
+        from doe.adaptive import _model_guided_strategy
+        runs, ys, cfg, matrix = _mg_study(direction=direction, constraints=constraints,
+                                          fixed=fixed)
+        out = _model_guided_strategy(runs, ys, cfg.responses[0], cfg, matrix, batch,
+                                     np.random.default_rng(1), 9)
+        assert [(r.run_id, r.block_id) for r in out] == [(9 + i, 1) for i in range(1, batch + 1)]
+        got = _points(out)
+        assert got[:2] == pytest.approx(optimum, abs=0.01)
+        picks = [v for point in _mg_variance_picks(batch - 1, 1) for v in point]
+        assert got[2:] == pytest.approx(picks, rel=1e-5, abs=1e-5)
+
+    def test_without_the_variance_step_explore_fills_the_batch(self, monkeypatch, capsys):
+        """X'X cannot be inverted: the optimum is run 10, and explore draws
+        the other 7 from run 11 on."""
+        import numpy as np
+
+        import doe.adaptive
+        from doe.adaptive import _explore_strategy, _model_guided_strategy
+
+        def fail(_m):
+            raise np.linalg.LinAlgError("singular")
+        monkeypatch.setattr(doe.adaptive, "_safe_pinv", fail)
+        runs, ys, cfg, matrix = _mg_study()
+        out = _model_guided_strategy(runs, ys, cfg.responses[0], cfg, matrix, 8,
+                                     np.random.default_rng(3), 9)
+        assert capsys.readouterr().out == (
+            "Note: model_guided found 1 of 8 run(s) from its model; "
+            "the rest come from the explore strategy.\n")
+        explore = _explore_strategy(runs, cfg, matrix, 7, np.random.default_rng(3), 10)
+        assert [r.run_id for r in out] == list(range(10, 18))
+        assert _points(out[:1]) == pytest.approx([150 / 23, 95 / 23], abs=0.01)
+        assert [r.factor_values for r in out[1:]] == [r.factor_values for r in explore]
+
+    def test_with_nothing_from_the_model_explore_starts_after_the_last_run(
+            self, monkeypatch, capsys):
+        """No optimum and no variance step: the whole batch is explore's,
+        numbered from run 10."""
+        import numpy as np
+
+        import doe.adaptive
+        import doe.rsm
+        from doe.adaptive import _explore_strategy, _model_guided_strategy
+
+        def fail(*_a, **_k):
+            raise np.linalg.LinAlgError("singular")
+        monkeypatch.setattr(doe.adaptive, "_safe_pinv", fail)
+        monkeypatch.setattr(doe.rsm, "optimize_surface", fail)
+        runs, ys, cfg, matrix = _mg_study()
+        out = _model_guided_strategy(runs, ys, cfg.responses[0], cfg, matrix, 3,
+                                     np.random.default_rng(3), 9)
+        assert capsys.readouterr().out == (
+            "Note: model_guided found 0 of 3 run(s) from its model; "
+            "the rest come from the explore strategy.\n")
+        explore = _explore_strategy(runs, cfg, matrix, 3, np.random.default_rng(3), 9)
+        assert [(r.run_id, r.factor_values) for r in out] == \
+            [(r.run_id, r.factor_values) for r in explore]
+        assert [r.run_id for r in out] == [10, 11, 12]
+
+
+def test_a_continuous_factor_with_three_text_levels_is_fitted_by_level():
+    """Levels low, mid, high that are not numbers get an indicator column
+    each, so the effect is the spread of the level means 1, 4, 2: 3. One
+    column of level indices 0, 1, 2 would give twice the slope 0.5: 1."""
+    from doe.adaptive import _fitted_effects
+    from doe.models import ExperimentRun
+    factor = Factor("A", ["low", "mid", "high"], type="continuous")
+    runs = [ExperimentRun(i, 1, {"A": v})
+            for i, v in enumerate(["low", "low", "mid", "mid", "high", "high"], 1)]
+    ys = {1: 1.0, 2: 1.0, 3: 4.0, 4: 4.0, 5: 2.0, 6: 2.0}
+    (effect,) = _fitted_effects(runs, ys, ["A"], [factor])
+    assert effect.effect == pytest.approx(3.0)
+
+
+def test_explore_replaces_an_infeasible_farthest_point_with_the_farthest_feasible():
+    """Corners and centre of 0..10 x 0..10 are taken and A + B <= 8: each
+    new run is, of 100 uniform candidates, the farthest from the points so
+    far that satisfies the constraint (worked out here apart from
+    adaptive.py), and the farthest of all breaks it for at least one run."""
+    import numpy as np
+
+    from doe.adaptive import _explore_strategy
+    from doe.models import DesignMatrix, DOEConfig, ExperimentRun, ResponseVar
+    factors = [Factor("A", ["0", "10"], "continuous", dtype="float"),
+               Factor("B", ["0", "10"], "continuous", dtype="float")]
+    cfg = DOEConfig(factors=factors, fixed_factors={}, responses=[ResponseVar("y", "maximize")],
+                    block_count=1, test_script="t.sh", operation="full_factorial",
+                    processed_directory="", out_directory=".", constraints=["A + B <= 8"])
+    pts = [(0, 0), (10, 0), (0, 10), (10, 10), (5, 5)]
+    runs = [ExperimentRun(i, 1, {"A": str(a), "B": str(b)}) for i, (a, b) in enumerate(pts, 1)]
+    matrix = DesignMatrix(runs, ["A", "B"], "full_factorial")
+
+    def feasible(values):
+        return float(values["A"]) + float(values["B"]) <= 8
+    out = _explore_strategy(runs, cfg, matrix, 3, np.random.default_rng(0), 5, feasible)
+
+    rng = np.random.default_rng(0)
+    known = [np.array(p) / 10 for p in pts]
+    expected, redrawn = [], 0
+    for _ in range(3):
+        cands = rng.uniform(0, 1, size=(100, 2))
+        dist = np.array([min(np.linalg.norm(c - k) for k in known) for c in cands])
+        order = np.argsort(-dist)
+        pick = next(i for i in order if 10 * cands[i].sum() <= 8)
+        redrawn += pick != order[0]
+        known.append(cands[pick])
+        expected.append(10 * cands[pick])
+    assert redrawn >= 1
+    assert [(r.run_id, r.block_id) for r in out] == [(6, 1), (7, 1), (8, 1)]
+    got = [float(r.factor_values[f]) for r in out for f in ("A", "B")]
+    assert got == pytest.approx([v for p in expected for v in p], rel=1e-5, abs=1e-5)
+
+
+def test_each_replacement_round_asks_for_twice_as_many_up_to_the_cap():
+    """Nothing proposed is feasible: a batch of 1 asks for 1 * 2^round runs
+    in rounds 1..8, at most 64 (the batch times _MAX_REPLACEMENT_FACTOR),
+    each round with the seed plus its round."""
+    from doe.adaptive import _feasible_batch
+    from doe.models import ExperimentRun
+    asked = []
+
+    def propose(n, max_run_id, seed):
+        asked.append((n, max_run_id, seed))
+        return [ExperimentRun(0, 1, {"x": "bad"}) for _ in range(n)]
+    kept, dropped = _feasible_batch(propose, [ExperimentRun(0, 1, {"x": "bad"})],
+                                    lambda v: v["x"] != "bad", 1, 7, 100)
+    assert (kept, dropped) == ([], 1)
+    assert asked == [(2, 7, 101), (4, 7, 102), (8, 7, 103), (16, 7, 104),
+                     (32, 7, 105), (64, 7, 106), (64, 7, 107), (64, 7, 108)]
+
+
+def test_a_plackett_burman_design_is_partially_aliased_at_one_third():
+    """12 runs, first four columns: each main effect and each two-factor
+    interaction correlates with others at |r| = 4/12 = 1/3, never fully."""
+    import pyDOE3
+
+    from doe.design import _resolution_diagnostics
+    me_2fi, twofi = _resolution_diagnostics(pyDOE3.pbdesign(11)[:, :4])
+    assert (me_2fi, twofi) == (pytest.approx(1 / 3), pytest.approx(1 / 3))
+
+
+class TestCentrePoints:
+    def test_every_factor_gets_its_centre_setting(self):
+        """Two numeric factors are centred (A 0..10 at 5, B 2..4 at 3); a
+        categorical factor with numeric levels has no middle and a factor
+        with text levels has no range: both stay at their first level. One
+        centre run in each of two blocks, numbered after the last run."""
+        from doe.design import _add_center_point_replicates
+        from doe.models import ExperimentRun
+        factors = [Factor("A", ["0", "10"], "continuous"), Factor("B", ["2", "4"], "continuous"),
+                   Factor("C", ["1", "2", "3"], "categorical"),
+                   Factor("D", ["low", "high"], "continuous")]
+        first = ExperimentRun(4, 1, {"A": "0", "B": "2", "C": "1", "D": "low"})
+        out = _add_center_point_replicates([first], factors, 1, 2, "full_factorial")
+        centre = {"A": "5", "B": "3", "C": "1", "D": "low"}
+        assert [(r.run_id, r.block_id, r.factor_values) for r in out] == [
+            (4, 1, first.factor_values), (5, 1, centre), (6, 2, centre)]
+
+    def test_no_centre_run_without_a_numeric_range(self):
+        """A categorical factor and one with text levels: a centre run would
+        repeat a corner, so none is added."""
+        from doe.design import _add_center_point_replicates
+        from doe.models import ExperimentRun
+        factors = [Factor("C", ["1", "2"], "categorical"),
+                   Factor("D", ["low", "high"], "continuous")]
+        runs = [ExperimentRun(1, 1, {"C": "1", "D": "low"})]
+        assert _add_center_point_replicates(runs, factors, 2, 1, "full_factorial") == runs
+
+    @pytest.mark.parametrize("levels, numeric", [
+        (["7"], False), (["low", "high"], False), (["1", "x"], False), (["1", "2.5"], True)])
+    def test_numeric_levels_means_two_or_more_numbers(self, levels, numeric):
+        from doe.design import _numeric_levels
+        assert _numeric_levels(Factor("A", levels, "continuous")) is numeric
+
+
+class TestConstrainedAliasLines:
+    def _fraction(self, keep):
+        """The 2^(4-1) fraction D = ABC, with only the runs *keep* accepts."""
+        import itertools
+
+        from doe.models import DesignMatrix, ExperimentRun
+        runs = [ExperimentRun(i, 1, {"A": str(a), "B": str(b), "C": str(c), "D": str(a * b * c)})
+                for i, (a, b, c) in enumerate(itertools.product((-1, 1), repeat=3), 1)]
+        return DesignMatrix([r for r in runs if keep(r.factor_values)], list("ABCD"),
+                            "fractional_factorial")
+
+    def test_partial_aliases_are_listed_with_their_correlations(self):
+        """The two runs at A = B = +1 removed: over the six left, A . B =
+        (2 - 2 - 2) / 6, so A and B correlate at 1/3."""
+        from doe.design import _constrained_alias_lines
+        lines = _constrained_alias_lines(
+            self._fraction(lambda v: not (v["A"] == "1" and v["B"] == "1")), 2)
+        assert lines[0] == ("Constraints removed 2 of 8 runs, so this is no longer a "
+                            "regular fraction; for the 6 runs left:")
+        assert "A ~ B (0.33), A*B (0.33), C*D (0.33)" in lines
+        assert "A*B ~ C*D (1.00), A (0.33), B (0.33)" in lines
+
+    def test_a_factor_left_at_one_level_has_no_alias_structure(self):
+        from doe.design import _constrained_alias_lines
+        assert _constrained_alias_lines(self._fraction(lambda v: v["A"] == "-1"), 4) == [
+            "Constraints removed 4 of 8 runs, so this is no longer a regular fraction; "
+            "for the 4 runs left:",
+            "(no alias structure: some factor is not at exactly two levels in them)"]
+
+
+def _design_cfg(factors, operation):
+    from doe.models import DOEConfig, ResponseVar
+    return DOEConfig(factors=factors, fixed_factors={}, responses=[ResponseVar("y", "maximize")],
+                     block_count=1, test_script="t.sh", operation=operation,
+                     processed_directory="", out_directory=".")
+
+
+def test_a_definitive_screening_categorical_factor_takes_its_named_levels():
+    """Three continuous factors and a categorical one with text levels:
+    2 * 4 + 1 runs, plus one for the categorical (the centre run is split
+    in two). The categorical column is balanced, 5 runs at each level; the
+    last two runs are the centre of the continuous factors with the
+    categorical at its second level, then its first."""
+    from doe.design import _definitive_screening
+    factors = [Factor(n, ["0", "10"], "continuous") for n in "ABC"]
+    factors.append(Factor("D", ["red", "blue"], "categorical"))
+    runs = _definitive_screening(_design_cfg(factors, "definitive_screening"))
+    assert len(runs) == 10
+    colours = [r.factor_values["D"] for r in runs]
+    assert (colours.count("red"), colours.count("blue")) == (5, 5)
+    assert [r.factor_values for r in runs[-2:]] == [
+        {"A": "5", "B": "5", "C": "5", "D": "blue"}, {"A": "5", "B": "5", "C": "5", "D": "red"}]
+
+
+def test_a_five_component_simplex_centroid():
+    """q = 5: 5 vertices, 10 edge midpoints, 10 face centroids, 5 centroids
+    of four components and the overall centroid, 31 runs, every one a
+    blend (its shares add up to 1); the four-component centroids leave one
+    component out."""
+    from doe.design import _mixture_simplex_centroid
+    factors = [Factor(n, ["0", "1"], "continuous") for n in "ABCDE"]
+    runs = _mixture_simplex_centroid(_design_cfg(factors, "mixture_simplex_centroid"))
+    shares = [[float(r.factor_values[n]) for n in "ABCDE"] for r in runs]
+    assert len(shares) == 31
+    assert [sum(s) for s in shares] == pytest.approx([1.0] * 31, abs=1e-4)
+    assert sorted(shares[25:30], reverse=True) == [
+        [.25, .25, .25, .25, 0], [.25, .25, .25, 0, .25], [.25, .25, 0, .25, .25],
+        [.25, 0, .25, .25, .25], [0, .25, .25, .25, .25]]
+    assert shares[30] == [.2] * 5
+
+
+def _ei_gp():
+    """A GP on six points of the coded square, y = 2 + 0.2 x1 - 0.3 x2^2:
+    a small response (expected improvements below 1) whose mean is not 0."""
+    import numpy as np
+
+    from doe.bo import fit_gp
+    X = np.array([[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0], [.5, -.5]], dtype=float)
+    y = 2 + .2 * X[:, 0] - .3 * X[:, 1] ** 2
+    return fit_gp(X, y, seed=5)
+
+
+def _uniform(n, rng):
+    return rng.uniform(-1, 1, size=(n, 2))
+
+
+def _ei_replica(gp, batch, sample, direction, n, seed):
+    """Expected improvement batch, worked out here from doe.bo: each pick
+    the candidate of highest EI, damped by 1 - exp(-d^2 / 0.04) near the
+    picks so far (the most uncertain candidate when no EI is positive),
+    then added to the GP at the best value so far."""
+    import numpy as np
+
+    from doe.bo import expected_improvement, fit_gp, predict
+    rng = np.random.default_rng(seed)
+    best_norm = float((np.min if direction == "minimize" else np.max)(gp.y_train))
+    best = best_norm * gp.y_std + gp.y_mean
+    current, chosen = gp, []
+    for _ in range(batch):
+        cands = sample(n, rng)
+        ei = expected_improvement(current, cands, best, direction=direction)
+        for c in chosen:
+            ei = ei * (1 - np.exp(-np.sum((cands - c) ** 2, axis=1) / 0.04))
+        idx = (int(np.argmax(ei)) if np.any(ei > 0)
+               else int(np.argmax(predict(current, cands)[1])))
+        chosen.append(cands[idx])
+        y = np.append(current.y_train, best_norm) * current.y_std + current.y_mean
+        current = fit_gp(np.vstack([current.X_train, cands[idx]]), y, seed=seed)
+    return np.array(chosen)
+
+
+class TestProposeEIBatch:
+    @pytest.mark.parametrize("direction", ["maximize", "minimize"])
+    def test_the_batch_matches_the_replica(self, direction):
+        import numpy as np
+
+        from doe.adaptive import _propose_ei_batch
+        gp = _ei_gp()
+        got = _propose_ei_batch(gp, 3, _uniform, direction, 300, 7)
+        np.testing.assert_allclose(got, _ei_replica(gp, 3, _uniform, direction, 300, 7))
+
+    def test_with_no_expected_improvement_the_most_uncertain_candidate_is_taken(
+            self, monkeypatch):
+        import numpy as np
+
+        import doe.bo
+        from doe.adaptive import _propose_ei_batch
+        gp = _ei_gp()
+        monkeypatch.setattr(doe.bo, "expected_improvement",
+                            lambda g, x, best, direction="maximize": np.zeros(len(x)))
+        got = _propose_ei_batch(gp, 2, _uniform, "maximize", 300, 3)
+        np.testing.assert_allclose(got, _ei_replica(gp, 2, _uniform, "maximize", 300, 3))
+        rng = np.random.default_rng(3)
+        first = _uniform(300, rng)
+        assert int(np.argmax(doe.bo.predict(gp, first)[1])) != 0
+
+    def test_two_thousand_candidates_a_pick_by_default(self):
+        """Through _propose_ei_batch and through the encoder's propose_with_gp."""
+        from doe.adaptive import _build_factor_encoder, _propose_ei_batch
+        asked = []
+
+        def sample(n, rng):
+            asked.append(n)
+            return _uniform(n, rng)
+        _propose_ei_batch(_ei_gp(), 2, sample)
+        encoder = _build_factor_encoder(["A", "B"], [Factor("A", ["0", "10"], "continuous"),
+                                                     Factor("B", ["0", "10"], "continuous")])
+        encoder.sample_candidate_set = sample
+        encoder.propose_with_gp(_ei_gp(), 1)
+        assert asked == [2000, 2000, 2000]
+
+    def test_the_encoder_passes_its_direction_on(self):
+        import numpy as np
+
+        from doe.adaptive import _build_factor_encoder
+        encoder = _build_factor_encoder(["A", "B"], [Factor("A", ["0", "10"], "continuous"),
+                                                     Factor("B", ["0", "10"], "continuous")])
+        encoder.sample_candidate_set = _uniform
+        got = encoder.propose_with_gp(_ei_gp(), 2, direction="minimize", n_candidates=300,
+                                      seed=9)
+        np.testing.assert_allclose(got, _ei_replica(_ei_gp(), 2, _uniform, "minimize", 300, 9))
+
+
+class TestPlanNextBatchRouting:
+    """plan_next_batch on corners and centre of 0..10 x 0..10, with
+    y = 1 + 0.2A + 0.1B + 0.01AB and z = 5 - 0.1A + 0.3B in the results."""
+    _POINTS = [(0, 0), (10, 0), (0, 10), (10, 10), (5, 5)]
+
+    def _study(self, out, constraints=(), out_directory=None, result=None, dtype="int"):
+        import os
+
+        from doe.models import DesignMatrix, DOEConfig, ExperimentRun, ResponseVar
+        os.makedirs(out, exist_ok=True)
+        factors = [Factor(n, ["0", "10"], "continuous", dtype=dtype) for n in "AB"]
+        cfg = DOEConfig(factors=factors, fixed_factors={},
+                        responses=[ResponseVar("y", "maximize"), ResponseVar("z", "minimize")],
+                        block_count=1, test_script="t.sh", operation="full_factorial",
+                        processed_directory="",
+                        out_directory=str(out) if out_directory is None else out_directory,
+                        constraints=list(constraints))
+        runs = [ExperimentRun(i, 1, {"A": str(a), "B": str(b)})
+                for i, (a, b) in enumerate(self._POINTS, 1)]
+        for run, (a, b) in zip(runs, self._POINTS):
+            values = result or {"y": 1 + .2 * a + .1 * b + .01 * a * b, "z": 5 - .1 * a + .3 * b}
+            with open(os.path.join(out, f"run_{run.run_id}.json"), "w") as f:
+                json.dump(values, f)
+        return DesignMatrix(runs, ["A", "B"], "full_factorial"), cfg
+
+    def test_results_are_read_from_a_results_folder_by_default(self, tmp_path, monkeypatch):
+        """No results_dir and no out_directory: ./results, where the state
+        file goes too."""
+        from doe.adaptive import AdaptiveConfig, plan_next_batch
+        monkeypatch.chdir(tmp_path)
+        matrix, cfg = self._study(tmp_path / "results", out_directory="")
+        new, _ = plan_next_batch(matrix, cfg, AdaptiveConfig(strategy="refine", batch_size=2),
+                                 seed=1)
+        assert len(new.runs) == 2
+        assert (tmp_path / "results" / "adaptive_state.json").exists()
+
+    def test_a_design_with_no_runs_says_to_run_the_experiment(self, tmp_path):
+        """With runs and no result files, _load_all_results says so itself;
+        a design with no runs at all has no results to load."""
+        from doe.adaptive import AdaptiveConfig, plan_next_batch
+        from doe.models import DesignMatrix
+        _matrix, cfg = self._study(tmp_path)
+        with pytest.raises(FileNotFoundError) as err:
+            plan_next_batch(DesignMatrix([], ["A", "B"], "full_factorial"), cfg,
+                            AdaptiveConfig(strategy="refine"))
+        assert str(err.value) == (f"No result files found in '{tmp_path}'. "
+                                  "Run the initial experiment first.")
+
+    def test_a_value_that_is_not_a_number_names_its_file(self, tmp_path):
+        import os
+
+        from doe.adaptive import AdaptiveConfig, plan_next_batch
+        matrix, cfg = self._study(tmp_path, result={"y": "abc"})
+        with pytest.raises(ValueError) as err:
+            plan_next_batch(matrix, cfg, AdaptiveConfig(strategy="refine"))
+        path = os.path.join(str(tmp_path), "run_1.json")
+        assert str(err.value) == (f"Invalid value for response 'y' in '{path}': 'abc'. "
+                                  "Expected a finite number. Edit the file or re-record the run.")
+
+    @pytest.mark.parametrize("strategy", ["explore", "multi_objective"])
+    def test_each_strategy_proposes_its_own_runs(self, tmp_path, strategy):
+        """The batch is what the strategy itself proposes from the five
+        runs, numbered from 6, with the planner's seed."""
+        import numpy as np
+
+        from doe.adaptive import (
+            AdaptiveConfig, _explore_strategy, _multi_objective_strategy, plan_next_batch)
+        matrix, cfg = self._study(tmp_path)
+        new, _ = plan_next_batch(matrix, cfg, AdaptiveConfig(strategy=strategy, batch_size=3),
+                                 seed=4)
+        if strategy == "explore":
+            own = _explore_strategy(matrix.runs, cfg, matrix, 3, np.random.default_rng(4), 5)
+        else:
+            own = _multi_objective_strategy(matrix.runs, str(tmp_path), cfg, matrix, 3, 5, seed=4)
+        assert [(r.run_id, r.factor_values) for r in new.runs] == \
+            [(r.run_id, r.factor_values) for r in own]
+
+    def test_refine_draws_feasible_runs_itself(self, tmp_path, capsys):
+        """With A + B <= 8, refine redraws its broken runs: the planner drops
+        none, and the batch is refine's own."""
+        import numpy as np
+
+        from doe.adaptive import AdaptiveConfig, _refine_strategy, plan_next_batch
+        from doe.constraints import feasibility_check
+        matrix, cfg = self._study(tmp_path, constraints=["A + B <= 8"])
+        new, _ = plan_next_batch(matrix, cfg, AdaptiveConfig(strategy="refine", batch_size=4),
+                                 seed=2)
+        assert capsys.readouterr().err == ""
+        own = _refine_strategy(matrix.runs, {i: 1 + .2 * a + .1 * b + .01 * a * b
+                                             for i, (a, b) in enumerate(self._POINTS, 1)},
+                               cfg, matrix, 4, np.random.default_rng(2), 5,
+                               direction="maximize", feasible=feasibility_check(["A + B <= 8"]))
+        assert [r.factor_values for r in new.runs] == [r.factor_values for r in own]
+
+    def test_bayesian_replacements_are_seeded(self, tmp_path, capsys):
+        """A <= 9 breaks bayesian's runs at A = 10; the replacements are
+        drawn with the planner's seed (plus the round), so the same seed
+        gives the same batch."""
+        import os
+
+        from doe.adaptive import AdaptiveConfig, plan_next_batch
+        batches = []
+        for _ in range(2):
+            matrix, cfg = self._study(tmp_path, constraints=["A <= 9"], dtype="float")
+            new, _ = plan_next_batch(matrix, cfg,
+                                     AdaptiveConfig(strategy="bayesian", batch_size=2), seed=6)
+            batches.append([r.factor_values for r in new.runs])
+            os.remove(os.path.join(tmp_path, "adaptive_state.json"))
+        assert "Constraints removed" in capsys.readouterr().err
+        assert batches[0] == batches[1]
+
+
+class TestPlanNextBatchMixture:
+    def _study(self, tmp_path, constraints=()):
+        from doe.models import ResponseVar
+        from .test_mutation_optimize import _mixture_study
+        ys = [{"y": 10 * a + 20 * b + 5 * c + 30 * a * b, "z": a + b}
+              for a, b, c in _ABC_CENTROID]
+        return _mixture_study(tmp_path, _ABC_CENTROID, ys,
+                              [ResponseVar("y", "maximize"), ResponseVar("z", "minimize")],
+                              constraints)
+
+    def test_multi_objective_is_refused(self, tmp_path):
+        from doe.adaptive import AdaptiveConfig, plan_next_batch
+        matrix, cfg = self._study(tmp_path)
+        with pytest.raises(ValueError) as err:
+            plan_next_batch(matrix, cfg, AdaptiveConfig(strategy="multi_objective"))
+        assert str(err.value) == (
+            "the multi_objective strategy is not available for a mixture design: it "
+            "searches the box of the components' ranges, where almost no point is a "
+            "blend. Use refine, explore, balanced, model_guided or bayesian, which "
+            "propose blends on the simplex")
+
+    @pytest.mark.parametrize("strategy, constraints", [
+        ("bayesian", ()), ("explore", ["C <= 0.2"])])
+    def test_the_batch_is_the_mixture_strategys_own(self, tmp_path, capsys, strategy,
+                                                    constraints):
+        """The batch is _mixture_batch's, with the planner's seed and the
+        constraints, so the planner drops nothing."""
+        import numpy as np
+
+        from doe.adaptive import AdaptiveConfig, _mixture_batch, plan_next_batch
+        from doe.constraints import feasibility_check
+        matrix, cfg = self._study(tmp_path, constraints)
+        new, _ = plan_next_batch(matrix, cfg, AdaptiveConfig(strategy=strategy, batch_size=3),
+                                 seed=8)
+        assert "Constraints removed" not in capsys.readouterr().err
+        ys = {i: 10 * a + 20 * b + 5 * c + 30 * a * b
+              for i, (a, b, c) in enumerate(_ABC_CENTROID, 1)}
+        own = _mixture_batch(strategy, matrix.runs, ys, cfg.responses[0], cfg, 3,
+                             np.random.default_rng(8), 7,
+                             feasibility_check(list(constraints)), 8)
+        assert [r.factor_values for r in new.runs] == [r.factor_values for r in own]
+
+
+class TestCurvatureNote:
+    @pytest.mark.parametrize("df, note", [
+        (0, "The runs estimate none of the squared terms x^2, y^2 (each factor is run "
+            "at two levels only), so the surface's curvature is unknown; add centre and "
+            "axial runs (doe augment) to estimate it"),
+        (1, "The squared terms x^2, y^2 are not separately estimable (the runs give them "
+            "1 degree of freedom between them, as centre points do), so the surface's "
+            "curvature is known only in total and it has no located optimum; add axial "
+            "runs (doe augment) to estimate each one"),
+        (2, "The squared terms x^2, y^2 are not separately estimable (the runs give them "
+            "2 degrees of freedom between them, as centre points do), so the surface's "
+            "curvature is known only in total and it has no located optimum; add axial "
+            "runs (doe augment) to estimate each one"),
+    ])
+    def test_the_note_for_each_curvature_df(self, df, note):
+        model = RSMModel("gain", dict(_GAIN), 1.0, 1.0, {}, 0.0,
+                         pooled_squares=["x^2", "y^2"], curvature_df=df)
+        assert model.curvature_note() == note
+
+
+def test_fracfact_alias_map_refuses_twenty_one_factors():
+    """Like pyDOE3, at most 20 factors (2^21 combinations otherwise)."""
+    import numpy as np
+
+    from doe.aliasing import fracfact_alias_map
+    design = np.ones((2, 21))
+    design[1] = -1
+    with pytest.raises(ValueError, match="Design too big, use 20 factors or less"):
+        fracfact_alias_map(design)
+
+
+def test_fractional_factorial_without_pydoe3_says_how_to_install_it(monkeypatch):
+    import sys
+
+    from doe.design import _fractional_factorial
+    monkeypatch.setitem(sys.modules, "pyDOE3", None)
+    factors = [Factor(n, ["-1", "1"], "continuous") for n in "ABCD"]
+    with pytest.raises(ImportError) as err:
+        _fractional_factorial(_design_cfg(factors, "fractional_factorial"))
+    assert str(err.value) == ("pyDOE3 is required for Fractional Factorial designs. "
+                              "Install it with: pip install pyDOE3")
