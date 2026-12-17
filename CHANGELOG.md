@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0rc2] — 2026-12-17
+
+The next release candidate (shared_tools ticket ST-049). Nothing in `doe`
+changes.
+
+### Changed
+
+- `CLAUDE.md` no longer links the owner's ticket board, which is private:
+  the line now says the board is private and that only public things are
+  linked.
+
 ## [1.0.0rc1] — 2026-12-17
 
 The release candidate for 1.0.0 (shared_tools ticket DOE-035). A release
