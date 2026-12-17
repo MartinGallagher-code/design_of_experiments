@@ -2877,3 +2877,46 @@ class TestAnalyzeResponses:
         discordant = [v for i, v in enumerate(y) if i % 4 in (1, 2)]
         assert ab.interaction_effect == pytest.approx(sum(concordant) / 6 - sum(discordant) / 6)
         assert ab.interaction_effect > 1.5
+
+
+def _t_matrix(levels, extra=None):
+    """Runs at the given T levels (and other factors' values), ids from 1."""
+    from doe.models import DesignMatrix, ExperimentRun
+    extra = extra or [{} for _ in levels]
+    runs = [ExperimentRun(i + 1, 1, {"T": t, **x}) for i, (t, x) in enumerate(zip(levels, extra))]
+    return DesignMatrix(runs, list(runs[0].factor_values), "full_factorial", {})
+
+
+class TestAnalyzeOrdinalTrends:
+    """The trend tests analyze makes for an ordinal factor, and the error
+    it tests them against."""
+
+    def test_trends_are_tested_against_the_anova_residual(self, tmp_path):
+        """T = 8, 9, 10 twice: y 1, 3 | 3, 5 | 8, 10. Within levels SS 6 on
+        3 df: MS 2. Linear SS 49 (F 24.5), quadratic SS 3 (F 1.5)."""
+        from doe.analysis import analyze
+        _write_results(tmp_path / "res", [1, 3, 3, 5, 8, 10])
+        cfg = _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p"))
+        cfg.factors = [Factor("T", ["8", "9", "10"], "ordinal")]
+        analysis = analyze(_t_matrix(["8", "8", "9", "9", "10", "10"]), cfg, no_plots=True,
+                           fit_rsm=False).results_by_response["y"]
+        assert (analysis.anova_table.error_row.df, analysis.anova_table.error_row.ms) == (
+            3, pytest.approx(2.0))
+        [t] = analysis.ordinal_trends
+        assert (t.factor_name, t.response_name) == ("T", "y")
+        assert (t.linear_f_value, t.quadratic_f_value) == (pytest.approx(24.5), pytest.approx(1.5))
+
+    def test_no_anova_with_as_many_factors_as_runs_and_no_f_tests(self, tmp_path):
+        """Three runs, three factors: no ANOVA, so T's trends (y 1, 4, 2:
+        linear SS (2 - 1)^2 / 2 = 0.5) have no error to be tested against,
+        and get no F."""
+        from doe.analysis import analyze
+        _write_results(tmp_path / "res", [1.0, 4.0, 2.0])
+        cfg = _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p"))
+        cfg.factors = [Factor("T", ["1", "2", "3"], "ordinal")] + list(_XY_AB)
+        matrix = _t_matrix(["1", "2", "3"], [{"A": "0", "B": "0"}, {"A": "10", "B": "0"},
+                                             {"A": "0", "B": "10"}])
+        analysis = analyze(matrix, cfg, no_plots=True, fit_rsm=False).results_by_response["y"]
+        assert analysis.anova_table is None
+        [t] = analysis.ordinal_trends
+        assert (t.linear_ss, t.linear_f_value, t.quadratic_f_value) == (pytest.approx(0.5), None, None)
