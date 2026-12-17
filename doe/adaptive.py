@@ -113,15 +113,17 @@ def plan_next_batch(
     if state is None:
         state = AdaptiveState(phase=0, total_runs=0)
 
-    # Load existing results
-    from .analysis import _load_all_results, _coerce_response_value
-    all_data = _load_all_results(matrix.runs, results_dir, partial=True)
-
-    if not all_data:
+    # Load existing results. With none at all, say so here, before
+    # _load_all_results prints a "Partial mode" line and raises its own
+    # error about a partial analysis (which next-batch does not do).
+    if not any(os.path.exists(os.path.join(results_dir, f"run_{r.run_id}.json"))
+               for r in matrix.runs):
         raise FileNotFoundError(
             f"No result files found in '{results_dir}'. "
             "Run the initial experiment first."
         )
+    from .analysis import _load_all_results, _coerce_response_value
+    all_data = _load_all_results(matrix.runs, results_dir, partial=True)
 
     # Choose the response to optimize
     resp = None
