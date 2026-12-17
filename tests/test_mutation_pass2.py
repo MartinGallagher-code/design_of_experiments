@@ -2920,3 +2920,69 @@ class TestAnalyzeOrdinalTrends:
         assert analysis.anova_table is None
         [t] = analysis.ordinal_trends
         assert (t.linear_ss, t.linear_f_value, t.quadratic_f_value) == (pytest.approx(0.5), None, None)
+
+
+class TestAnalyzeFits:
+    """The Scheffé fit, the cross-validation and the achieved power analyze
+    reports, and when it reports none."""
+
+    def test_a_mixture_gets_the_scheffe_form_its_runs_support(self, tmp_path):
+        """A {3, 2} simplex lattice has 6 runs, as many as the quadratic
+        form's terms, so the linear form is fitted, named for its response."""
+        from doe.analysis import analyze
+        from doe.models import DesignMatrix, ExperimentRun
+        points = [("1", "0", "0"), ("0", "1", "0"), ("0", "0", "1"),
+                  ("0.5", "0.5", "0"), ("0.5", "0", "0.5"), ("0", "0.5", "0.5")]
+        runs = [ExperimentRun(i + 1, 1, dict(zip(("x1", "x2", "x3"), p))) for i, p in enumerate(points)]
+        cfg = _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p"))
+        cfg.operation = "mixture_simplex_lattice"
+        cfg.factors = [Factor(n, ["0", "1"], "continuous") for n in ("x1", "x2", "x3")]
+        _write_results(tmp_path / "res", [10.0, 20.0, 30.0, 17.0, 20.0, 25.0])
+        scheffe = analyze(DesignMatrix(runs, ["x1", "x2", "x3"], cfg.operation, {}), cfg,
+                          no_plots=True).results_by_response["y"].scheffe_model
+        assert (scheffe.response_name, scheffe.model_form, scheffe.n_parameters) == ("y", "linear", 3)
+
+    def test_no_scheffe_fit_for_a_design_that_is_not_a_mixture(self, tmp_path):
+        from doe.analysis import analyze
+        _write_results(tmp_path / "res", _AB_Y)
+        report = analyze(_ab_matrix(), _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p")),
+                         no_plots=True, fit_rsm=False)
+        assert report.results_by_response["y"].scheffe_model is None
+
+    def test_too_few_runs_for_adequacy_still_name_the_linear_model_for_cv(self, tmp_path):
+        """A 2^(3-1) fraction: four runs for a linear model with four
+        parameters. No adequacy figures (no residual df), and the
+        cross-validation, skipped, is of the linear model."""
+        from doe.analysis import analyze
+        from doe.models import DesignMatrix, ExperimentRun
+        half = [("0", "0", "10"), ("10", "0", "0"), ("0", "10", "0"), ("10", "10", "10")]
+        runs = [ExperimentRun(i + 1, 1, dict(zip("ABC", v))) for i, v in enumerate(half)]
+        cfg = _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p"))
+        cfg.factors = [Factor(n, ["0", "10"], "continuous") for n in "ABC"]
+        _write_results(tmp_path / "res", [1.0, 4.0, 2.0, 7.0])
+        analysis = analyze(DesignMatrix(runs, ["A", "B", "C"], "fractional_factorial", {}), cfg,
+                           no_plots=True).results_by_response["y"]
+        assert analysis.model_adequacy is None
+        assert analysis.cross_validation.model_type == "linear"
+        assert analysis.cross_validation.notes == [
+            "Skipped: training fold size 3 <= parameters 4. Use --no-rsm or supply more runs."]
+
+    def test_no_achieved_power_without_subplot_error_df(self, tmp_path):
+        """An unreplicated 2 x 2 split plot (H hard to change, two whole
+        plots of two runs): every df is taken by H, S and H*S, so there is
+        no Subplot Error to compute power from."""
+        from doe.analysis import analyze
+        from doe.models import DesignMatrix, ExperimentRun
+        cells = [(1, "0", "0"), (1, "0", "10"), (2, "10", "0"), (2, "10", "10")]
+        runs = [ExperimentRun(i + 1, 1, {"H": h, "S": s}, whole_plot_id=wp)
+                for i, (wp, h, s) in enumerate(cells)]
+        cfg = _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p"))
+        cfg.operation = "split_plot"
+        cfg.factors = [Factor("H", ["0", "10"], "continuous", role="whole_plot"),
+                       Factor("S", ["0", "10"], "continuous")]
+        _write_results(tmp_path / "res", [1.0, 3.0, 4.0, 9.0])
+        analysis = analyze(DesignMatrix(runs, ["H", "S"], "split_plot", {}), cfg, no_plots=True,
+                           fit_rsm=False).results_by_response["y"]
+        assert (analysis.anova_table.error_method, analysis.anova_table.error_row.df) == (
+            "split_plot", 0)
+        assert analysis.achieved_power is None
