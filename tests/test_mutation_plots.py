@@ -345,11 +345,12 @@ def _true_y(a, b, c):
 
 # feed/rev 0..10 mm (a = (x - 5) / 5), speed/min 20..40 (b = (x - 30) / 10)
 # and passes, an ordinal 1, 2, 3 (c = x - 2); a categorical "tool" with
-# numeric levels, listed first, which is never plotted.
+# numeric levels, listed first, which is never plotted. Feed and passes have
+# units, speed has none, so each place in a pair is seen with and without.
 _SURFACE_FACTORS = [Factor("tool", ["1", "2"], "categorical"),
                     Factor("feed/rev", ["0", "10"], "continuous", unit="mm"),
                     Factor("speed/min", ["20", "40"], "continuous"),
-                    Factor("passes", ["1", "2", "3"], "ordinal")]
+                    Factor("passes", ["1", "2", "3"], "ordinal", unit="n")]
 _SURFACE_NAMES = ["feed/rev", "speed/min", "passes", "tool"]
 
 
@@ -384,6 +385,7 @@ class TestPlotRsmSurface:
         import numpy as np
         runs, y = _surface_runs()
         out = tmp_path / "plots"
+        out.mkdir()  # as analyze() leaves it
         paths = plot_rsm_surface(runs, y, _SURFACE_FACTORS, _SURFACE_NAMES, "yield/run 1",
                                  str(out), response_unit="kg")
         names = ["feed_rev_vs_speed_min", "feed_rev_vs_passes", "speed_min_vs_passes"]
@@ -395,7 +397,7 @@ class TestPlotRsmSurface:
                  "speed/min": (_grid(20, 40), lambda x: (x - 30) / 10),
                  "passes": (_grid(1, 3), lambda x: x - 2)}
         pairs = [("feed/rev", "speed/min"), ("feed/rev", "passes"), ("speed/min", "passes")]
-        labels = {"feed/rev": "feed/rev (mm)", "speed/min": "speed/min", "passes": "passes"}
+        labels = {"feed/rev": "feed/rev (mm)", "speed/min": "speed/min", "passes": "passes (n)"}
         for (fig, _, _), (x, y_grid, z), points, (fa, fb) in zip(
                 saved, drawn["surfaces"], drawn["points"], pairs):
             ax, colour_bar = fig.axes
@@ -413,8 +415,8 @@ class TestPlotRsmSurface:
                                y[r.run_id]) for r in runs]
 
     def test_two_numeric_factors_and_no_units(self, tmp_path, saved, drawn):
-        """Exactly two numeric factors give one surface; with no units the
-        labels are the bare names."""
+        """Exactly two numeric factors give one surface, in a folder the
+        function makes; with no unit the response's label is its bare name."""
         runs, y = _surface_runs()
         out = tmp_path / "plots"
         paths = plot_rsm_surface(runs, y, _SURFACE_FACTORS[:3], _SURFACE_NAMES[:2] + ["tool"],
@@ -471,11 +473,11 @@ class TestPlotRsmSurfaceTerms:
 
     def test_a_reversed_interaction_and_no_intercept_or_slopes(self, tmp_path, monkeypatch,
                                                                drawn):
-        """Only B*A = 2, A^2 = -1 and B^2 = 0.5: z = 2ab - a^2 + 0.5b^2 with
-        a = (A - 5) / 5 and b = (B - 5) / 5."""
+        """Only A^2 = -1, B^2 = 0.5 and, after them, B*A = 2: z = 2ab - a^2 +
+        0.5b^2 with a = (A - 5) / 5 and b = (B - 5) / 5."""
         import numpy as np
         x, y, z = self._surface(tmp_path, monkeypatch, drawn,
-                                {"B*A": 2.0, "A^2": -1.0, "B^2": 0.5})
+                                {"A^2": -1.0, "B^2": 0.5, "B*A": 2.0})
         a, b = (x - 5) / 5, (y - 5) / 5
         np.testing.assert_allclose(z, 2 * a * b - a ** 2 + 0.5 * b ** 2, atol=1e-12)
 
@@ -488,3 +490,17 @@ class TestPlotRsmSurfaceTerms:
                                 {"intercept": 1.0, "A": 2.0, "B": 3.0}, factors)
         np.testing.assert_allclose(x, 5.0)
         np.testing.assert_allclose(z, 1 + 3 * (y - 5) / 5, atol=1e-12)
+
+    def test_a_pair_whose_levels_are_not_numbers_is_skipped(self, tmp_path, monkeypatch, drawn):
+        """A second factor A, listed last, with text levels: the pairs with A
+        cannot be drawn and are passed over, and B against C still is."""
+        import doe.rsm as rsm
+        monkeypatch.setattr(rsm, "fit_rsm", lambda *a, **k: _fake_model({"intercept": 1.0}))
+        factors = self.FACTORS + [Factor("C", ["0", "10"], "continuous"),
+                                  Factor("A", ["x", "y"], "continuous")]
+        runs = [ExperimentRun(r.run_id, 1, {**r.factor_values, "C": r.factor_values["A"]})
+                for r in self.RUNS]
+        out = tmp_path / "plots"
+        paths = plot_rsm_surface(runs, {1: 1.0, 2: 2.0, 3: 1.5}, factors, ["A", "B", "C"], "y",
+                                 str(out))
+        assert paths == [str(out / "rsm_y_B_vs_C.png")]
