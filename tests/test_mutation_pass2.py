@@ -2310,3 +2310,91 @@ def test_a_square_with_no_estimate_of_its_own_is_left_out():
     assert (model.pooled_squares, model.curvature_df) == (["B^2"], 0)
     assert model.reported_coefficients() == pytest.approx(
         {"intercept": 15.0, "A": 5.0, "B": 10.0, "A*B": 0.0, "A^2": 5.0}, abs=1e-9)
+
+
+def _stationary(coefs, names="AB", extra=()):
+    """rsm.characterize_stationary_point for a hand-written model on
+    continuous factors *names* (0..10) and any *extra* factors."""
+    from doe.rsm import characterize_stationary_point
+    model = RSMModel("y", dict(coefs), 1.0, 1.0, {}, 0.0)
+    factors = _floats(names) + list(extra)
+    return characterize_stationary_point(model, [f.name for f in factors], factors)
+
+
+_RISING_NOTE = ("The response keeps rising along the ridge axis, with no stationary point "
+                "in the design region; the location is the point of the ridge nearest "
+                "the design centre.")
+
+
+class TestStationaryPoint:
+    """Coefficients are coded: H_ii is twice the square's coefficient."""
+
+    def test_one_factor_and_no_intercept(self):
+        """y = 2A - A^2 coded, with only squares (one factor has no
+        interaction) and no intercept term (read as 0): the maximum is at
+        A = 1 coded (10), where y = 2 - 1 = 1."""
+        point = _stationary({"A": 2.0, "A^2": -1.0}, "A")
+        assert (point.nature, point.coded_location, point.natural_location,
+                point.inside_design_region) == ("maximum", {"A": 1.0}, {"A": "10"}, True)
+        assert point.predicted_value == pytest.approx(1.0)
+
+    def test_an_interaction_alone_is_a_saddle(self):
+        """y = AB, with no square terms at all: eigenvalues -1 and 1."""
+        point = _stationary({"A*B": 1.0})
+        assert point.nature == "saddle"
+        assert point.eigenvalues == pytest.approx([-1.0, 1.0])
+
+    def test_a_flat_surface_keeps_its_eigenvectors_and_notes(self):
+        """Every second-order coefficient 0: flat, with the identity's
+        eigenvectors and the note that M is averaged over its levels."""
+        point = _stationary({"intercept": 3.0, "A": 1.0, "A^2": 0.0, "B^2": 0.0, "A*B": 0.0},
+                            extra=[Factor("M", ["a", "b", "c"], "categorical")])
+        assert point.nature == "flat"
+        assert point.eigenvectors == [[1.0, 0.0], [0.0, 1.0]]
+        assert point.notes == [
+            "M is categorical, so the point is located with it averaged over its levels."]
+
+    def test_a_stationary_ridge_of_minima(self):
+        """Eigenvalues 0.5 (A, positive though below 1) and 0 (B), no slope:
+        a ridge of minima through the centre."""
+        point = _stationary({"A^2": 0.25, "B^2": 0.0, "A*B": 0.0})
+        assert point.nature == "stationary_ridge"
+        assert point.notes == [
+            "The surface is nearly flat along the ridge axis: the minimum is a ridge of "
+            "settings that give about the same response, not a single point."]
+
+    def test_a_rising_ridge(self):
+        """Eigenvalues -1 (A) and 0 (B), and a slope along B."""
+        point = _stationary({"A^2": -0.5, "B": 1.0})
+        assert (point.nature, point.notes) == ("rising_ridge", [_RISING_NOTE])
+
+    @pytest.mark.parametrize("slope, nature, inside", [
+        (1.0, "stationary_ridge", True),    # A's best is on the edge, A = 1
+        (1.5, "rising_ridge", False),       # A's best is outside, A = 1.5
+    ])
+    def test_a_ridge_on_the_edge_of_the_region_is_inside_it(self, slope, nature, inside):
+        point = _stationary({"A": slope, "A^2": -0.5, "B^2": 0.0})
+        assert (point.nature, point.inside_design_region) == (nature, inside)
+
+    def test_each_flat_axis_is_checked_for_a_slope(self):
+        """Eigenvalues -1 (A), -2e-4 (B) and 0 (C): B and C are both nearly
+        flat; B has no slope, C has one where it is exactly flat, so the
+        response keeps rising along C."""
+        point = _stationary({"A^2": -0.5, "B^2": -1e-4, "C": 1.0}, "ABC")
+        assert (point.nature, point.notes) == ("rising_ridge", [_RISING_NOTE])
+
+    @pytest.mark.parametrize("units", [1e-3, 1.0, 1e3])
+    def test_a_slope_along_a_flat_axis_whatever_the_units(self, units):
+        """A slope of 1e-5 of the curvature along an exactly flat axis is
+        a rising ridge in any units, not rounding."""
+        point = _stationary({"A^2": -0.5 * units, "B": 1e-5 * units})
+        assert point.nature == "rising_ridge"
+
+    @pytest.mark.parametrize("units", [1e-3, 1.0, 1e3])
+    def test_a_nearly_flat_axis_whatever_the_units(self, units):
+        """B's eigenvalue is 1e-5 of A's, nearly flat but not zero: with a
+        slope of 1e-6 its stationary point is at B = -0.1 coded, inside, so
+        the ridge is stationary in any units."""
+        point = _stationary({"A^2": -0.5 * units, "B^2": 5e-6 * units, "B": 1e-6 * units})
+        assert point.nature == "stationary_ridge"
+        assert point.coded_location["B"] == pytest.approx(-0.1)
