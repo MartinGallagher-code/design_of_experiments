@@ -1992,3 +1992,168 @@ class TestFractionSearch:
         letters = list("abcdefgh")
         assert offered == [(letters, ["".join(c) for r in range(8, 1, -1)
                                       for c in combinations(letters, r)], 122)]
+
+
+def _evaluate(levels, points):
+    """design.evaluate_design for continuous factors F0, F1, ... on *levels*
+    run at *points*."""
+    from doe.design import evaluate_design
+    from doe.models import DesignMatrix, DOEConfig, ExperimentRun
+    names = [f"F{i}" for i in range(len(levels))]
+    factors = [Factor(n, lv, "continuous", dtype="float") for n, lv in zip(names, levels)]
+    runs = [ExperimentRun(i, 1, {n: str(v) for n, v in zip(names, p)})
+            for i, p in enumerate(points, 1)]
+    cfg = DOEConfig(factors=factors, fixed_factors={}, responses=[], block_count=1,
+                    test_script="t.sh", operation="full_factorial", processed_directory="",
+                    out_directory="")
+    return evaluate_design(DesignMatrix(runs, names, "full_factorial"), cfg)
+
+
+class TestEvaluateDesign:
+    def test_runs_close_to_the_centre_have_a_small_determinant_but_score(self):
+        """Two runs at 4 and 6 on 0..10 are coded -0.2 and 0.2: |X'X| = 2 x
+        0.08 = 0.16, below 1, and D = sqrt(0.16) / 2 = 20%; the inverse's
+        trace is 0.5 + 12.5, so A = 2 / (2 x 13) = 7.69%; G is 100%."""
+        metrics = _evaluate([["0", "10"]], [(4,), (6,)])
+        assert metrics == pytest.approx(
+            {"d_efficiency": 20.0, "a_efficiency": 100 / 13, "g_efficiency": 100.0})
+
+    def test_factors_that_move_together_score_nothing(self):
+        """F1 = 0.3 F0 + 1.1 on every run: X'X is singular, though rounding
+        leaves it a determinant and an inverse (whose trace can come out
+        negative). No efficiency is negative or more than a rounding error."""
+        points = [(v, 0.3 * v + 1.1) for v in (6.4, 2.7, 0.4, 0.2, 8.1)]
+        metrics = _evaluate([["0", "10"], ["0", "10"]], points)
+        assert all(0.0 <= value < 1e-3 for value in metrics.values()), metrics
+
+
+def test_steepest_ascent_holds_a_factor_with_no_term_at_its_rounded_centre():
+    """The model has no term in B, a whole number on 1..4: B stays at the
+    centre, 2.5 rounded to 2 (coded -1/3), and adds nothing to the
+    prediction, which is 10 + 2 x 0.5 per step from A alone."""
+    from doe.rsm import RSMModel, steepest_ascent
+    factors = [Factor("A", ["0", "10"], "continuous", dtype="float"),
+               Factor("B", ["1", "4"], "continuous", dtype="int")]
+    model = RSMModel("y", {"intercept": 10.0, "A": 2.0}, 1.0, 1.0, {}, 0.0)
+    path = steepest_ascent(model, ["A", "B"], factors, n_steps=2)
+    assert [p["settings"] for p in path] == [
+        {"A": "5", "B": "2"}, {"A": "7.5", "B": "2"}, {"A": "10", "B": "2"}]
+    assert [p["predicted_value"] for p in path] == pytest.approx([10.0, 11.0, 12.0])
+
+
+def _rec_output(tmp_path, capsys, factors, points, results, constraints=(), partial=False):
+    """optimize.recommend's report for *points* with *results* (one dict per
+    run, None for a run with no file) and y maximised."""
+    import os
+
+    from doe.models import DesignMatrix, DOEConfig, ExperimentRun, ResponseVar
+    from doe.optimize import recommend
+    names = [f.name for f in factors]
+    runs = [ExperimentRun(i, 1, {n: str(v) for n, v in zip(names, p)})
+            for i, p in enumerate(points, 1)]
+    for i, result in enumerate(results, 1):
+        if result is not None:
+            with open(os.path.join(tmp_path, f"run_{i}.json"), "w") as f:
+                json.dump(result, f)
+    cfg = DOEConfig(factors=factors, fixed_factors={}, responses=[ResponseVar("y", "maximize")],
+                    block_count=1, test_script="t.sh", operation="full_factorial",
+                    processed_directory="", out_directory=str(tmp_path),
+                    constraints=list(constraints))
+    capsys.readouterr()
+    recommend(DesignMatrix(runs, names, "full_factorial"), cfg, partial=partial)
+    return capsys.readouterr().out
+
+
+_SQUARE = [(0, 0), (10, 0), (0, 10), (10, 10)]
+_CENTRE_STUDY = _SQUARE + [(5, 5)] * 3
+
+
+class TestRecommendReport:
+    def test_partial_results_are_analysed(self, tmp_path, capsys):
+        """Run 4 has no file: with partial the other three are analysed."""
+        out = _rec_output(tmp_path, capsys, _floats("AB"), _SQUARE,
+                          [{"y": a + 2 * b} for a, b in _SQUARE[:3]] + [None], partial=True)
+        assert _block(out, "Best observed run") == [
+            "Best observed run: #3", "  A = 0", "  B = 10", "  Value: 20.0"]
+
+    def test_the_linear_optimum_keeps_to_the_constraints(self, tmp_path, capsys):
+        """y = A + 2B - C on a 2^3 (too few runs for a quadratic) with A + B
+        <= 10: the linear model's best observed point is (0, 10, 0), not
+        (10, 10, 0); C's coefficient is negative and printed without a +."""
+        cube = [(a, b, c) for a in (0, 10) for b in (0, 10) for c in (0, 10)]
+        out = _rec_output(tmp_path, capsys, _floats("ABC"), cube,
+                          [{"y": a + 2 * b - c} for a, b, c in cube], ["A + B <= 10"])
+        assert _block(out, "  Coefficients:") == [
+            "  Coefficients:",
+            f"    {'intercept':30s} +10.0000",
+            f"    {'A':30s} +5.0000",
+            f"    {'B':30s} +10.0000",
+            f"    {'C':30s} -5.0000"]
+        assert _block(out, "  Predicted optimum") == [
+            "  Predicted optimum (from linear model, at observed points within the constraints):",
+            "    A = 0", "    B = 10", "    C = 0", "    Predicted value: 20.0000"]
+
+    def test_no_quadratic_from_as_many_runs_as_its_terms(self, tmp_path, capsys):
+        """Six runs on three levels of each factor would fit a quadratic's
+        six terms exactly: it is not tried."""
+        points = [(0, 0), (10, 0), (0, 10), (10, 10), (5, 0), (0, 5)]
+        out = _rec_output(tmp_path, capsys, _floats("AB"), points,
+                          [{"y": a + b - (a - 5) ** 2 / 5} for a, b in points])
+        assert "RSM Model (linear, R² = 0.9224, Adj R² = 0.8706):" in out
+        assert "quadratic" not in out
+
+    def test_a_quadratic_that_cannot_be_fitted_is_said(self, tmp_path, capsys, monkeypatch):
+        import doe.optimize as optimize
+        fit = optimize.fit_rsm
+
+        def failing(*args, model_type="linear", **kw):
+            if model_type == "quadratic":
+                raise ValueError("singular")
+            return fit(*args, model_type=model_type, **kw)
+
+        monkeypatch.setattr(optimize, "fit_rsm", failing)
+        out = _rec_output(tmp_path, capsys, _floats("AB"), _CENTRE_STUDY,
+                          [{"y": a + b} for a, b in _CENTRE_STUDY])
+        assert ("Note: the quadratic model could not be fitted (singular); "
+                "the linear model is used.") in out.splitlines()
+        assert "Predicted optimum (from linear model" in out
+
+    def test_a_centre_below_the_corners(self, tmp_path, capsys):
+        """y = A + B, 0.5 lower at the three centre runs: the total
+        curvature, the corners' mean minus the centre's, is +0.5."""
+        out = _rec_output(tmp_path, capsys, _floats("AB"), _CENTRE_STUDY,
+                          [{"y": a + b - (0.5 if a == 5 else 0)} for a, b in _CENTRE_STUDY])
+        assert (f"    {'total curvature':30s} coef=+0.5000  centre below the corners"
+                in out.splitlines())
+
+    def test_no_observed_run_within_the_constraints(self, tmp_path, capsys):
+        out = _rec_output(tmp_path, capsys, _floats("AB"), _SQUARE,
+                          [{"y": a + b} for a, b in _SQUARE], ["A + B >= 25"])
+        assert _block(out, "  Predicted optimum") == [
+            "  Predicted optimum (from linear model, at observed points within the constraints):",
+            "    No observed run satisfies every constraint."]
+
+    def test_a_categorical_effect_runs_from_its_first_level_to_its_second(
+            self, tmp_path, capsys):
+        """M's levels are written low, high (alphabetically high, low): its
+        effect is mean(high) - mean(low) = +5."""
+        factors = [Factor("A", ["0", "10"], "continuous", dtype="float"),
+                   Factor("M", ["low", "high"], "categorical")]
+        points = [(a, m) for a in (0, 10) for m in ("low", "high")]
+        out = _rec_output(tmp_path, capsys, factors, points,
+                          [{"y": a + (5 if m == "high" else 0)} for a, m in points])
+        assert _block(out, "Factor importance:") == [
+            "Factor importance:",
+            "  1. A  (effect: 10.0, contribution: 66.7%)",
+            "  2. M  (effect: 5.0, contribution: 33.3%)"]
+
+    def test_every_response_of_a_mixture_is_reported(self, tmp_path, capsys):
+        from doe.models import ResponseVar
+        from doe.optimize import recommend
+        matrix, cfg = _abc_study(tmp_path, _ABC_CENTROID,
+                                 [{"Y1": i, "Y2": -i} for i in range(7)],
+                                 [ResponseVar("Y1", "maximize"), ResponseVar("Y2", "maximize")])
+        capsys.readouterr()
+        recommend(matrix, cfg)
+        out = capsys.readouterr().out
+        assert "=== Optimization: Y1 ===" in out and "=== Optimization: Y2 ===" in out
