@@ -3122,3 +3122,21 @@ class TestAliasNotes:
         assert alias.resolution == 2
         assert alias.notes == ["Resolution II: some main effects are aliased with each other, "
                                "so they cannot be told apart."]
+
+
+def test_a_square_the_runs_barely_estimate_is_pooled():
+    """A at coded -1, -0.98, 1, 1 (levels 0, 0.1, 10, 10): what A^2 adds
+    to the intercept and A is one direction of size 0.028, below
+    CURVATURE_TOL * sqrt(4) = 0.04, so A^2 is not estimated: it is pooled,
+    its coefficient is 0, and the straight line is fitted to the four runs
+    (y 1, 2, 4, 5)."""
+    import numpy as np
+
+    from doe.rsm import _fit_columns
+    x = np.array([-1.0, -0.98, 1.0, 1.0])
+    X = np.column_stack([np.ones(4), x, x ** 2])
+    y = np.array([1.0, 2.0, 4.0, 5.0])
+    beta, X_fit, pooled, curvature_df = _fit_columns(X, ["intercept", "A", "A^2"], y)
+    line = np.linalg.lstsq(X[:, :2], y, rcond=None)[0]
+    assert (pooled, curvature_df, X_fit.shape) == (["A^2"], 0, (4, 2))
+    assert beta == pytest.approx([line[0], line[1], 0.0], abs=1e-12)
