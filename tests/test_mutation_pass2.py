@@ -3369,3 +3369,12 @@ def test_partial_mode_names_the_missing_runs(tmp_path, capsys):
     data = _load_all_results(_ab_matrix().runs, str(tmp_path), partial=True)
     assert sorted(data) == [1, 2, 4, 5, 6, 8, 9, 10, 11, 12]
     assert capsys.readouterr().out == "Partial mode: analyzing 10/12 completed runs (missing: 3, 7)\n"
+
+
+def test_a_many_level_categorical_is_coded_by_its_position():
+    """Levels a, b, c, d in the config's order: -1, -1/3, 1/3, 1; a value
+    the config does not list takes the first position."""
+    from doe.rsm import _encode_factor_value
+    f = Factor("C", ["a", "b", "c", "d"], "categorical")
+    assert [_encode_factor_value(v, f) for v in "abcd"] == pytest.approx([-1, -1 / 3, 1 / 3, 1])
+    assert _encode_factor_value("z", f) == -1.0
