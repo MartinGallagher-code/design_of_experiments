@@ -3338,3 +3338,24 @@ def test_d_optimal_work_of_exactly_the_limit_is_searched():
     cfg = _size_cfg("d_optimal", [], lhs_samples=300)
     cfg.factors = [Factor(n, [str(v) for v in range(20)], "categorical") for n in "PQ"]
     _check_size(cfg)
+
+
+class TestGenerateConstraints:
+    def test_a_latin_hypercube_is_renumbered_after_its_constraints(self):
+        """A latin hypercube is not shuffled afterwards, so generate_design
+        itself numbers the runs the constraint leaves 1, 2, ... in order."""
+        from doe.design import generate_design
+        cfg = _size_cfg("latin_hypercube", [["0", "10"]] * 2, lhs_samples=20,
+                        constraints=["F0 + F1 <= 10"])
+        runs = generate_design(cfg, seed=3).runs
+        assert 0 < len(runs) < 20
+        assert [r.run_id for r in runs] == list(range(1, len(runs) + 1))
+        assert all(float(r.factor_values["F0"]) + float(r.factor_values["F1"]) <= 10 for r in runs)
+
+    def test_constraints_that_leave_nothing_are_refused(self):
+        from doe.design import generate_design
+        cfg = _size_cfg("full_factorial", [["0", "10"]] * 2, constraints=["F0 > 100"])
+        with pytest.raises(ValueError) as err:
+            generate_design(cfg, seed=1)
+        assert str(err.value) == ("All generated runs were filtered out by the constraints: "
+                                  "['F0 > 100']. Loosen them or remove.")
