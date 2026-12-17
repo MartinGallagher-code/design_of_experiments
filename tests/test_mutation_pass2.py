@@ -2681,3 +2681,34 @@ def test_a_two_level_ordinal_factor_does_not_stop_the_trends_after_it():
     f = [Factor("L", ["a", "b"], type="ordinal"), Factor("T", ["8", "9", "10"], type="ordinal")]
     (t,) = _compute_ordinal_trends(runs, y, f, ["L", "T"], "y")
     assert (t.factor_name, t.linear_ss) == ("T", pytest.approx(49.0))
+
+
+class TestOrdinalTrendEdges:
+    """One run at each of T = 8, 9, 10."""
+
+    def _trend(self, y, **kw):
+        from doe.analysis import _compute_ordinal_trends
+        from doe.models import ExperimentRun
+        runs = [ExperimentRun(i + 1, 1, {"T": t}) for i, t in enumerate(["8", "9", "10"])]
+        f = [Factor("T", ["8", "9", "10"], type="ordinal")]
+        (t,) = _compute_ordinal_trends(runs, dict(zip((1, 2, 3), y)), f, ["T"], "y", **kw)
+        return t
+
+    def test_a_flat_response_explains_nothing(self):
+        """The level means are equal: no between-levels SS, so both R² are 0."""
+        t = self._trend([5.0, 5.0, 5.0])
+        assert (t.linear_ss, t.r_squared_linear, t.r_squared_quadratic) == (0.0, 0.0, 0.0)
+
+    def test_a_between_levels_ss_below_one_still_gives_r_squared(self):
+        """Means 0, 0.1, 0.3 (mean 2/15): SS 7/150. Linear contrast -1, 0, 1:
+        0.3^2 / 2 = 0.045 = 27/600, so R² linear 27/28; with the quadratic,
+        three levels are fitted exactly: 1."""
+        t = self._trend([0.0, 0.1, 0.3])
+        assert t.r_squared_linear == pytest.approx(27 / 28, rel=1e-12)
+        assert t.r_squared_quadratic == pytest.approx(1.0, rel=1e-12)
+
+    def test_no_error_df_means_no_f_test(self):
+        """An error MS on 0 df gives no F (and no p) at all."""
+        t = self._trend([0.0, 0.1, 0.3], ms_error=2.0, df_error=0)
+        assert (t.linear_f_value, t.linear_p_value, t.quadratic_f_value,
+                t.quadratic_p_value) == (None, None, None, None)
