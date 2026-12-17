@@ -2652,3 +2652,18 @@ def test_summary_std_is_the_sample_std_on_n_minus_one():
         "b": {"n": 3, "mean": 11.0, "std": pytest.approx(3 ** 0.5, rel=1e-15), "min": 10.0,
               "max": 13.0},
     }}
+
+
+def test_interaction_sign_follows_the_declared_level_order():
+    """C's levels are declared "low", "high" (alphabetically "high" comes
+    first). Runs (A, C, y): (0, low, 1), (0, high, 2), (1, low, 3),
+    (1, high, 8). Concordant (both low or both high): 1 and 8, mean 4.5;
+    discordant: 2 and 3, mean 2.5; A*C = 2.0. Alphabetical order would
+    swap C's ends and give -2.0."""
+    from doe.analysis import _compute_interaction_effects
+    from doe.models import ExperimentRun
+    runs = [ExperimentRun(i + 1, 1, {"A": a, "C": c})
+            for i, (a, c) in enumerate([("0", "low"), ("0", "high"), ("1", "low"), ("1", "high")])]
+    factors = [Factor("A", ["0", "1"], "continuous"), Factor("C", ["low", "high"], "categorical")]
+    [ix] = _compute_interaction_effects(runs, {1: 1.0, 2: 2.0, 3: 3.0, 4: 8.0}, ["A", "C"], factors)
+    assert (ix.factor_a, ix.factor_b, ix.interaction_effect, ix.pct_contribution) == ("A", "C", 2.0, 100.0)
