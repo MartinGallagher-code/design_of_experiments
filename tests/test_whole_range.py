@@ -164,6 +164,27 @@ def test_optimize_surface_decodes_over_the_whole_range():
     assert r["optimal_settings"] == {"iodepth": "24", "bs": "700"}
 
 
+def test_an_ordinal_factor_with_numeric_levels_is_optimised_as_a_range():
+    """DOE-035's decision: an ordinal factor with numeric levels is a range
+    (docs/config.md), as in its centre, star and next-batch points, so its
+    surface optimum can lie between levels: 4 for levels 1, 3 and 5."""
+    factors = [_factor("gear", ["1", "3", "5"], type="ordinal", dtype="")]
+    peak = [_encode_factor_value("4", factors[0])]
+    r = optimize_surface(_peak_model(["gear"], peak), ["gear"], factors)
+    assert r["accepted"]
+    assert r["optimal_settings"] == {"gear": "4"}
+
+
+def test_an_ordinal_factor_with_text_levels_is_optimised_at_a_level():
+    """With text levels its settings are the levels only, and the optimum
+    is the best of them: medium, not something between fine and coarse."""
+    factors = [_factor("grade", ["fine", "medium", "coarse"], type="ordinal", dtype="")]
+    model = _model({"intercept": 1.0, "grade[medium]": 2.0, "grade[coarse]": -0.5})
+    r = optimize_surface(model, ["grade"], factors)
+    assert r["optimal_settings"] == {"grade": "medium"}
+    assert r["predicted_value"] == pytest.approx(3.0)
+
+
 def test_stationary_point_decodes_over_the_whole_range():
     factors = _multi_level_factors()
     peak = [_encode_factor_value("24", factors[0]), _encode_factor_value("700", factors[1])]

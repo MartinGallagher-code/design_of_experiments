@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0rc1] — 2026-12-17
+
+The release candidate for 1.0.0 (shared_tools ticket DOE-035). A release
+candidate is the version that should become 1.0.0 unless something is
+found wrong with it: it is published to PyPI as a pre-release, so
+`pip install doehelper` keeps installing 0.9.3 and only
+`pip install --pre doehelper==1.0.0rc1` gets it. **Features are frozen**
+from this version until 1.0.0: only fixes go in, each as the next release
+candidate (1.0.0rc2, ...). What 1.0 needs, how to try the candidate on a
+real experiment and how to report what you find are in
+`docs/release-checklist.md`.
+
+### Added
+
+- `docs/release-checklist.md` (in the manual's Development section): the
+  criteria for 1.0 from the readiness plan (DOE-030 to DOE-041) and where
+  each stands, a guide to running the release candidate on one or two
+  real experiments, and what blocks 1.0 against what can wait for 1.0.1.
+- `docs/releasing.md`: a "Pre-releases" section.
+- `docs/config.md`: what an `ordinal` factor with numeric levels promises.
+  It is a numeric range, as it already was everywhere doe computes a
+  setting (centre and star points, `doe next-batch`), so `doe optimize`'s
+  surface optimum can fall between its levels (4 for levels 1, 3 and 5);
+  text levels keep it to the levels listed. A test pins both.
+
+### Changed
+
+- `release.yml` marks the GitHub release of a pre-release version (`a`,
+  `b`, `rc` or `dev` in it) as a pre-release. Publishing to PyPI is
+  unchanged.
+- `CONTRIBUTING.md`: the feature freeze until 1.0, and that a fix moves the
+  release candidate.
+
+### Fixed
+
+- `doe next-batch` (`plan_next_batch`) with no result file at all printed
+  a "Partial mode: analyzing 0/N completed runs" line and raised an error
+  about a partial analysis, which next-batch does not do; its own "Run the
+  initial experiment first." message, meant for this case, could only be
+  reached with a design of no runs. It now checks for result files first
+  and gives that message, with nothing on stdout.
+
 ## [0.9.3] — 2026-12-17
 
 The mutation testing's second pass (shared_tools ticket DOE-040): every

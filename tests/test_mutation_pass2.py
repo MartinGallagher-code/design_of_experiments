@@ -1530,8 +1530,7 @@ class TestPlanNextBatchRouting:
         assert (tmp_path / "results" / "adaptive_state.json").exists()
 
     def test_a_design_with_no_runs_says_to_run_the_experiment(self, tmp_path):
-        """With runs and no result files, _load_all_results says so itself;
-        a design with no runs at all has no results to load."""
+        """A design with no runs at all has no results to load."""
         from doe.adaptive import AdaptiveConfig, plan_next_batch
         from doe.models import DesignMatrix
         _matrix, cfg = self._study(tmp_path)
@@ -1540,6 +1539,24 @@ class TestPlanNextBatchRouting:
                             AdaptiveConfig(strategy="refine"))
         assert str(err.value) == (f"No result files found in '{tmp_path}'. "
                                   "Run the initial experiment first.")
+
+    def test_runs_with_no_results_say_to_run_the_experiment(self, tmp_path, capsys):
+        """Runs and no result file: next-batch's own message, with no
+        "Partial mode" line and no word of a partial analysis (DOE-035;
+        _load_all_results used to raise first, so this message was never
+        seen)."""
+        import os
+
+        from doe.adaptive import AdaptiveConfig, plan_next_batch
+        results = tmp_path / "results"
+        matrix, cfg = self._study(results)
+        for run in matrix.runs:
+            os.remove(results / f"run_{run.run_id}.json")
+        with pytest.raises(FileNotFoundError) as err:
+            plan_next_batch(matrix, cfg, AdaptiveConfig(strategy="refine"))
+        assert str(err.value) == (f"No result files found in '{results}'. "
+                                  "Run the initial experiment first.")
+        assert capsys.readouterr().out == ""
 
     def test_a_value_that_is_not_a_number_names_its_file(self, tmp_path):
         import os

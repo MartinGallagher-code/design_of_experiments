@@ -24,6 +24,18 @@ request publishes its version. Once the merge lands on `main`:
 Both jobs are idempotent: re-running them after a release already exists is
 a no-op.
 
+## Pre-releases
+
+A version with `a`, `b`, `rc` or `dev` in it (PEP 440: `1.0.0a1`,
+`1.0.0b2`, `1.0.0rc1`, `1.0.0.dev3`) is a pre-release. `release.yml`
+publishes it like any other version, and marks its GitHub release as a
+pre-release (so it is not shown as the latest). PyPI needs nothing more: it
+reads the version as a pre-release itself, and pip installs one only when
+asked, with `--pre` or by naming it exactly (`doehelper==1.0.0rc1`).
+`pip install --upgrade doehelper` goes on installing the newest final
+release. The criteria for turning the release candidate into 1.0.0, and how
+to try one, are in [the 1.0 release checklist](release-checklist.md).
+
 ## Manual override
 
 If you need to publish a release for a version that was bumped earlier
