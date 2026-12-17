@@ -104,6 +104,19 @@ Pre-commit hooks automatically run ruff on each commit. If a check fails:
 2. Stage the changes again
 3. Commit
 
+## Feature freeze until 1.0
+
+doehelper is at its release candidate, 1.0.0rc1, and its features are
+frozen until 1.0.0 is released. Until then only fixes go in: a fault in
+what doehelper already does, a wrong or unclear message, a docs error, a
+test, or a CI or packaging fix. A new command, option, design, strategy,
+output or config key waits until after 1.0 (a feature request is still
+welcome as an issue). Each fix moves the version to the next release
+candidate (1.0.0rc2, rc3, ...), not to a patch number; 1.0.0 itself is the
+last release candidate with nothing changed but its number. What blocks
+1.0 and what can wait for 1.0.1 is in
+[docs/release-checklist.md](docs/release-checklist.md).
+
 ## Reporting Bugs
 
 Found a bug? Please create an issue using the [bug report template](https://github.com/MartinGallagher-code/design_of_experiments/issues/new?template=bug_report.md).
@@ -163,7 +176,9 @@ or CI. Dependabot's pull requests included.
 
 - **Patch** (0.0.X) for fixes, docs, tests and CI; **minor** (0.X.0) for
   anything new a user can use; **major** (X.0.0) only when something that
-  worked stops working the way it did.
+  worked stops working the way it did. Until 1.0.0 is out, a fix moves the
+  release candidate instead (1.0.0rc1 to 1.0.0rc2: see
+  [Feature freeze until 1.0](#feature-freeze-until-10)).
 - Write the new version in all three places: `pyproject.toml`,
   `doe/__init__.py`, and `CITATION.cff` (with its `date-released`).
 - Add a `## [X.Y.Z] — YYYY-MM-DD` section at the top of `CHANGELOG.md` for it.

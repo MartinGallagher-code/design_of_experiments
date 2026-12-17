@@ -7,6 +7,10 @@ docs or CI, and Dependabot's pull requests included. The bump and the
 changelog section are part of the pull request, never left for a later
 release. Merging the pull request is what publishes it.
 
+Until 1.0.0, features are frozen and only fixes go in, each as the next
+release candidate; what 1.0 needs is in
+[the 1.0 release checklist](release-checklist.md).
+
 ## Semantic Versioning
 
 We follow [Semantic Versioning](https://semver.org/):
@@ -77,6 +81,8 @@ and publishes to PyPI. Do not tag by hand. See [releasing.md](releasing.md).
 ### 4. Post-Release
 
 - [ ] Verify package installation: `pip install --upgrade doehelper`
+      (for a pre-release such as 1.0.0rc1, `pip install --pre doehelper==1.0.0rc1`:
+      pip skips pre-releases unless asked)
 - [ ] Test basic functionality
 - [ ] Announce release on relevant channels
 
@@ -84,7 +90,9 @@ and publishes to PyPI. Do not tag by hand. See [releasing.md](releasing.md).
 
 The GitHub Actions workflow (`.github/workflows/release.yml`) automatically:
 
-1. Creates the `vX.Y.Z` tag and the GitHub Release from CHANGELOG.md
+1. Creates the `vX.Y.Z` tag and the GitHub Release from CHANGELOG.md,
+   marked as a pre-release when the version is one (`a`, `b`, `rc` or `dev`
+   in it; see [Pre-releases](releasing.md#pre-releases))
 2. Builds the package using `python -m build`
 3. Generates SBOM in JSON and XML formats
 4. Publishes to PyPI using trusted publishing (no credentials stored)
