@@ -3195,9 +3195,10 @@ def _size_cfg(operation, levels, **settings):
     """A config of continuous factors with the given levels, for _check_size."""
     from doe.models import DOEConfig, ResponseVar
     factors = [Factor(f"F{i}", lv, "continuous") for i, lv in enumerate(levels)]
+    settings.setdefault("block_count", 1)
     return DOEConfig(factors=factors, fixed_factors={}, responses=[ResponseVar("y")],
-                     block_count=1, test_script="", operation=operation,
-                     processed_directory="", out_directory="", **settings)
+                     test_script="", operation=operation, processed_directory="",
+                     out_directory="", **settings)
 
 
 def _ten(n):
@@ -3241,3 +3242,27 @@ class TestCheckSize:
     def test_a_central_composite_counts_corners_axial_and_centre_runs(self):
         """17 factors: 2^17 + 2 * 17 + 8 = 131,114."""
         self._refused(_size_cfg("central_composite", [["0", "1"]] * 17), "131,114")
+
+
+class TestCheckSizeOthers:
+    _refused = TestCheckSize._refused
+
+    def test_a_simplex_centroid_has_every_nonempty_blend(self):
+        """17 components: 2^17 - 1 = 131,071 blends."""
+        self._refused(_size_cfg("mixture_simplex_centroid", [["0", "1"]] * 17), "131,071")
+
+    def test_a_resolution_three_fraction_starts_at_the_griesmer_bound(self):
+        """Eight factors at Resolution III: 3 + 2 + 1 + 1 + 1 = 8 columns
+        for p = 5 generators, so 2^(8 - 5) = 8 runs, in 13,000 blocks."""
+        self._refused(_size_cfg("fractional_factorial", [["0", "1"]] * 8, min_resolution=3,
+                                block_count=13_000), "104,000")
+
+    def test_a_fraction_with_no_resolution_and_other_designs_count_k_plus_one(self):
+        """Five factors: at least six runs, in 20,000 blocks."""
+        self._refused(_size_cfg("fractional_factorial", [["0", "1"]] * 5, block_count=20_000),
+                      "120,000")
+        self._refused(_size_cfg("plackett_burman", [["0", "1"]] * 5, block_count=20_000), "120,000")
+
+    def test_a_latin_hypercube_asking_a_resolution_counts_its_samples(self):
+        self._refused(_size_cfg("latin_hypercube", [["0", "1"]] * 2, lhs_samples=200_000,
+                                min_resolution=3), "200,000")
