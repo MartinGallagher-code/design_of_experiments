@@ -2398,3 +2398,125 @@ class TestStationaryPoint:
         point = _stationary({"A^2": -0.5 * units, "B^2": 5e-6 * units, "B": 1e-6 * units})
         assert point.nature == "stationary_ridge"
         assert point.coded_location["B"] == pytest.approx(-0.1)
+
+
+def test_leave_one_out_folds_are_in_run_order():
+    """k == n is leave-one-out with each run its own fold in run order,
+    whatever the seed; k < n shuffles."""
+    from doe.rsm import cv_fold_indices
+    assert [list(f) for f in cv_fold_indices(5, 5, seed=3)] == [[0], [1], [2], [3], [4]]
+    assert [list(f) for f in cv_fold_indices(5, 9, seed=3)] == [[0], [1], [2], [3], [4]]
+
+
+_AB = [Factor("A", ["0", "10"], "continuous"), Factor("B", ["0", "10"], "continuous")]
+
+
+def _cv_runs(points, blocks=None, c=None):
+    """Runs at (A, B) points, numbered from 1, with block ids and a factor C."""
+    from doe.models import ExperimentRun
+    runs = []
+    for i, (a, b) in enumerate(points):
+        values = {"A": str(a), "B": str(b)}
+        if c is not None:
+            values["C"] = c[i]
+        runs.append(ExperimentRun(i + 1, blocks[i] if blocks else 1, values))
+    return runs
+
+
+def _assert_skipped(cv, k, n, notes, seed=0):
+    import math
+    assert (cv.model_type, cv.k, cv.n_observations, cv.seed) == ("linear", k, n, seed)
+    assert math.isnan(cv.rmse) and math.isnan(cv.mae) and math.isnan(cv.r_squared_cv)
+    assert cv.folds == [] and cv.notes == notes
+
+
+class TestCrossValidation:
+    def test_too_few_runs_for_any_fold(self):
+        """A 2^2 factorial and the linear model's three parameters: four
+        folds of one leave three training runs, and leave-one-out leaves
+        three too, so nothing is cross-validated."""
+        from doe.rsm import compute_cross_validation
+        cv = compute_cross_validation(_cv_runs(_SQUARE), {1: 1.0, 2: 3.0, 3: 2.0, 4: 5.0},
+                                      ["A", "B"], _AB, "linear")
+        _assert_skipped(cv, 4, 4, ["Skipped: training fold size 3 <= parameters 3. "
+                                   "Use --no-rsm or supply more runs."])
+
+    def test_leave_one_out_that_cannot_identify_the_model(self):
+        """C's level b is only in run 6, so the fold that holds out run 6
+        cannot estimate C: no figures, and no k-fold note when leave-one-out
+        was asked for."""
+        from doe.rsm import compute_cross_validation
+        factors = _AB + [Factor("C", ["a", "b"], "categorical")]
+        runs = _cv_runs(_SQUARE + [(5, 5), (5, 5)], c=list("aaaaab"))
+        y = {i: float(i) for i in range(1, 7)}
+        cv = compute_cross_validation(runs, y, ["A", "B", "C"], factors, "linear", k_folds=6)
+        _assert_skipped(cv, 6, 6, [
+            "Skipped: without run(s) [6] the remaining runs cannot identify the linear "
+            "model, so no cross-validated figures are reported."])
+
+    def test_two_folds_that_cannot_identify_the_model(self):
+        """C's levels b and c are each in one run (7 and 8); seed 1 puts them
+        in different folds of four, so both folds are named, then
+        leave-one-out cannot identify the model without either run."""
+        from doe.rsm import compute_cross_validation, cv_fold_indices
+        folds = [set(f) for f in cv_fold_indices(8, 4, 1)]
+        bad = [i for i, f in enumerate(folds) if f & {6, 7}]
+        assert len(bad) == 2
+        factors = _AB + [Factor("C", ["a", "b", "c"], "categorical")]
+        runs = _cv_runs(_SQUARE + [(5, 5)] * 4, c=list("aaaaaabc"))
+        y = {i: float(i % 3) for i in range(1, 9)}
+        cv = compute_cross_validation(runs, y, ["A", "B", "C"], factors, "linear",
+                                      k_folds=4, seed=1)
+        _assert_skipped(cv, 8, 8, [
+            f"With seed 1, the training runs of fold(s) {bad[0]}, {bad[1]} of 4 cannot "
+            "identify the linear model: used leave-one-out (8 folds) instead.",
+            "Skipped: without run(s) [7, 8] the remaining runs cannot identify the linear "
+            "model, so no cross-validated figures are reported."], seed=1)
+
+    def test_a_block_of_one_run_counts_as_a_parameter(self):
+        """Run 6 is alone in block 2: the block term is a parameter, and the
+        fold that holds run 6 out cannot estimate it."""
+        from doe.rsm import compute_cross_validation
+        runs = _cv_runs(_SQUARE + [(5, 5), (5, 5)], blocks=[1, 1, 1, 1, 1, 2])
+        y = {i: float(i) for i in range(1, 7)}
+        cv = compute_cross_validation(runs, y, ["A", "B"], _AB, "linear", k_folds=6)
+        _assert_skipped(cv, 6, 6, [
+            "Skipped: without run(s) [6] the remaining runs cannot identify the linear "
+            "model, so no cross-validated figures are reported."])
+
+    def test_a_constant_response_has_no_r_squared(self):
+        """Every run 3.0: each fold predicts 3.0 exactly, and with no total
+        variation R²_cv is reported as 0."""
+        from doe.rsm import compute_cross_validation
+        runs = _cv_runs(_CENTRE_STUDY)
+        cv = compute_cross_validation(runs, {r.run_id: 3.0 for r in runs}, ["A", "B"], _AB,
+                                      "linear", k_folds=7)
+        assert (cv.rmse, cv.mae, cv.r_squared_cv) == (pytest.approx(0.0, abs=1e-12),
+                                                      pytest.approx(0.0, abs=1e-12), 0.0)
+
+    def test_r_squared_of_a_response_with_little_variation(self):
+        """Responses within 0.4 of each other (total sum of squares 0.0936,
+        under 1): R²_cv is still 1 - (sum of squared prediction errors) /
+        0.0936."""
+        from doe.rsm import compute_cross_validation
+        runs = _cv_runs(_CENTRE_STUDY)
+        y = dict(zip(range(1, 8), [0.1, 0.3, 0.2, 0.5, 0.25, 0.3, 0.2]))
+        cv = compute_cross_validation(runs, y, ["A", "B"], _AB, "linear", k_folds=7)
+        mean = sum(y.values()) / 7
+        ss_total = sum((v - mean) ** 2 for v in y.values())
+        assert ss_total == pytest.approx(0.0935714, abs=1e-7)
+        sse = sum((p - a) ** 2 for f in cv.folds for p, a in zip(f.predictions, f.actuals))
+        assert cv.r_squared_cv == pytest.approx(1 - sse / ss_total)
+        assert cv.r_squared_cv == pytest.approx(0.6704, abs=1e-4)
+
+    def test_the_seed_draws_the_folds(self):
+        """Three folds of 12 runs, seed 11: the held-out runs are
+        cv_fold_indices(12, 3, 11)'s positions, and the seed is reported."""
+        from doe.rsm import compute_cross_validation, cv_fold_indices
+        points = [(a, b) for a in (0, 5, 10) for b in (0, 5, 10)] + [(5, 5)] * 3
+        runs = _cv_runs(points)
+        y = {r.run_id: float(r.run_id % 4) for r in runs}
+        cv = compute_cross_validation(runs, y, ["A", "B"], _AB, "linear", k_folds=3, seed=11)
+        assert cv.seed == 11 and cv.notes == []
+        assert [f.held_out_run_ids for f in cv.folds] == [
+            [int(i) + 1 for i in f] for f in cv_fold_indices(12, 3, 11)]
