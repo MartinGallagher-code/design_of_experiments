@@ -2667,3 +2667,17 @@ def test_interaction_sign_follows_the_declared_level_order():
     factors = [Factor("A", ["0", "1"], "continuous"), Factor("C", ["low", "high"], "categorical")]
     [ix] = _compute_interaction_effects(runs, {1: 1.0, 2: 2.0, 3: 3.0, 4: 8.0}, ["A", "C"], factors)
     assert (ix.factor_a, ix.factor_b, ix.interaction_effect, ix.pct_contribution) == ("A", "C", 2.0, 100.0)
+
+
+def test_a_two_level_ordinal_factor_does_not_stop_the_trends_after_it():
+    """L is ordinal with two levels (no quadratic to fit), so it is skipped;
+    T, listed after it, still gets its trend: means 2, 4, 9 at 8, 9, 10,
+    linear SS (2 * 7)^2 / 4 = 49 (test_mutation_analysis' data)."""
+    from doe.analysis import _compute_ordinal_trends
+    from doe.models import ExperimentRun
+    data = [("8", 1), ("8", 3), ("9", 3), ("9", 5), ("10", 8), ("10", 10)]
+    runs = [ExperimentRun(i + 1, 1, {"L": "ab"[i % 2], "T": t}) for i, (t, _) in enumerate(data)]
+    y = {i + 1: float(v) for i, (_, v) in enumerate(data)}
+    f = [Factor("L", ["a", "b"], type="ordinal"), Factor("T", ["8", "9", "10"], type="ordinal")]
+    (t,) = _compute_ordinal_trends(runs, y, f, ["L", "T"], "y")
+    assert (t.factor_name, t.linear_ss) == ("T", pytest.approx(49.0))
