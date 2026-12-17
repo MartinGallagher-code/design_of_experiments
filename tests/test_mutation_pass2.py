@@ -3012,8 +3012,10 @@ class TestAnalyzeOutputs:
             "half_normal_plot": {"a/b c": f"{p}/half_normal_effects_a_b_c.png"},
             "diagnostics_plot": {"a/b c": f"{p}/diagnostics_a_b_c.png"},
         }
-        for kind in paths.values():
-            assert os.path.isfile(kind["a/b c"])
+        # the five, and the response surface over A and B
+        assert sorted(os.listdir(p)) == [
+            "diagnostics_a_b_c.png", "half_normal_effects_a_b_c.png", "main_effects_a_b_c.png",
+            "normal_effects_a_b_c.png", "pareto_a_b_c.png", "rsm_a_b_c_A_vs_B.png"]
 
     def test_signal_to_noise_levels_keep_the_declared_order(self, tmp_path):
         """B's levels are declared "low", "high": the S/N response table

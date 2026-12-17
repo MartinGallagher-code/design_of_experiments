@@ -504,3 +504,29 @@ class TestPlotRsmSurfaceTerms:
         paths = plot_rsm_surface(runs, {1: 1.0, 2: 2.0, 3: 1.5}, factors, ["A", "B", "C"], "y",
                                  str(out))
         assert paths == [str(out / "rsm_y_B_vs_C.png")]
+
+
+def test_analyze_draws_the_main_effects_in_the_declared_level_order(tmp_path, saved):
+    """analyze hands the config's factors to the main-effects plot: B,
+    declared "low", "high", is drawn low first (alphabetically, high would
+    come first). A 2 x 2 with y 1 | 2 (B low) and 5 | 8 (B high): means
+    1.5 and 6.5."""
+    import json
+
+    from doe.analysis import analyze
+    from doe.models import DesignMatrix, DOEConfig, ResponseVar
+    cells = [("0", "low"), ("10", "low"), ("0", "high"), ("10", "high")]
+    runs = [ExperimentRun(i, 1, {"A": a, "B": b}) for i, (a, b) in enumerate(cells, start=1)]
+    (tmp_path / "res").mkdir()
+    for i, y in enumerate([1.0, 2.0, 5.0, 8.0], start=1):
+        (tmp_path / "res" / f"run_{i}.json").write_text(json.dumps({"y": y}))
+    cfg = DOEConfig(factors=[Factor("A", ["0", "10"], "continuous"),
+                             Factor("B", ["low", "high"], "categorical")],
+                    fixed_factors={}, responses=[ResponseVar("y")], block_count=1,
+                    test_script="", operation="full_factorial",
+                    processed_directory=str(tmp_path / "p"), out_directory=str(tmp_path / "res"))
+    analyze(DesignMatrix(runs, ["A", "B"], "full_factorial", {}), cfg, fit_rsm=False)
+    [fig] = [f for f, path, _ in saved if path.endswith("main_effects_y.png")]
+    line = fig.axes[1].lines[0]
+    assert fig.axes[1].get_title() == "B"
+    assert (list(line.get_xdata()), list(line.get_ydata())) == (["low", "high"], [1.5, 6.5])
