@@ -3329,3 +3329,12 @@ class TestDOptimalWork:
         there is nothing to search, however large 729 x 729 is."""
         from doe.design import _check_size
         _check_size(_size_cfg("d_optimal", [["0", "1"]] * 6, lhs_samples=729))
+
+
+def test_d_optimal_work_of_exactly_the_limit_is_searched():
+    """Two categorical factors of 20 levels: 400 candidates for 300 runs,
+    400 x 300 = 120,000, the most doe searches."""
+    from doe.design import _check_size
+    cfg = _size_cfg("d_optimal", [], lhs_samples=300)
+    cfg.factors = [Factor(n, [str(v) for v in range(20)], "categorical") for n in "PQ"]
+    _check_size(cfg)
