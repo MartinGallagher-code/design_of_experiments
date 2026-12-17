@@ -9,6 +9,7 @@ reason each is equivalent, presentation or search.
 """
 
 import json
+import os
 
 import pytest
 
@@ -2986,3 +2987,47 @@ class TestAnalyzeFits:
         assert (analysis.anova_table.error_method, analysis.anova_table.error_row.df) == (
             "split_plot", 0)
         assert analysis.achieved_power is None
+
+
+class TestAnalyzeOutputs:
+    """What analyze names and where it writes its plots."""
+
+    def test_plots_go_to_the_processed_folder_named_for_the_response(self, tmp_path):
+        """A response named "a/b c": "/" and " " become "_" in each file
+        name, and every plot is written under the processed folder."""
+        from doe.analysis import analyze
+        from doe.models import ResponseVar
+        _write_results(tmp_path / "res", _AB_Y, name="a/b c")
+        cfg = _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p"))
+        cfg.responses = [ResponseVar("a/b c", unit="s")]
+        report = analyze(_ab_matrix(), cfg)
+        p = str(tmp_path / "p")
+        assert report.results_by_response["a/b c"].response_name == "a/b c"
+        paths = {kind: getattr(report, f"{kind}_paths") for kind in (
+            "pareto_chart", "effects_plot", "normal_plot", "half_normal_plot", "diagnostics_plot")}
+        assert paths == {
+            "pareto_chart": {"a/b c": f"{p}/pareto_a_b_c.png"},
+            "effects_plot": {"a/b c": f"{p}/main_effects_a_b_c.png"},
+            "normal_plot": {"a/b c": f"{p}/normal_effects_a_b_c.png"},
+            "half_normal_plot": {"a/b c": f"{p}/half_normal_effects_a_b_c.png"},
+            "diagnostics_plot": {"a/b c": f"{p}/diagnostics_a_b_c.png"},
+        }
+        for kind in paths.values():
+            assert os.path.isfile(kind["a/b c"])
+
+    def test_signal_to_noise_levels_keep_the_declared_order(self, tmp_path):
+        """B's levels are declared "low", "high": the S/N response table
+        lists low first."""
+        from doe.analysis import analyze
+        from doe.models import DesignMatrix, ExperimentRun, ResponseVar
+        runs = [ExperimentRun(r.run_id, 1, {"A": r.factor_values["A"],
+                                            "B": "low" if r.factor_values["B"] == "0" else "high"})
+                for r in _ab_matrix().runs]
+        cfg = _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p"))
+        cfg.factors = [_XY_AB[0], Factor("B", ["low", "high"], "categorical")]
+        cfg.responses = [ResponseVar("y", sn_ratio="larger_the_better")]
+        _write_results(tmp_path / "res", _AB_Y)
+        sn = analyze(DesignMatrix(runs, ["A", "B"], "full_factorial", {}), cfg, no_plots=True,
+                     fit_rsm=False).results_by_response["y"].signal_to_noise
+        b = next(e for e in sn.effects if e.factor_name == "B")
+        assert list(b.level_means) == ["low", "high"]
