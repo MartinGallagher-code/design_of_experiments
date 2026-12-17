@@ -2576,3 +2576,64 @@ class TestModelAdequacyEdges:
         fitted = [1e6 + i for i in range(6)]
         a = _adequacy(e, [1 / 3] * 6, fitted=[f - r for f, r in zip(fitted, e)])
         assert a.durbin_watson == pytest.approx(13 / 4)
+
+
+def _effect(name):
+    from doe.models import EffectResult
+    return EffectResult(name, 2.0, 0.7, 50.0)
+
+
+# Two runs at each of two levels: the effect's SE is sigma * sqrt(1/2 + 1/2).
+_TWO_BY_TWO = {"0": {"n": 2}, "1": {"n": 2}}
+
+
+def _split_plot(wp_df, wp_ms, sp=(4, 0.25), htc_row=True):
+    from doe.models import AnovaRow, AnovaTable
+    rows = [AnovaRow("H (whole-plot)", 1, 8.0, 8.0)] if htc_row else []
+    rows.append(AnovaRow("Whole-Plot Error", wp_df, wp_ms * wp_df, wp_ms))
+    return AnovaTable(rows=rows, error_row=AnovaRow("Subplot Error", sp[0], 1.0, sp[1]),
+                      error_method="split_plot")
+
+
+class TestEffectErrors:
+    """_effect_errors_from_anova on hand-built tables: which error each
+    two-level effect's Std Error comes from, and when the within-level
+    estimate (0.7 here) stays."""
+
+    def _errors(self, anova, names=("H", "S")):
+        from doe.analysis import _effect_errors_from_anova
+        effects = [_effect(n) for n in names]
+        _effect_errors_from_anova(effects, {n: _TWO_BY_TWO for n in names}, anova)
+        return [e.std_error for e in effects]
+
+    def test_a_lenth_pse_of_zero_keeps_the_within_level_error(self):
+        """More than half the effects of a saturated design are 0, so the
+        PSE is 0: it estimates no sigma, and 0.7 stays."""
+        from doe.models import AnovaRow, AnovaTable, LenthAnalysis
+        anova = AnovaTable(rows=[], error_row=AnovaRow("Residual", 0, 0.0, 0.0),
+                           total_row=AnovaRow("Total", 3, 10.0, 10 / 3), error_method="lenth",
+                           lenth=LenthAnalysis(pse=0.0, df=1.0, n_effects=3))
+        assert self._errors(anova, ("S",)) == [0.7]
+
+    def test_whole_plot_error_on_one_df_is_used(self):
+        """sigma = sqrt(4) = 2 for H; S takes the Subplot Error's sqrt(0.25)."""
+        assert self._errors(_split_plot(1, 4.0)) == [2.0, 0.5]
+
+    def test_a_whole_plot_ms_below_one_is_used(self):
+        """sigma = sqrt(0.25) = 0.5 for H; S's Subplot Error is sqrt(0.09)."""
+        assert self._errors(_split_plot(2, 0.25, sp=(4, 0.09))) == [0.5, 0.3]
+
+    def test_a_whole_plot_ms_of_zero_keeps_the_within_level_error(self):
+        """The whole plots fit exactly (DOE-034 F5 sets the SS to 0): the
+        whole-plot stratum has no error to give H, so its 0.7 stays."""
+        assert self._errors(_split_plot(2, 0.0)) == [0.7, 0.5]
+
+    def test_no_whole_plot_row_when_one_level_of_the_factor_is_left(self):
+        """Every run at one level of H failed, so the table has no H row:
+        S still takes the Subplot Error, and nothing raises."""
+        assert self._errors(_split_plot(2, 4.0, htc_row=False), ("S",)) == [0.5]
+
+    def test_an_effect_with_no_error_does_not_stop_the_ones_after_it(self):
+        """One whole plot per level of H leaves no Whole-Plot Error df: H
+        keeps 0.7, and S, listed after it, still takes sqrt(0.25)."""
+        assert self._errors(_split_plot(0, 0.0)) == [0.7, 0.5]
