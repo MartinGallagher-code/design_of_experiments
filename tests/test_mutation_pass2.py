@@ -2712,3 +2712,94 @@ class TestOrdinalTrendEdges:
         t = self._trend([0.0, 0.1, 0.3], ms_error=2.0, df_error=0)
         assert (t.linear_f_value, t.linear_p_value, t.quadratic_f_value,
                 t.quadratic_p_value) == (None, None, None, None)
+
+
+def _write_results(folder, values, name="y"):
+    """run_<id>.json files, numbered from 1, holding one response each."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for i, v in enumerate(values, start=1):
+        (folder / f"run_{i}.json").write_text(json.dumps({name: v}))
+
+
+def _ab_matrix(reps=3, operation="full_factorial", metadata=None):
+    """A 2^2 factorial in A and B (0 and 10), *reps* times, run ids from 1."""
+    from doe.models import DesignMatrix, ExperimentRun
+    corners = [("0", "0"), ("10", "0"), ("0", "10"), ("10", "10")] * reps
+    runs = [ExperimentRun(i + 1, 1, {"A": a, "B": b}) for i, (a, b) in enumerate(corners)]
+    return DesignMatrix(runs, ["A", "B"], operation, dict(metadata or {}))
+
+
+# y = 10 + 2a + 3b in coded units, with a different small error per run.
+_AB_NOISE = [0.3, -0.2, 0.1, -0.4, -0.1, 0.25, -0.3, 0.2, 0.15, -0.05, 0.2, 0.1]
+_AB_Y = [10 + 2 * a + 3 * b + e for (a, b), e in zip([(-1, -1), (1, -1), (-1, 1), (1, 1)] * 3,
+                                                       _AB_NOISE)]
+
+
+def _ab_cfg(out_directory="", processed=""):
+    from doe.models import DOEConfig, ResponseVar
+    return DOEConfig(factors=list(_XY_AB), fixed_factors={}, responses=[ResponseVar("y")],
+                     block_count=1, test_script="", operation="full_factorial",
+                     processed_directory=processed, out_directory=out_directory)
+
+
+_XY_AB = [Factor("A", ["0", "10"], "continuous"), Factor("B", ["0", "10"], "continuous")]
+
+
+class TestAnalyzeEntry:
+    """Where analyze reads the results from, and what it keeps of the design."""
+
+    def test_the_config_out_directory_is_read_when_no_folder_is_given(self, tmp_path):
+        from doe.analysis import analyze
+        _write_results(tmp_path / "res", _AB_Y)
+        report = analyze(_ab_matrix(), _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p")),
+                         no_plots=True, fit_rsm=False)
+        a = next(e for e in report.results_by_response["y"].effects if e.factor_name == "A")
+        assert a.main_effect == pytest.approx(4.0 + (sum(_AB_NOISE[1::2]) - sum(_AB_NOISE[::2])) / 6)
+
+    def test_results_is_the_folder_without_a_config_out_directory(self, tmp_path, monkeypatch):
+        from doe.analysis import analyze
+        _write_results(tmp_path / "results", _AB_Y)
+        monkeypatch.chdir(tmp_path)
+        report = analyze(_ab_matrix(), _ab_cfg(processed=str(tmp_path / "p")), no_plots=True,
+                         fit_rsm=False)
+        assert set(report.results_by_response) == {"y"}
+
+    def test_excluding_every_run_is_refused(self, tmp_path):
+        from doe.analysis import analyze
+        _write_results(tmp_path / "res", _AB_Y[:4])
+        with pytest.raises(ValueError, match=r"^exclude_run_ids removed every run; nothing left to "
+                                             r"analyse\.$"):
+            analyze(_ab_matrix(reps=1), _ab_cfg(str(tmp_path / "res")), no_plots=True,
+                    exclude_run_ids=[1, 2, 3, 4])
+
+    def test_excluding_a_run_keeps_the_design_type_for_the_alias_table(self, tmp_path):
+        """A 2^(3-1) fraction with C = AB, twice: with run 8 left out it is
+        still a fractional factorial, so C is still reported aliased with A*B."""
+        from doe.analysis import analyze
+        from doe.models import DesignMatrix, ExperimentRun
+        half = [("0", "0", "10"), ("10", "0", "0"), ("0", "10", "0"), ("10", "10", "10")] * 2
+        runs = [ExperimentRun(i + 1, 1, dict(zip("ABC", v))) for i, v in enumerate(half)]
+        matrix = DesignMatrix(runs, ["A", "B", "C"], "fractional_factorial", {})
+        cfg = _ab_cfg(str(tmp_path / "res"))
+        cfg.factors = [Factor(n, ["0", "10"], "continuous") for n in "ABC"]
+        _write_results(tmp_path / "res", [1.0, 4.0, 2.0, 7.0, 1.2, 3.8, 2.1, 7.1])
+        alias = analyze(matrix, cfg, no_plots=True, fit_rsm=False,
+                        exclude_run_ids=[8]).alias_structure
+        assert alias is not None and alias.design_type == "fractional_factorial"
+
+    def test_a_seed_that_is_not_a_whole_number_gives_the_default_folds(self, tmp_path):
+        """A hand-edited design whose seed is text: the folds are drawn with
+        rsm.CV_DEFAULT_SEED, as for a design with no seed."""
+        from doe.analysis import analyze
+        _write_results(tmp_path / "res", _AB_Y)
+        cfg = _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p"))
+
+        def cv(metadata):
+            report = analyze(_ab_matrix(metadata=metadata), cfg, no_plots=True, cv_folds=3)
+            return report.results_by_response["y"].cross_validation
+
+        from doe.rsm import CV_DEFAULT_SEED
+        default = cv({})
+        assert (default.k, default.seed) == (3, CV_DEFAULT_SEED)
+        assert cv({"seed": 7}).folds != default.folds  # the seed draws the folds
+        assert cv({"seed": "7"}) == default
