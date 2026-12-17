@@ -2208,3 +2208,32 @@ def test_a_factor_with_no_linear_term_has_no_slope():
     result = optimize_surface(model, ["A"], factors)
     assert result["optimal_settings"] == {"A": "5"}
     assert result["predicted_value"] == pytest.approx(0.0, abs=1e-9)
+
+
+class TestOptimizeCoded:
+    """rsm._optimize_coded, through optimize_surface."""
+
+    _PEAK = {"intercept": 0.0, "O^2": -1.0}  # y = -O^2 coded: a maximum at the centre
+
+    def test_an_ordinal_factor_is_decoded_as_a_number(self):
+        factors = [Factor("O", ["0", "10"], type="ordinal", dtype="float")]
+        result = optimize_surface(RSMModel("y", dict(self._PEAK), 1.0, 1.0, {}, 0.0),
+                                  ["O"], factors)
+        assert result["optimal_settings"] == {"O": "5"} and result["accepted"]
+
+    def test_the_solver_is_called_without_a_warning(self):
+        """Every option passed to L-BFGS-B is one it knows: an unknown one
+        warns, and under warnings-as-errors every restart would fail."""
+        import warnings
+        factors = [Factor("O", ["0", "10"], "continuous", dtype="float")]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = optimize_surface(RSMModel("y", dict(self._PEAK), 1.0, 1.0, {}, 0.0),
+                                      ["O"], factors)
+        assert result["optimal_settings"] == {"O": "5"} and result["accepted"]
+
+    def test_a_model_with_no_factors_has_no_optimum(self):
+        """No coordinate to search: no point is returned, and nothing
+        raises."""
+        result = optimize_surface(RSMModel("y", {"intercept": 3.0}, 1.0, 1.0, {}, 0.0), [], [])
+        assert result["optimal_settings"] == {} and not result["accepted"]
