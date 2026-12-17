@@ -2637,3 +2637,18 @@ class TestEffectErrors:
         """One whole plot per level of H leaves no Whole-Plot Error df: H
         keeps 0.7, and S, listed after it, still takes sqrt(0.25)."""
         assert self._errors(_split_plot(0, 0.0)) == [0.7, 0.5]
+
+
+def test_summary_std_is_the_sample_std_on_n_minus_one():
+    """Three runs at each level: low 1, 2, 6 (mean 3, squares 4 + 1 + 9 =
+    14, variance 14 / 2 = 7) and high 10, 10, 13 (mean 11, 1 + 1 + 4 = 6,
+    variance 3). Two runs per level cannot tell n - 1 from 1."""
+    from doe.analysis import _compute_summary_stats
+    runs = _cv_runs([(0, 0)] * 6, c=list("aaabbb"))
+    stats = _compute_summary_stats(runs, dict(zip(range(1, 7), [1.0, 2.0, 6.0, 10.0, 10.0, 13.0])),
+                                   ["C"])
+    assert stats == {"C": {
+        "a": {"n": 3, "mean": 3.0, "std": pytest.approx(7 ** 0.5, rel=1e-15), "min": 1.0, "max": 6.0},
+        "b": {"n": 3, "mean": 11.0, "std": pytest.approx(3 ** 0.5, rel=1e-15), "min": 10.0,
+              "max": 13.0},
+    }}
