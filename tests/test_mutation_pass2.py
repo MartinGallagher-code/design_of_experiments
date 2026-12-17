@@ -3140,3 +3140,38 @@ def test_a_square_the_runs_barely_estimate_is_pooled():
     line = np.linalg.lstsq(X[:, :2], y, rcond=None)[0]
     assert (pooled, curvature_df, X_fit.shape) == (["A^2"], 0, (4, 2))
     assert beta == pytest.approx([line[0], line[1], 0.0], abs=1e-12)
+
+
+class TestFitRsmEdges:
+    def test_no_runs_with_data_give_the_empty_model(self):
+        from doe.rsm import fit_rsm
+        model = fit_rsm(_cv_runs([(-1, -1), (1, 1)]), {}, ["A", "B"], list(_XY_AB))
+        assert model == RSMModel(response_name="", coefficients={"intercept": 0.0}, r_squared=0.0,
+                                 adj_r_squared=0.0, predicted_optimum={}, predicted_value=0.0)
+
+    def test_a_flat_response_has_r_squared_zero(self):
+        from doe.rsm import fit_rsm
+        runs = _cv_runs([(0, 0), (10, 0), (0, 10), (10, 10), (0, 0)])
+        model = fit_rsm(runs, {i: 3.0 for i in range(1, 6)}, ["A", "B"], list(_XY_AB))
+        assert (model.response_name, model.r_squared, model.adj_r_squared) == ("", 0.0, 0.0)
+
+    def test_r_squared_with_a_total_ss_below_one(self):
+        """y 0, 0.2, 0.3, 0.5, 0.1 on the 2^2 and a repeat of (0, 0): SS
+        about the mean 0.22 is 0.148; the plane leaves residuals -3, -1, -1,
+        1, 4 (sevenths of 0.1), SS 0.28 / 49 = 0.04 / 7. R² 1 - (0.04/7) /
+        0.148 and, on 5 - 2 - 1 = 2 residual df, adjusted
+        1 - (0.04/7/2) / (0.148/4)."""
+        from doe.rsm import fit_rsm
+        runs = _cv_runs([(0, 0), (10, 0), (0, 10), (10, 10), (0, 0)])
+        y = {1: 0.0, 2: 0.2, 3: 0.3, 4: 0.5, 5: 0.1}
+        model = fit_rsm(runs, y, ["A", "B"], list(_XY_AB))
+        assert model.r_squared == pytest.approx(1 - (0.04 / 7) / 0.148, rel=1e-9)
+        assert model.adj_r_squared == pytest.approx(1 - (0.04 / 7 / 2) / (0.148 / 4), rel=1e-9)
+
+    def test_a_saturated_fit_reports_r_squared_as_adjusted(self):
+        """Three runs, three parameters: no residual df, so adjusted R² is
+        R², here 1 (an exact fit)."""
+        from doe.rsm import fit_rsm
+        runs = _cv_runs([(0, 0), (10, 0), (0, 10)])
+        model = fit_rsm(runs, {1: 1.0, 2: 4.0, 3: 2.0}, ["A", "B"], list(_XY_AB))
+        assert (model.r_squared, model.adj_r_squared) == (pytest.approx(1.0), pytest.approx(1.0))
