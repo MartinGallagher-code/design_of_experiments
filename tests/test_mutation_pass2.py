@@ -3292,3 +3292,18 @@ class TestCheckSizeMessage:
             "(100,000). Use fewer factors, levels, blocks or replicates, or a design that "
             "grows more slowly (fractional_factorial, plackett_burman, latin_hypercube, "
             "d_optimal).")
+
+
+def test_d_optimal_candidates_are_three_per_range_and_each_level_otherwise():
+    """Six two-level numeric ranges (3 candidates each: low, middle, high),
+    a categorical factor of 4 levels, an ordinal of 5 (not a range: all 5)
+    and an ordinal range 0-10 (3): 3^6 * 4 * 5 * 3 = 43,740 candidates for
+    20 runs, more than doe searches (120,000 candidates x runs)."""
+    from doe.design import _check_size
+    cfg = _size_cfg("d_optimal", [["0", "1"]] * 6, lhs_samples=20)
+    cfg.factors += [Factor("C", ["a", "b", "c", "d"], "categorical"),
+                    Factor("O5", ["1", "2", "3", "4", "5"], "ordinal"),
+                    Factor("O2", ["0", "10"], "ordinal")]
+    with pytest.raises(ValueError, match=r"^A d_optimal design here searches 43,740 candidate "
+                                         r"points for 20 runs, too many"):
+        _check_size(cfg)
