@@ -3100,3 +3100,25 @@ def test_main_effect_se_on_one_df():
     assert a.std_error == pytest.approx(3 ** 0.5, rel=1e-12)
     half = t_dist.ppf(0.975, 1) * 3 ** 0.5
     assert (a.ci_low, a.ci_high) == (pytest.approx(4 - half), pytest.approx(4 + half))
+
+
+class TestAliasNotes:
+    def _alias(self, rows, names="ABC"):
+        from doe.aliasing import compute_alias_structure
+        from doe.models import DesignMatrix, ExperimentRun
+        runs = [ExperimentRun(i + 1, 1, dict(zip(names, r))) for i, r in enumerate(rows)]
+        return compute_alias_structure(DesignMatrix(runs, list(names), "fractional_factorial", {}))
+
+    def test_a_full_factorial_less_one_run_is_irregular_but_estimable(self):
+        """2^3 without its last run: effects are partially aliased, but the
+        seven runs still estimate the seven terms, so only the first note."""
+        rows = [(a, b, c) for c in "01" for b in "01" for a in "01"][:7]
+        alias = self._alias(rows)
+        assert alias.resolution is None
+        assert len(alias.notes) == 1 and alias.notes[0].startswith("Not a regular fraction")
+
+    def test_two_identical_columns_are_resolution_two(self):
+        alias = self._alias([("0", "0"), ("1", "1"), ("0", "0"), ("1", "1")], names="AB")
+        assert alias.resolution == 2
+        assert alias.notes == ["Resolution II: some main effects are aliased with each other, "
+                               "so they cannot be told apart."]
