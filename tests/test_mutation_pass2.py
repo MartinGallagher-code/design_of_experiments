@@ -3266,3 +3266,29 @@ class TestCheckSizeOthers:
     def test_a_latin_hypercube_asking_a_resolution_counts_its_samples(self):
         self._refused(_size_cfg("latin_hypercube", [["0", "1"]] * 2, lhs_samples=200_000,
                                 min_resolution=3), "200,000")
+
+
+class TestCheckSizeMessage:
+    def test_exactly_the_limit_is_built(self):
+        from doe.design import _check_size
+        _check_size(_size_cfg("full_factorial", _ten(5)))  # 10^5 = 100,000 runs
+
+    def test_a_fraction_is_told_to_lower_its_resolution(self):
+        from doe.design import _check_size
+        with pytest.raises(ValueError) as err:
+            _check_size(_size_cfg("fractional_factorial", [["0", "1"]] * 8, min_resolution=3,
+                                  block_count=13_000))
+        assert str(err.value) == (
+            "This fractional_factorial design would have 104,000 runs, more than doe builds "
+            "(100,000). Ask for a lower min_resolution, or use fewer factors, blocks or "
+            "replicates.")
+
+    def test_other_designs_are_pointed_to_ones_that_grow_more_slowly(self):
+        from doe.design import _check_size
+        with pytest.raises(ValueError) as err:
+            _check_size(_size_cfg("full_factorial", _ten(5) + [["0", "1"]]))
+        assert str(err.value) == (
+            "This full_factorial design would have 200,000 runs, more than doe builds "
+            "(100,000). Use fewer factors, levels, blocks or replicates, or a design that "
+            "grows more slowly (fractional_factorial, plackett_burman, latin_hypercube, "
+            "d_optimal).")
