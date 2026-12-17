@@ -2157,3 +2157,54 @@ class TestRecommendReport:
         recommend(matrix, cfg)
         out = capsys.readouterr().out
         assert "=== Optimization: Y1 ===" in out and "=== Optimization: Y2 ===" in out
+
+
+class TestOptimizeLevels:
+    """rsm._optimize_levels: the surface optimum over every level of the
+    factors coded by their levels."""
+
+    @staticmethod
+    def _factors():
+        return [Factor("A", ["0", "10"], "continuous", dtype="float"),
+                Factor("M", ["a", "b", "c"], "categorical")]
+
+    @pytest.mark.parametrize("with_levels", [False, True])
+    def test_the_restart_count_is_passed_on(self, with_levels):
+        """With no restarts no optimum is returned, with or without a factor
+        coded by its levels."""
+        factors = self._factors() if with_levels else self._factors()[:1]
+        names = [f.name for f in factors]
+        coefs = {"intercept": 1.0, "A": 2.0, "M[b]": 1.0, "M[c]": -1.0}
+        model = RSMModel("y", {k: v for k, v in coefs.items() if k[0] != "M" or with_levels},
+                         1.0, 1.0, {}, 0.0)
+        result = optimize_surface(model, names, factors, n_restarts=0)
+        assert not result["accepted"] and not result["optimal_settings"]
+        assert result["reason"].startswith("No L-BFGS-B restart returned a finite optimum")
+        assert optimize_surface(model, names, factors)["optimal_settings"]["A"] == "10"
+
+    def test_an_accepted_optimum_beats_a_higher_one_that_is_not(self, monkeypatch):
+        """At level b the solver's point (stubbed here) predicts 5 but was
+        not accepted; level a's, 1, was: a is chosen."""
+        import doe.rsm as rsm
+
+        def solver(coefs, names, factors, direction, n_restarts=10, feasible=None, held=None):
+            ok = held["M"] == "a"
+            return {"optimal_settings": {"A": "1"}, "predicted_value": 1.0 if ok else 5.0,
+                    "converged": ok, "accepted": ok, "reason": "stub"}
+
+        monkeypatch.setattr(rsm, "_optimize_coded", solver)
+        model = RSMModel("y", {"intercept": 0.0, "A": 1.0, "M[b]": 1.0, "M[c]": 1.0},
+                         1.0, 1.0, {}, 0.0)
+        result = rsm._optimize_levels(model, ["A", "M"], self._factors(), "maximize", 10)
+        assert result["optimal_settings"] == {"A": "1", "M": "a"}
+        assert result["accepted"] and result["predicted_value"] == 1.0
+
+
+def test_a_factor_with_no_linear_term_has_no_slope():
+    """y = -A^2 in coded units, with no linear term in A: the maximum is at
+    the centre, A = 5 on 0..10, where y = 0."""
+    factors = [Factor("A", ["0", "10"], "continuous", dtype="float")]
+    model = RSMModel("y", {"intercept": 0.0, "A^2": -1.0}, 1.0, 1.0, {}, 0.0)
+    result = optimize_surface(model, ["A"], factors)
+    assert result["optimal_settings"] == {"A": "5"}
+    assert result["predicted_value"] == pytest.approx(0.0, abs=1e-9)
