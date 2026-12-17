@@ -2992,7 +2992,7 @@ class TestAnalyzeFits:
 class TestAnalyzeOutputs:
     """What analyze names and where it writes its plots."""
 
-    def test_plots_go_to_the_processed_folder_named_for_the_response(self, tmp_path):
+    def test_plots_go_to_the_processed_folder_named_for_the_response(self, tmp_path, capsys):
         """A response named "a/b c": "/" and " " become "_" in each file
         name, and every plot is written under the processed folder."""
         from doe.analysis import analyze
@@ -3001,6 +3001,7 @@ class TestAnalyzeOutputs:
         cfg = _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p"))
         cfg.responses = [ResponseVar("a/b c", unit="s")]
         report = analyze(_ab_matrix(), cfg)
+        assert "  RSM surface: rsm_a_b_c_A_vs_B.png\n" in capsys.readouterr().out
         p = str(tmp_path / "p")
         assert report.results_by_response["a/b c"].response_name == "a/b c"
         paths = {kind: getattr(report, f"{kind}_paths") for kind in (
@@ -3033,3 +3034,54 @@ class TestAnalyzeOutputs:
                      fit_rsm=False).results_by_response["y"].signal_to_noise
         b = next(e for e in sn.effects if e.factor_name == "B")
         assert list(b.level_means) == ["low", "high"]
+
+
+def _half_fraction():
+    """A 2^(3-1) fraction in A, B, C (0 and 10) with C = AB, run ids 1-4."""
+    from doe.models import DesignMatrix, ExperimentRun
+    half = [("0", "0", "10"), ("10", "0", "0"), ("0", "10", "0"), ("10", "10", "10")]
+    runs = [ExperimentRun(i + 1, 1, dict(zip("ABC", v))) for i, v in enumerate(half)]
+    return DesignMatrix(runs, ["A", "B", "C"], "fractional_factorial", {})
+
+
+def _abc_cfg(tmp_path):
+    cfg = _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p"))
+    cfg.factors = [Factor(n, ["0", "10"], "continuous") for n in "ABC"]
+    return cfg
+
+
+class TestAnalyzeDiagnosticsAndAliases:
+    def test_a_linear_diagnostics_plot_when_there_are_no_adequacy_figures(self, tmp_path):
+        """The half fraction fits its linear model exactly (four runs, four
+        parameters): no adequacy figures, but its four residuals are still
+        drawn, as the linear model's."""
+        from doe.analysis import analyze
+        _write_results(tmp_path / "res", [1.0, 4.0, 2.0, 7.0])
+        report = analyze(_half_fraction(), _abc_cfg(tmp_path))
+        assert report.results_by_response["y"].model_adequacy is None
+        assert report.diagnostics_plot_paths == {"y": str(tmp_path / "p" / "diagnostics_y.png")}
+
+    @pytest.mark.parametrize("n_runs, drawn", [(2, False), (3, True)])
+    def test_diagnostics_are_drawn_from_three_runs(self, tmp_path, n_runs, drawn):
+        """Two runs of A alone, or three of the 2 x 2 in A and B."""
+        from doe.analysis import analyze
+        from doe.models import DesignMatrix
+        _write_results(tmp_path / "res", _AB_Y[:n_runs])
+        matrix = DesignMatrix(_ab_matrix(reps=1).runs[:n_runs], ["A", "B"], "full_factorial", {})
+        report = analyze(matrix, _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p")),
+                         filter_factors=["A"] if n_runs == 2 else None)
+        assert bool(report.diagnostics_plot_paths) is drawn
+
+    def test_the_alias_table_covers_only_the_factors_analysed(self, tmp_path):
+        """With C filtered out, A and B of the half fraction are aliased
+        with nothing among themselves; with all three, each main effect is
+        aliased with the other two's interaction."""
+        from doe.analysis import analyze
+        _write_results(tmp_path / "res", [1.0, 4.0, 2.0, 7.0])
+        alias = analyze(_half_fraction(), _abc_cfg(tmp_path), no_plots=True, fit_rsm=False,
+                        filter_factors=["A", "B"]).alias_structure
+        assert [(e.effect, e.aliased_with) for e in alias.main_effects] == [("A", []), ("B", [])]
+        alias = analyze(_half_fraction(), _abc_cfg(tmp_path), no_plots=True,
+                        fit_rsm=False).alias_structure
+        assert [(e.effect, e.aliased_with) for e in alias.main_effects] == [
+            ("A", [("B*C", 1.0)]), ("B", [("A*C", 1.0)]), ("C", [("A*B", 1.0)])]
