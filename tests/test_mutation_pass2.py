@@ -3359,3 +3359,13 @@ class TestGenerateConstraints:
             generate_design(cfg, seed=1)
         assert str(err.value) == ("All generated runs were filtered out by the constraints: "
                                   "['F0 > 100']. Loosen them or remove.")
+
+
+def test_partial_mode_names_the_missing_runs(tmp_path, capsys):
+    from doe.analysis import _load_all_results
+    _write_results(tmp_path, _AB_Y)
+    (tmp_path / "run_3.json").unlink()
+    (tmp_path / "run_7.json").unlink()
+    data = _load_all_results(_ab_matrix().runs, str(tmp_path), partial=True)
+    assert sorted(data) == [1, 2, 4, 5, 6, 8, 9, 10, 11, 12]
+    assert capsys.readouterr().out == "Partial mode: analyzing 10/12 completed runs (missing: 3, 7)\n"
