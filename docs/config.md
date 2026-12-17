@@ -87,6 +87,19 @@ may be ordered labels such as `["fine", "medium", "coarse"]`. `central_composite
 points lie between levels. The short form is always categorical, and one
 with numeric levels draws a warning.
 
+An `ordinal` factor with numeric levels is a numeric range, as a
+`continuous` one is: its levels give its order and its ends, not the only
+values it can take. Wherever doe computes a setting for it, rather than
+copying a level you listed, the setting can fall between the levels:
+centre and star points, `doe next-batch`'s points
+and `doe optimize`'s surface optimum (`gear = 4` for levels `["1", "3",
+"5"]`). The `Best observed run` and the `Predicted optimum ... at observed
+points` always use settings that were run. A factor that can only be set
+to the levels you list should have text levels (`["gear 1", "gear 3",
+"gear 5"]`, still `ordinal`, so its order counts in the trends), or be
+`categorical`: doe then only ever writes one of its levels, and
+`doe optimize` tries each one.
+
 A factor's or response's `description` is shown by `doe info` (and
 `doe generate --dry-run`) and in the report's Design Summary.
 
