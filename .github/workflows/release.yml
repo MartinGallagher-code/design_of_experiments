@@ -14,6 +14,10 @@ name: Auto-release
 # the version header and the next `## ` so each release ships with the
 # notes the maintainer already wrote.
 #
+# A pre-release version (a, b, rc or dev in it, PEP 440) gets a GitHub
+# release marked as a pre-release; it is published to PyPI the same way,
+# where pip installs it only when asked for.
+#
 # The publish job runs on every trigger and is idempotent: skip-existing
 # makes re-publishing a version already on PyPI a no-op. This means a
 # failed publish can be retried by manual dispatch, or by any push to
@@ -39,6 +43,7 @@ jobs:
       skip: ${{ steps.tag_check.outputs.skip }}
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,7 +64,18 @@ jobs:
           fi
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "tag=v$ver" >> "$GITHUB_OUTPUT"
-          echo "Resolved version: $ver"
+          # A PEP 440 pre-release (1.0.0a1, 1.0.0b2, 1.0.0rc1, 1.0.0.dev3)
+          # gets a GitHub release marked as a pre-release, so it is never
+          # shown as the latest. PyPI needs nothing extra: it sees the
+          # version is a pre-release, and pip installs one only when asked
+          # (--pre or an exact ==1.0.0rc1).
+          if [[ "$ver" =~ [0-9][.-]?(a|b|rc|dev)[0-9]*([.+]|$) ]]; then
+            prerelease=true
+          else
+            prerelease=false
+          fi
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: $ver (pre-release: $prerelease)"
 
       - name: Skip if tag already exists
         id: tag_check
@@ -108,7 +124,7 @@ jobs:
           name: ${{ steps.version.outputs.tag }}
           body_path: /tmp/release-notes.md
           draft: false
-          prerelease: false
+          prerelease: ${{ steps.version.outputs.prerelease }}
 
   publish:
     needs: release
@@ -145,6 +161,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.release.outputs.tag }}
+          prerelease: ${{ needs.release.outputs.prerelease }}
           files: |
             sbom.json
             sbom.xml
