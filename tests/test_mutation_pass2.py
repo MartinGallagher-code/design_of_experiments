@@ -9,6 +9,7 @@ reason each is equivalent, presentation or search.
 """
 
 import json
+import math
 import os
 
 import pytest
@@ -3154,6 +3155,7 @@ class TestFitRsmEdges:
         runs = _cv_runs([(0, 0), (10, 0), (0, 10), (10, 10), (0, 0)])
         model = fit_rsm(runs, {i: 3.0 for i in range(1, 6)}, ["A", "B"], list(_XY_AB))
         assert (model.response_name, model.r_squared, model.adj_r_squared) == ("", 0.0, 0.0)
+        assert model.diagnostics.predicted_r_squared == 0.0
 
     def test_r_squared_with_a_total_ss_below_one(self):
         """y 0, 0.2, 0.3, 0.5, 0.1 on the 2^2 and a repeat of (0, 0): SS
@@ -3167,6 +3169,18 @@ class TestFitRsmEdges:
         model = fit_rsm(runs, y, ["A", "B"], list(_XY_AB))
         assert model.r_squared == pytest.approx(1 - (0.04 / 7) / 0.148, rel=1e-9)
         assert model.adj_r_squared == pytest.approx(1 - (0.04 / 7 / 2) / (0.148 / 4), rel=1e-9)
+        # Leverages 3/7 at the repeated corner and 5/7 elsewhere: PRESS
+        # residuals -0.075, -0.05, -0.05, 0.05, 0.1, PRESS 0.023125.
+        assert model.diagnostics.predicted_r_squared == pytest.approx(1 - 0.023125 / 0.148,
+                                                                      rel=1e-9)
+
+    def test_no_feasible_run_leaves_no_optimum(self):
+        from doe.rsm import fit_rsm
+        runs = _cv_runs([(0, 0), (10, 0), (0, 10), (10, 10), (0, 0)])
+        model = fit_rsm(runs, {1: 0.0, 2: 0.2, 3: 0.3, 4: 0.5, 5: 0.1}, ["A", "B"], list(_XY_AB),
+                        feasible=lambda values: False)
+        assert model.predicted_optimum == {}
+        assert math.isnan(model.predicted_value)
 
     def test_a_saturated_fit_reports_r_squared_as_adjusted(self):
         """Three runs, three parameters: no residual df, so adjusted R² is
