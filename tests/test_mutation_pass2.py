@@ -2520,3 +2520,59 @@ class TestCrossValidation:
         assert cv.seed == 11 and cv.notes == []
         assert [f.held_out_run_ids for f in cv.folds] == [
             [int(i) + 1 for i in f] for f in cv_fold_indices(12, 3, 11)]
+
+
+def _adequacy(resid, lev, fitted=None, r2=0.9, pred_r2=0.85):
+    """compute_model_adequacy of a linear model with these diagnostics."""
+    from doe.rsm import ModelDiagnostics, compute_model_adequacy
+    model = RSMModel("y", {"intercept": 1.0, "A": 1.0}, r2, r2, {}, 0.0)
+    model.diagnostics = ModelDiagnostics(
+        residuals=list(resid), fitted_values=list(fitted or [0.0] * len(resid)),
+        hat_matrix_diag=list(lev), press=1.0, predicted_r_squared=pred_r2,
+        run_ids=list(range(1, len(resid) + 1)))
+    return compute_model_adequacy(model)
+
+
+class TestModelAdequacyEdges:
+    def test_cooks_distance_of_a_residual_other_than_one(self):
+        """p = 2, n = 6, e = -2, 1, .5, -.5, .5, .5: SSE 6, p MSE = 3. Run 1
+        (h = 0.9): 4 / 3 x 0.9 / 0.01 = 120, the largest and influential."""
+        a = _adequacy([-2.0, 1.0, 0.5, -0.5, 0.5, 0.5], [0.9, 0.2, 0.2, 0.2, 0.2, 0.3])
+        assert a.max_cooks_distance == pytest.approx(120.0)
+        assert a.high_influence_run_ids == [1]
+
+    def test_durbin_watson_between_one_and_three_has_no_note(self):
+        """e = 1, 2, -1, -2, .5, -.5: differences 1, -3, -1, 2.5, -1, DW =
+        18.25 / 10.5 = 1.74, no trend and normal enough: no notes."""
+        a = _adequacy([1.0, 2.0, -1.0, -2.0, 0.5, -0.5], [1 / 3] * 6)
+        assert a.durbin_watson == pytest.approx(18.25 / 10.5)
+        assert a.runorder_drift_p > 0.05 and a.shapiro_p > 0.05
+        assert a.notes == []
+
+    def test_residuals_that_trend_with_run_order(self):
+        """e = -2.5, -1.5, ..., 2.5 lie on a line in run order (p = 0) and
+        each differs from the next by 1: DW = 5 / 17.5 = 0.29."""
+        a = _adequacy([-2.5, -1.5, -0.5, 0.5, 1.5, 2.5], [1 / 3] * 6)
+        assert a.runorder_drift_slope == pytest.approx(1.0)
+        assert a.notes == [
+            "Durbin-Watson 0.29 is far from 2.0; check for run-order autocorrelation.",
+            "Residuals trend with run order (p=0.000); the experiment may have drifted "
+            "in time."]
+
+    @pytest.mark.parametrize("n, tested", [(5000, True), (5001, False)])
+    def test_shapiro_wilk_up_to_5000_residuals(self, n, tested):
+        resid = [((i * 7919) % 101) / 50 - 1 for i in range(n)]
+        a = _adequacy(resid, [1 / n] * n)
+        assert (a.shapiro_w is not None, a.shapiro_p is not None) == (tested, tested)
+
+    def test_a_response_far_from_zero_keeps_small_real_residuals(self):
+        """Observed values near 10^6 that differ by a few units and
+        residuals of 10^-6: SSE 4e-12 is far above 10^-20 of the spread
+        about the mean (17.5), so the fit is not exact and DW is computed
+        (differences -2, 2, -2, 1, 0 x 10^-6: 13e-12 / 4e-12).
+        Measured from zero instead of the mean, the total would be 6 x
+        10^12 and the fit wrongly taken for exact."""
+        e = [1e-6, -1e-6, 1e-6, -1e-6, 0.0, 0.0]
+        fitted = [1e6 + i for i in range(6)]
+        a = _adequacy(e, [1 / 3] * 6, fitted=[f - r for f, r in zip(fitted, e)])
+        assert a.durbin_watson == pytest.approx(13 / 4)
