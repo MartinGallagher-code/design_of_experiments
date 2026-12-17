@@ -3307,3 +3307,25 @@ def test_d_optimal_candidates_are_three_per_range_and_each_level_otherwise():
     with pytest.raises(ValueError, match=r"^A d_optimal design here searches 43,740 candidate "
                                          r"points for 20 runs, too many"):
         _check_size(cfg)
+
+
+class TestDOptimalWork:
+    def _refused(self, cfg, candidates, runs):
+        from doe.design import _check_size
+        with pytest.raises(ValueError, match=rf"^A d_optimal design here searches {candidates} "
+                                             rf"candidate points for {runs} runs, too many"):
+            _check_size(cfg)
+
+    def test_the_default_run_count_is_twice_the_columns(self):
+        """11 ranges: 3^11 = 177,147 candidates; 11 columns, so
+        max(11 + 2, 2 * 11) = 22 runs."""
+        self._refused(_size_cfg("d_optimal", [["0", "1"]] * 11), "177,147", 22)
+
+    def test_one_sample_is_one_run(self):
+        self._refused(_size_cfg("d_optimal", [["0", "1"]] * 11, lhs_samples=1), "177,147", 1)
+
+    def test_as_many_runs_as_candidates_is_no_search(self):
+        """3^6 = 729 candidates for 729 runs: every candidate is a run, so
+        there is nothing to search, however large 729 x 729 is."""
+        from doe.design import _check_size
+        _check_size(_size_cfg("d_optimal", [["0", "1"]] * 6, lhs_samples=729))
