@@ -3085,3 +3085,18 @@ class TestAnalyzeDiagnosticsAndAliases:
                         fit_rsm=False).alias_structure
         assert [(e.effect, e.aliased_with) for e in alias.main_effects] == [
             ("A", [("B*C", 1.0)]), ("B", [("A*C", 1.0)]), ("C", [("A*B", 1.0)])]
+
+
+def test_main_effect_se_on_one_df():
+    """A: low 1, 3 (mean 2, SS 2), high 6 (n 1): pooled variance 2 / 1 on
+    one df, SE sqrt(2) * sqrt(1/2 + 1) = sqrt(3); effect 4, CI 4 -+
+    t(0.975; 1) sqrt(3)."""
+    from scipy.stats import t as t_dist
+
+    from doe.analysis import _compute_main_effects
+    runs = _cv_runs([(0, 0), (0, 0), (10, 0)])
+    [a, b] = _compute_main_effects(runs, {1: 1.0, 2: 3.0, 3: 6.0}, ["A", "B"])
+    assert (a.factor_name, a.main_effect, b.factor_name) == ("A", 4.0, "B")
+    assert a.std_error == pytest.approx(3 ** 0.5, rel=1e-12)
+    half = t_dist.ppf(0.975, 1) * 3 ** 0.5
+    assert (a.ci_low, a.ci_high) == (pytest.approx(4 - half), pytest.approx(4 + half))
