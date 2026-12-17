@@ -2295,3 +2295,18 @@ class TestDOptimal:
             for row in candidates:
                 if row not in design:
                     assert det(design[:i] + [row] + design[i + 1:]) <= best * (1 + 1e-12)
+
+
+def test_a_square_with_no_estimate_of_its_own_is_left_out():
+    """B at two levels beside A at three: B^2 is the intercept again, the one
+    square pooled and with no curvature of its own (curvature_df 0), so it is
+    not reported; A^2 is. y = A + 2B + (A - 5)^2 / 5."""
+    from doe.models import ExperimentRun
+    from doe.rsm import fit_rsm
+    points = [(a, b) for a in (0, 5, 10) for b in (0, 10)]
+    runs = [ExperimentRun(i, 1, {"A": str(a), "B": str(b)}) for i, (a, b) in enumerate(points, 1)]
+    y = {r.run_id: a + 2 * b + (a - 5) ** 2 / 5 for r, (a, b) in zip(runs, points)}
+    model = fit_rsm(runs, y, ["A", "B"], _floats("AB"), model_type="quadratic")
+    assert (model.pooled_squares, model.curvature_df) == (["B^2"], 0)
+    assert model.reported_coefficients() == pytest.approx(
+        {"intercept": 15.0, "A": 5.0, "B": 10.0, "A*B": 0.0, "A^2": 5.0}, abs=1e-9)
