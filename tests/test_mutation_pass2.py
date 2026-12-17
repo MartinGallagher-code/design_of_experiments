@@ -2803,3 +2803,77 @@ class TestAnalyzeEntry:
         assert (default.k, default.seed) == (3, CV_DEFAULT_SEED)
         assert cv({"seed": 7}).folds != default.folds  # the seed draws the folds
         assert cv({"seed": "7"}) == default
+
+
+class TestAnalyzeResponses:
+    """How analyze reads each response and which factor order it keeps."""
+
+    def test_an_unknown_factor_filter_names_the_known_ones(self, tmp_path):
+        from doe.analysis import analyze
+        _write_results(tmp_path / "res", _AB_Y)
+        with pytest.raises(ValueError, match=r"^Unknown factor\(s\): Z, W\. Available factors: A, B$"):
+            analyze(_ab_matrix(), _ab_cfg(str(tmp_path / "res")), no_plots=True,
+                    filter_factors=["A", "Z", "W"])
+
+    def test_a_value_that_is_not_a_number_names_its_file(self, tmp_path):
+        from doe.analysis import analyze
+        _write_results(tmp_path / "res", _AB_Y[:2] + ["abc"] + _AB_Y[3:])
+        path = tmp_path / "res" / "run_3.json"
+        with pytest.raises(ValueError, match=rf"^Invalid value for response 'y' in '{path}': 'abc'\."):
+            analyze(_ab_matrix(), _ab_cfg(str(tmp_path / "res")), no_plots=True)
+
+    def test_runs_missing_a_response_are_named_and_left_out(self, tmp_path, capsys):
+        """Run 3 has no y: the warning names it, and A's effect comes from
+        the other 11 runs (A high: runs 2, 4, ..., 12; low: 1, 5, 7, 9, 11)."""
+        from doe.analysis import analyze
+        _write_results(tmp_path / "res", _AB_Y)
+        (tmp_path / "res" / "run_3.json").write_text(json.dumps({"other": 1.0}))
+        report = analyze(_ab_matrix(), _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p")),
+                         no_plots=True, fit_rsm=False)
+        assert ("Warning: response 'y' missing in result files for run IDs: [3]. Those runs "
+                "will be excluded.") in capsys.readouterr().out
+        low = [y for i, y in enumerate(_AB_Y) if i % 2 == 0 and i != 2]
+        high = _AB_Y[1::2]
+        a = next(e for e in report.results_by_response["y"].effects if e.factor_name == "A")
+        assert a.main_effect == pytest.approx(sum(high) / 6 - sum(low) / 5)
+
+    def test_a_response_with_no_data_does_not_stop_the_ones_after_it(self, tmp_path, capsys):
+        from doe.analysis import analyze
+        from doe.models import ResponseVar
+        _write_results(tmp_path / "res", _AB_Y)
+        cfg = _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p"))
+        cfg.responses = [ResponseVar("z"), ResponseVar("y")]
+        report = analyze(_ab_matrix(), cfg, no_plots=True, fit_rsm=False)
+        assert list(report.results_by_response) == ["y"]
+        assert "Warning: no data found for response 'z', skipping." in capsys.readouterr().out
+
+    def test_no_plots_leaves_empty_plot_paths(self, tmp_path):
+        from doe.analysis import analyze
+        _write_results(tmp_path / "res", _AB_Y)
+        report = analyze(_ab_matrix(), _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p")),
+                         no_plots=True, fit_rsm=False)
+        assert report.ordinal_trend_plot_paths == {}
+        assert report.knee_point_plot_paths == {}
+
+    def test_a_categorical_factor_keeps_its_declared_level_order(self, tmp_path):
+        """B's levels are declared "low", "high": the summary lists low
+        first, and A*B's sign is taken with low as B's first level
+        (concordant runs: A 0 with B low, A 10 with B high)."""
+        from doe.analysis import analyze
+        from doe.models import DesignMatrix, ExperimentRun
+        base = _ab_matrix()
+        runs = [ExperimentRun(r.run_id, 1, {"A": r.factor_values["A"],
+                                            "B": "low" if r.factor_values["B"] == "0" else "high"})
+                for r in base.runs]
+        cfg = _ab_cfg(str(tmp_path / "res"), str(tmp_path / "p"))
+        cfg.factors = [_XY_AB[0], Factor("B", ["low", "high"], "categorical")]
+        y = [v + (1.0 if i % 4 in (0, 3) else -1.0) for i, v in enumerate(_AB_Y)]  # +2 for AB
+        _write_results(tmp_path / "res", y)
+        analysis = analyze(DesignMatrix(runs, ["A", "B"], "full_factorial", {}), cfg,
+                           no_plots=True, fit_rsm=False).results_by_response["y"]
+        assert list(analysis.summary_stats["B"]) == ["low", "high"]
+        [ab] = analysis.interactions
+        concordant = [v for i, v in enumerate(y) if i % 4 in (0, 3)]
+        discordant = [v for i, v in enumerate(y) if i % 4 in (1, 2)]
+        assert ab.interaction_effect == pytest.approx(sum(concordant) / 6 - sum(discordant) / 6)
+        assert ab.interaction_effect > 1.5
