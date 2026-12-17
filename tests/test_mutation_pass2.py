@@ -2237,3 +2237,52 @@ class TestOptimizeCoded:
         raises."""
         result = optimize_surface(RSMModel("y", {"intercept": 3.0}, 1.0, 1.0, {}, 0.0), [], [])
         assert result["optimal_settings"] == {} and not result["accepted"]
+
+
+class TestDOptimal:
+    """design._d_optimal's coordinate exchange."""
+
+    @staticmethod
+    def _cfg(n_continuous, n_categorical=0, runs=0):
+        from doe.models import DOEConfig
+        factors = [Factor(f"F{i}", ["0", "10"], "continuous", dtype="float")
+                   for i in range(n_continuous)]
+        factors += [Factor(f"C{i}", ["a", "b", "c"], "categorical") for i in range(n_categorical)]
+        return DOEConfig(factors=factors, fixed_factors={}, responses=[], block_count=1,
+                         test_script="t.sh", operation="d_optimal", processed_directory="",
+                         out_directory="", lhs_samples=runs)
+
+    def test_as_many_candidates_as_runs_gives_each_once_in_order(self):
+        from doe.design import _d_optimal
+        runs = _d_optimal(self._cfg(2, runs=9))
+        assert [(r.factor_values["F0"], r.factor_values["F1"]) for r in runs] == [
+            (a, b) for a in ("0", "5", "10") for b in ("0", "5", "10")]
+
+    @pytest.mark.parametrize("n_continuous, n_categorical", [(2, 0), (3, 0), (2, 1), (3, 1)])
+    def test_no_single_exchange_improves_the_design(self, n_continuous, n_categorical):
+        """The exchange runs until a full pass changes nothing: swapping any
+        run for an unused candidate (0, 5 or 10 for each continuous factor,
+        a, b or c for each categorical one) does not raise det(X'X)."""
+        from itertools import product
+
+        import numpy as np
+
+        from doe.design import _d_optimal
+        from doe.models import ExperimentRun
+        from doe.rsm import _build_design_matrix
+        cfg = self._cfg(n_continuous, n_categorical)
+        names = [f.name for f in cfg.factors]
+
+        def det(design):
+            runs = [ExperimentRun(i, 1, dict(zip(names, row))) for i, row in enumerate(design, 1)]
+            X, _ = _build_design_matrix(runs, names, cfg.factors, model_type="linear")
+            return float(np.linalg.det(X.T @ X))
+
+        design = [tuple(r.factor_values[n] for n in names) for r in _d_optimal(cfg)]
+        candidates = list(product(*([("0", "5", "10")] * n_continuous
+                                    + [("a", "b", "c")] * n_categorical)))
+        best = det(design)
+        for i in range(len(design)):
+            for row in candidates:
+                if row not in design:
+                    assert det(design[:i] + [row] + design[i + 1:]) <= best * (1 + 1e-12)
