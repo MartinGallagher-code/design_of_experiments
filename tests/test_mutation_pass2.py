@@ -3189,3 +3189,55 @@ class TestFitRsmEdges:
         runs = _cv_runs([(0, 0), (10, 0), (0, 10)])
         model = fit_rsm(runs, {1: 1.0, 2: 4.0, 3: 2.0}, ["A", "B"], list(_XY_AB))
         assert (model.r_squared, model.adj_r_squared) == (pytest.approx(1.0), pytest.approx(1.0))
+
+
+def _size_cfg(operation, levels, **settings):
+    """A config of continuous factors with the given levels, for _check_size."""
+    from doe.models import DOEConfig, ResponseVar
+    factors = [Factor(f"F{i}", lv, "continuous") for i, lv in enumerate(levels)]
+    return DOEConfig(factors=factors, fixed_factors={}, responses=[ResponseVar("y")],
+                     block_count=1, test_script="", operation=operation,
+                     processed_directory="", out_directory="", **settings)
+
+
+def _ten(n):
+    return [[str(v) for v in range(10)] for _ in range(n)]
+
+
+class TestCheckSize:
+    """The run counts _check_size works out before it refuses a design
+    (more than 100,000 runs)."""
+
+    def _refused(self, cfg, total):
+        from doe.design import _check_size
+        with pytest.raises(ValueError, match=rf"^This {cfg.operation} design would have {total} runs, "):
+            _check_size(cfg)
+
+    def test_a_split_plot_counts_each_whole_plot_replicate(self):
+        """10^5 settings, three replicates of each whole plot: 300,000."""
+        self._refused(_size_cfg("split_plot", _ten(5), whole_plot_replicates=3), "300,000")
+
+    def test_a_split_plot_with_one_replicate_counts_its_settings_once(self):
+        self._refused(_size_cfg("split_plot", _ten(5) + [["0", "1"]]), "200,000")
+
+    def test_a_sweep_takes_sweep_points(self):
+        """Ten points on each of six factors: 10^6."""
+        self._refused(_size_cfg("linear_sweep", [["0", "1"]] * 6, sweep_points=10), "1,000,000")
+
+    def test_a_sweep_without_sweep_points_takes_lhs_samples(self):
+        self._refused(_size_cfg("linear_sweep", [["0", "1"]] * 6, lhs_samples=10), "1,000,000")
+
+    def test_a_sweep_with_neither_takes_eight_points(self):
+        """8^6 = 262,144."""
+        self._refused(_size_cfg("linear_sweep", [["0", "1"]] * 6), "262,144")
+
+    @pytest.mark.parametrize("setting", ["sweep_points", "lhs_samples"])
+    def test_one_sweep_point_is_one_point(self, setting):
+        """One point per factor: one run, nothing to refuse (eight per factor
+        would be 262,144)."""
+        from doe.design import _check_size
+        _check_size(_size_cfg("linear_sweep", [["0", "1"]] * 6, **{setting: 1}))
+
+    def test_a_central_composite_counts_corners_axial_and_centre_runs(self):
+        """17 factors: 2^17 + 2 * 17 + 8 = 131,114."""
+        self._refused(_size_cfg("central_composite", [["0", "1"]] * 17), "131,114")
