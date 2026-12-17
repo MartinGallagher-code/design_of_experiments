@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.3] — 2026-12-17
+
+The mutation testing's second pass (shared_tools ticket DOE-040): every
+mutant of the eight statistical modules run afresh, and every survivor
+killed by a new test or recorded with its reason.
+
+### Added
+
+- `tests/test_mutation_pass2.py` (246 tests) and
+  `tests/test_mutation_plots.py` (19): hand-worked values for what
+  the fresh run of 0.9.2 showed unchecked. Among them: which error each
+  effect's standard error comes from in a split-plot design; analyze's
+  results folder, exclusions, missing and unreadable responses, the
+  declared level order, the plot file names and the alias table of the
+  factors analysed; ordinal trends and R² with a flat response or a total
+  SS below 1; fit_rsm on no data, a saturated fit and a square the runs
+  barely estimate; cross-validation's skipped and badly drawn folds;
+  Cook's distance, Durbin-Watson and the drift check; the run counts the
+  size check refuses on; and the data each plot draws (points, lines,
+  labels, surfaces), not only that it writes a file.
+
+### Fixed
+
+- `test_mutation_adaptive`'s check that the sampling strategies draw
+  feasible runs themselves looked for the "Constraints removed" message on
+  stdout; generate_design prints it to stderr, so the check could never
+  fail. It reads stderr now.
+
+### Changed
+
+- mutmut's `timeout_multiplier` is 2.0 (`pyproject.toml`): at the default
+  of 15 a mutant that made the tests loop held a worker for up to an hour.
+- `docs/validation.md` and `docs/mutation-survivors.txt`: the scores of
+  the full run before and after the new tests (82.2% and
+  91.9% of 14,925 mutants killed), and every survivor left
+  categorised, none open.
+
 ## [0.9.2] — 2026-12-15
 
 A contributor licence agreement (shared_tools ticket DOE-041).
