@@ -1677,15 +1677,24 @@ def test_fracfact_alias_map_refuses_twenty_one_factors():
         fracfact_alias_map(design)
 
 
-def test_fractional_factorial_without_pydoe3_says_how_to_install_it(monkeypatch):
+@pytest.mark.parametrize("generator, operation, name", [
+    ("_plackett_burman", "plackett_burman", "Plackett-Burman"),
+    ("_latin_hypercube", "latin_hypercube", "Latin Hypercube"),
+    ("_central_composite", "central_composite", "Central Composite"),
+    ("_fractional_factorial", "fractional_factorial", "Fractional Factorial"),
+    ("_box_behnken", "box_behnken", "Box-Behnken"),
+    ("_taguchi", "taguchi", "Taguchi"),
+])
+def test_a_design_without_pydoe3_says_how_to_install_it(monkeypatch, generator, operation,
+                                                         name):
     import sys
 
-    from doe.design import _fractional_factorial
+    import doe.design as design
     monkeypatch.setitem(sys.modules, "pyDOE3", None)
     factors = [Factor(n, ["-1", "1"], "continuous") for n in "ABCD"]
     with pytest.raises(ImportError) as err:
-        _fractional_factorial(_design_cfg(factors, "fractional_factorial"))
-    assert str(err.value) == ("pyDOE3 is required for Fractional Factorial designs. "
+        getattr(design, generator)(_design_cfg(factors, operation))
+    assert str(err.value) == (f"pyDOE3 is required for {name} designs. "
                               "Install it with: pip install pyDOE3")
 
 
