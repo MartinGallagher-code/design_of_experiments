@@ -291,7 +291,9 @@ def main() -> None:
     gen.add_argument("--parallel", type=int, default=1, metavar="N",
                      help="Emit a thread-pool Python runner that submits N "
                           "test_script invocations concurrently. N=1 (default) "
-                          "uses the standard sequential runner. Use this when "
+                          "uses the standard sequential runner. N above 1 "
+                          "always writes a Python runner, whatever --format "
+                          "says; --executor slurm ignores N. Use this when "
                           "each test invocation is independent and bounded I/O.")
     gen.add_argument("--executor", choices=["local", "slurm"], default="local",
                      help="Runner backend (default: local). 'slurm' emits an "
@@ -323,7 +325,8 @@ def main() -> None:
                           "The on-disk result files are left unchanged.")
     ana.add_argument("--no-rsm", action="store_true",
                      help="Skip the quadratic RSM refit (and therefore the "
-                          "Model Adequacy and Stationary Point sections). "
+                          "Model Adequacy, Stationary Point and "
+                          "Cross-Validation sections). "
                           "Useful on large designs where analyze is slow.")
     ana.add_argument("--cv-folds", type=int, default=None, metavar="K",
                      help="Number of cross-validation folds for the response "
@@ -396,7 +399,8 @@ def main() -> None:
                           "flag for multiple files.")
     rep.add_argument("--no-rsm", action="store_true",
                      help="Skip the quadratic RSM refit (and therefore the "
-                          "Model Adequacy and Stationary Point sections), as "
+                          "Model Adequacy, Stationary Point and "
+                          "Cross-Validation sections), as "
                           "'doe analyze --no-rsm' does.")
     rep.add_argument("--cv-folds", type=int, default=None, metavar="K",
                      help="Number of cross-validation folds for the response "
@@ -807,7 +811,8 @@ def _dispatch(args: argparse.Namespace) -> None:
             processed_dir = args.results_dir or cfg.processed_directory or cfg.out_directory or "results"
             report_path = os.path.join(processed_dir, "report.html")
             generate_report(matrix, cfg, results_dir=results_dir, output_path=report_path, partial=args.partial, filter_factors=args.factor,
-                            no_plots=args.no_plots, exclude_run_ids=args.filter_runs, fit_rsm=not args.no_rsm, cv_folds=args.cv_folds)
+                            no_plots=args.no_plots, exclude_run_ids=args.filter_runs, fit_rsm=not args.no_rsm, cv_folds=args.cv_folds,
+                            detect_knee=args.knee)
             print(f"\nHTML report: {report_path}")
 
     elif args.command == "info":
@@ -2455,6 +2460,12 @@ def _print_matrix(matrix: DesignMatrix, cfg: DOEConfig | None = None) -> None:
         print(f"\nAlias Structure:")
         for alias in cast("list[object]", matrix.metadata["alias_structure"]):
             print(f"  {alias}")
+    elif matrix.operation == "plackett_burman":
+        # Partial aliases as well as full ones, as doe analyze prints them.
+        from doe.aliasing import compute_alias_structure
+        alias_structure = compute_alias_structure(matrix)
+        if alias_structure is not None:
+            _print_alias_structure(alias_structure)
     print()
 
     cols = ["run_id", "block_id"] + matrix.factor_names

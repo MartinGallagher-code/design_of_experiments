@@ -22,6 +22,8 @@ from .models import (
     AliasEntry,
     LenthAnalysis,
     SignalToNoise,
+    OrdinalTrendResult,
+    KneePointResult,
 )
 from .analysis import analyze, _load_all_results, _compute_main_effects, _response_values
 from .mixture import is_mixture_operation
@@ -90,6 +92,7 @@ def generate_report(
     exclude_run_ids: list[int] | None = None,
     fit_rsm: bool = True,
     cv_folds: int | None = None,
+    detect_knee: bool = False,
 ) -> str:
     """Run analysis and generate a self-contained HTML report.
 
@@ -114,6 +117,9 @@ def generate_report(
         Passed to :func:`doe.analysis.analyze`, as ``doe analyze``'s
         ``--filter-runs``, ``--no-rsm`` and ``--cv-folds`` set them; the
         excluded runs are left out of the optimisation section too.
+    detect_knee : bool
+        When True, look for knee points too and show those found
+        (``doe analyze --knee``).
 
     Returns
     -------
@@ -123,7 +129,7 @@ def generate_report(
     results_dir_resolved = results_dir or cfg.out_directory or "results"
     report = analyze(matrix, cfg, results_dir=results_dir, no_plots=no_plots, partial=partial,
                      filter_factors=filter_factors, exclude_run_ids=exclude_run_ids,
-                     fit_rsm=fit_rsm, cv_folds=cv_folds)
+                     fit_rsm=fit_rsm, cv_folds=cv_folds, detect_knee=detect_knee)
 
     # --- Encode plot images as base64 data URIs ---
     pareto_images: dict[str, str] = {}
@@ -189,8 +195,12 @@ def generate_report(
         if os.path.exists(path):
             diagnostics_images[resp_name] = _encode_image(path)
 
+    knee_images = {key: _encode_image(path)
+                   for key, path in report.knee_point_plot_paths.items()}
+
     results_html = _build_results(report, pareto_images, effects_images, rsm_images,
-                                  normal_images, half_normal_images, diagnostics_images)
+                                  normal_images, half_normal_images, diagnostics_images,
+                                  knee_images)
     optimization_html = _build_optimization(optimization_data, cfg)
     design_matrix_html = _build_design_matrix(matrix)
     alias_structure_html = _build_alias_structure(report.alias_structure)
@@ -621,6 +631,7 @@ def _build_results(
     normal_images: dict[str, str] | None = None,
     half_normal_images: dict[str, str] | None = None,
     diagnostics_images: dict[str, str] | None = None,
+    knee_images: dict[str, str] | None = None,
 ) -> str:
     if not report.results_by_response:
         return '<p class="muted">No analysis results available.</p>\n'
@@ -851,6 +862,13 @@ def _build_results(
         # --- Taguchi signal-to-noise ---
         sn_html = _signal_to_noise_html(analysis.signal_to_noise)
 
+        # --- Ordinal trends ---
+        ordinal_html = _ordinal_trends_html(analysis.ordinal_trends)
+
+        # --- Knee points (with --knee) ---
+        knee_html = _knee_points_html(
+            resp_name, report.knee_point_results.get(resp_name, []), knee_images or {})
+
         sections.append(
             f'<details open id="results-{_anchor_id(resp_name)}">\n'
             f'  <summary><h2>Results: {safe_name}</h2></summary>\n'
@@ -860,10 +878,12 @@ def _build_results(
             f'{interaction_html}'
             f'{summary_html}'
             f'{sn_html}'
+            f'{ordinal_html}'
             f'{adequacy_html}'
             f'{stationary_html}'
             f'{achieved_html}'
             f'{cv_html}'
+            f'{knee_html}'
             f'{plots_html}'
             f'{rsm_html}'
             f'  </div>\n'
@@ -1052,6 +1072,73 @@ def _signal_to_noise_html(sn: SignalToNoise | None) -> str:
         f'    <tbody>\n{effect_rows}    </tbody>\n'
         '  </table>\n'
         + notes
+    )
+
+
+def _ordinal_trends_html(trends: list[OrdinalTrendResult]) -> str:
+    """The linear and quadratic trends of the ordinal factors, with the
+    columns ``doe analyze`` prints."""
+    if not trends:
+        return ""
+    rows = ""
+    for t in trends:
+        f_str = f"{t.linear_f_value:.3f}" if t.linear_f_value is not None else "&mdash;"
+        p_str = f"{t.linear_p_value:.4f}" if t.linear_p_value is not None else "&mdash;"
+        rows += (
+            f'      <tr><td>{html.escape(t.factor_name)}</td>'
+            f'<td class="mono">{t.linear_coefficient:.4f}</td>'
+            f'<td class="mono">{t.linear_ss:.4f}</td>'
+            f'<td class="mono">{f_str}</td>'
+            f'<td class="mono">{p_str}</td>'
+            f'<td class="mono">{t.quadratic_coefficient:.4f}</td>'
+            f'<td class="mono">{t.r_squared_quadratic:.4f}</td></tr>\n'
+        )
+    return (
+        '  <h3>Ordinal Trends</h3>\n'
+        '  <table class="data-table">\n'
+        '    <thead><tr><th>Factor</th><th>Linear Coeff</th><th>Linear SS</th>'
+        '<th>Linear F</th><th>Linear p-value</th><th>Quadratic Coeff</th>'
+        '<th>R² (L+Q)</th></tr></thead>\n'
+        '    <tbody>\n'
+        f'{rows}'
+        '    </tbody>\n'
+        '  </table>\n'
+    )
+
+
+def _knee_points_html(resp_name: str, knees: list[KneePointResult],
+                      images: dict[str, str]) -> str:
+    """The knee points found for one response, each with its plot; *images*
+    is keyed as ``AnalysisReport.knee_point_plot_paths`` is."""
+    if not knees:
+        return ""
+    rows = ""
+    plots = ""
+    for k in knees:
+        rows += (
+            f'      <tr><td>{html.escape(k.factor_name)}</td>'
+            f'<td class="mono">{k.knee_value:.4g}</td>'
+            f'<td class="mono">{k.ci_low:.4g} &ndash; {k.ci_high:.4g}</td>'
+            f'<td class="mono">{k.r_squared:.3f}</td>'
+            f'<td class="mono">{k.segment1_slope:.4g}</td>'
+            f'<td class="mono">{k.segment2_slope:.4g}</td></tr>\n'
+        )
+        key = f"{k.factor_name} -> {resp_name}"
+        if key in images:
+            plots += (
+                f'  <div class="plot"><img src="{images[key]}" '
+                f'alt="Knee-point plot: {html.escape(key)}"></div>\n'
+            )
+    return (
+        '  <h3>Knee Points</h3>\n'
+        '  <table class="data-table">\n'
+        '    <thead><tr><th>Factor</th><th>Knee at</th><th>95% CI</th><th>R²</th>'
+        '<th>Slope before</th><th>Slope after</th></tr></thead>\n'
+        '    <tbody>\n'
+        f'{rows}'
+        '    </tbody>\n'
+        '  </table>\n'
+        f'{plots}'
     )
 
 

@@ -333,7 +333,7 @@ doe info --config FILE [--seed N]
 
 `--seed N` makes the run order (and a Latin hypercube's points) repeatable: it shows the design `doe generate --seed N` builds. Without it they change on every call.
 
-Shows design matrix, factor details, alias structure (for fractional factorials), and design evaluation metrics (D-efficiency, A-efficiency, G-efficiency).
+Shows design matrix, factor details, alias structure (for fractional factorial and Plackett-Burman designs), and design evaluation metrics (D-efficiency, A-efficiency, G-efficiency).
 
 ### `optimize` — Recommend optimal factor settings
 ```
@@ -494,7 +494,7 @@ The `info` command displays design evaluation metrics:
 
 These score the intercept-plus-linear model. A mixture design's components add to 1, which makes that model singular, so a mixture design is scored on the Scheffé model `doe analyze` fits for it (in proportions): D-efficiency relative to the D-optimal mixture design for that model (the vertices for the linear form, the {q, 2} simplex lattice for the quadratic one, Kiefer 1961), so the lattice scores 100%, and G-efficiency as above. A-efficiency is shown as n/a for a mixture design.
 
-For a fractional factorial, `doe info` writes the alias structure with the factor names (`temp = press*cat*dur`) and the defining relation as `I = temp*press*cat*dur`. When constraints remove runs, what is left is no longer a regular fraction: `doe info` and `doe analyze` then list the partial aliasing (the correlation between effects) of the runs left, give no resolution, and say when the runs are too few to estimate every main effect and two-factor interaction.
+For a fractional factorial, `doe info` writes the alias structure with the factor names (`temp = press*cat*dur`) and the defining relation as `I = temp*press*cat*dur`. When constraints remove runs, what is left is no longer a regular fraction: `doe info` and `doe analyze` then list the partial aliasing (the correlation between effects) of the runs left, give no resolution, and say when the runs are too few to estimate every main effect and two-factor interaction. For a Plackett-Burman design, `doe info` prints the table `doe analyze` does: each effect with those it is fully or partially (`(0.33)`) aliased with.
 
 ## Power Analysis
 

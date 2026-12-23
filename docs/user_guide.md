@@ -144,7 +144,7 @@ Useful flags:
 | Flag                  | What it does                                   |
 |-----------------------|------------------------------------------------|
 | `--session [PREFIX]`  | Each invocation writes results to a fresh `<out>/<PREFIX>-<TIMESTAMP>/` (`-2`, `-3`, ... when that name is taken) and updates `<out>/latest`. |
-| `--parallel N`        | Emit a `ThreadPoolExecutor` runner with N concurrent workers. |
+| `--parallel N`        | Emit a `ThreadPoolExecutor` runner with N concurrent workers (N above 1 always writes Python, whatever `--format` says). |
 | `--executor slurm`    | Emit an `sbatch --array` submission. Plus `--slurm-{partition,time,cpus-per-task,mem,max-concurrent}`. |
 | `--resolution N`      | For `fractional_factorial`: use the fewest runs that reach at least Resolution N (2^k runs hold up to 2^(k-1) factors at Resolution IV; Resolution VI holds 11 or 12 factors in 256 runs and 13 to 18 in 512). The fraction is the minimum-aberration design for those runs, from FrF2's catalogue: the highest resolution they allow and, at it, the fewest aliased pairs of the shortest words. |
 | `--replicate-center N` | Append N centre-point runs per block for pure-error / lack-of-fit. |
@@ -190,7 +190,8 @@ For each response, `analyze` reports:
   linear + quadratic components: orthogonal polynomials for the actual
   level values and spacing (and run counts), so the two sums of squares are
   separate parts of the factor's and R² (L+Q) is at most 1.
-- **Knee-point detection** (with `--knee`) for saturating curves.
+- **Knee-point detection** (with `--knee`) for saturating curves, on the
+  console and in the HTML report.
 - **Model adequacy**: PRESS / predicted R², Shapiro-Wilk on residuals,
   Durbin-Watson, run-order drift slope, max leverage, max Cook's
   distance with the F(0.5, p, n-p) cutoff. p, the parameters, is the
