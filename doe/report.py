@@ -8,7 +8,7 @@ import base64
 import html
 import os
 from datetime import datetime
-from typing import TypedDict, cast
+from typing import TypedDict
 
 from .models import (
     DesignMatrix,
@@ -23,7 +23,7 @@ from .models import (
     LenthAnalysis,
     SignalToNoise,
 )
-from .analysis import analyze, _load_all_results, _compute_main_effects
+from .analysis import analyze, _load_all_results, _compute_main_effects, _response_values
 from .mixture import is_mixture_operation
 from .models import ExperimentRun
 from .optimize import (
@@ -339,11 +339,7 @@ def _run_optimization(
     results: list[_OptimizationRecord] = []
 
     for resp in cfg.responses:
-        responses: dict[int, float] = {}
-        for run in matrix.runs:
-            data = all_data.get(run.run_id, {})
-            if resp.name in data:
-                responses[run.run_id] = float(cast("str | float", data[resp.name]))
+        responses = _response_values(matrix.runs, all_data, resp.name, results_dir)
         if not responses:
             continue
 

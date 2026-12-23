@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-from importlib.abc import Traversable
 from typing import TYPE_CHECKING, Any, NoReturn, TextIO, TypedDict, cast
 import csv
 import io
@@ -32,6 +31,8 @@ from doe.models import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover
+    # Only a type here: importlib.abc no longer has it in Python 3.14.
+    from importlib.resources.abc import Traversable
     from doe.suggest import Suggestion
 
 
@@ -446,7 +447,9 @@ def main() -> None:
     aug.add_argument("--center", type=int, default=None, metavar="N",
                      help="Centre runs to add in the new block (default: 3 for center_points, "
                           "2 for star_points)")
-    aug.add_argument("--output", default="run_experiments_augmented.sh", help="Output script path")
+    aug.add_argument("--output", default=None,
+                     help="Output script path (default: run_experiments_augmented.sh, or "
+                          "run_experiments_augmented.py with --format py)")
     aug.add_argument("--format", choices=["sh", "py"], default="sh", help="Script format")
     aug.add_argument("--seed", type=int, default=None, metavar="N",
                      help="Random seed for the new runs' order (and the d_optimal "
@@ -706,6 +709,14 @@ def main() -> None:
     # stderr), 2 a usage error (argparse).
     try:
         _dispatch(args)
+        # Here, so that a pipe closed early is met now and not at exit.
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # What read the output (head, a pager) has closed: nothing is wrong
+        # and nobody is left to tell. Point stdout elsewhere, or Python's own
+        # flush at exit prints the error after all.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        raise SystemExit(1) from None
     except CommandError as e:
         _exit_error(str(e))
     except FileNotFoundError as e:
@@ -871,6 +882,8 @@ def _dispatch(args: argparse.Namespace) -> None:
                                    alpha=args.alpha, out_of_range=args.out_of_range,
                                    n_center=args.center)
         from doe.codegen import generate_script
+        if args.output is None:
+            args.output = f"run_experiments_augmented.{args.format}"
         generate_script(augmented, cfg, args.output, format=args.format,
                         session_prefix=args.session)
         out_dir = _results_dir_for(cfg)
@@ -882,6 +895,7 @@ def _dispatch(args: argparse.Namespace) -> None:
         for warning in augmented.metadata["warnings"]:  # type: ignore[attr-defined]
             print(f"Warning: {warning}", file=sys.stderr)
         print(f"Generated -> {args.output}")
+        print(f"Run with: {_run_command(args.output, args.format, 1, 'local')}")
 
     elif args.command == "init":
         _handle_init(args)
@@ -1180,6 +1194,21 @@ def _no_results_message(cfg: DOEConfig, matrix: DesignMatrix,
     raise SystemExit(1)
 
 
+def _generate_would_differ(matrix: DesignMatrix, cfg: DOEConfig) -> bool:
+    """Whether ``doe generate`` would save another design over *matrix*,
+    because ``doe augment`` or ``doe next-batch`` has added runs to it.
+
+    A design made without a seed is compared by its number of runs only,
+    since each call orders it anew.
+    """
+    import contextlib
+    seed = matrix.metadata.get("seed")
+    quiet = io.StringIO()
+    with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+        rebuilt = generate_design(cfg, seed=cast("int | None", seed))
+    return len(rebuilt.runs) != len(matrix.runs)
+
+
 def _print_no_results(cfg: DOEConfig, matrix: DesignMatrix,
                       searched_dir: str | None = None,
                       args: argparse.Namespace | None = None) -> None:
@@ -1216,7 +1245,16 @@ def _print_no_results(cfg: DOEConfig, matrix: DesignMatrix,
     seed = matrix.metadata.get("seed")
     seed_arg = f" --seed {seed}" if seed is not None else ""
     print("To run the experiment:")
-    if not cfg.test_script:
+    extended = _generate_would_differ(matrix, cfg)
+    if extended:
+        # Generating again would replace the saved design, and lose the runs
+        # that doe augment or doe next-batch added to it (DOE-042).
+        print("  Run again the runner scripts you have; each skips the runs that are done.")
+        print("  The one doe next-batch wrote is run_next_batch.*, and doe augment's is")
+        print("  run_experiments_augmented.*, unless you named them.")
+        print("  Do not run doe generate: it would replace the saved design, without the "
+              "runs they added.")
+    elif not cfg.test_script:
         print(f"  1. doe scaffold-test --config {config}   # creates test.py")
         print("  2. edit test.py and add it as test_script in your config")
         print(f"  3. doe generate --config {config}{seed_arg} --output {results_dir}/run.sh")
@@ -1224,7 +1262,7 @@ def _print_no_results(cfg: DOEConfig, matrix: DesignMatrix,
     else:
         print(f"  1. doe generate --config {config}{seed_arg} --output {results_dir}/run.sh")
         print(f"  2. bash {results_dir}/run.sh")
-    if seed is None and n_done:
+    if seed is None and n_done and not extended:
         print("  (The saved design has no seed, so 'doe generate' would build a new "
               "run order: run the runner script you already have instead.)")
     print()
@@ -1754,7 +1792,8 @@ def _handle_record(matrix: DesignMatrix, cfg: DOEConfig, run_arg: str,
         pending: list[ExperimentRun] = []
         for run in matrix.runs:
             result_path = os.path.join(results_dir, f"run_{run.run_id}.json")
-            if not os.path.exists(result_path):
+            # A file that cannot be read is no result, as doe status counts it.
+            if _read_result_file(result_path) is None:
                 pending.append(run)
         if not pending:
             print("All runs already have recorded results.")
@@ -1851,6 +1890,15 @@ def _read_result_file(path: str) -> dict[str, object] | None:
     return data if isinstance(data, dict) else None
 
 
+def _has_value(data: dict[str, object], resp_name: str) -> bool:
+    """Whether a result file's *data* holds a finite number for *resp_name*."""
+    from doe.analysis import _coerce_response_value
+    try:
+        return _coerce_response_value(data, resp_name, 0, "") is not None
+    except ValueError:
+        return False
+
+
 def _handle_status(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str) -> None:
     total = len(matrix.runs)
     n_factors = len(matrix.factor_names)
@@ -1860,16 +1908,20 @@ def _handle_status(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str) -> No
     completed: list[ExperimentRun] = []
     pending: list[ExperimentRun] = []
     corrupt: list[int] = []
+    results: dict[int, dict[str, object]] = {}
     for run in matrix.runs:
         result_path = os.path.join(results_dir, f"run_{run.run_id}.json")
         if not os.path.exists(result_path):
             pending.append(run)
-        elif _read_result_file(result_path) is None:
+            continue
+        data = _read_result_file(result_path)
+        if data is None:
             # A partial file from a failed run is not a result (F42).
             pending.append(run)
             corrupt.append(run.run_id)
         else:
             completed.append(run)
+            results[run.run_id] = data
 
     n_done = len(completed)
     pct = int(n_done / total * 100) if total > 0 else 0
@@ -1889,8 +1941,16 @@ def _handle_status(matrix: DesignMatrix, cfg: DOEConfig, results_dir: str) -> No
     print()
     if corrupt:
         print(f"Warning: unreadable result files for runs {_format_run_ids(corrupt)} "
-              f"in '{results_dir}' (counted as pending): re-run or re-record them.",
-              file=sys.stderr)
+              f"in '{results_dir}' (counted as pending): delete each file before running "
+              "the runner script again (it skips a run whose file exists), or re-record "
+              "the run with doe record.", file=sys.stderr)
+    for resp in cfg.responses:
+        unusable = [run.run_id for run in completed
+                    if not _has_value(results[run.run_id], resp.name)]
+        if unusable:
+            print(f"Warning: response '{resp.name}' has no usable value in the result "
+                  f"files for runs {_format_run_ids(unusable)} in '{results_dir}'.",
+                  file=sys.stderr)
 
     # Build a compact factor summary for a run (one line)
     def _compact_factors(run: ExperimentRun) -> str:
@@ -1940,8 +2000,9 @@ def _read_result_files(runs: list[ExperimentRun], results_dir: str,
     """Read the run_<N>.json files in *results_dir*.
 
     Returns the results keyed by run ID and the IDs of runs with no file.
-    A file that is not valid JSON raises the same error analyze gives.
+    A file that is not a JSON object raises the same error analyze gives.
     """
+    from doe.analysis import _load_result_file
     results: dict[int, dict[str, object]] = {}
     missing: list[int] = []
     for run in runs:
@@ -1949,14 +2010,7 @@ def _read_result_files(runs: list[ExperimentRun], results_dir: str,
         if not os.path.exists(result_path):
             missing.append(run.run_id)
             continue
-        with open(result_path) as f:
-            try:
-                results[run.run_id] = json.load(f)
-            except json.JSONDecodeError as e:
-                raise ValueError(
-                    f"Corrupt result file '{result_path}': {e}. "
-                    f"Delete or fix this file and re-run the experiment for run {run.run_id}."
-                ) from None
+        results[run.run_id] = _load_result_file(result_path, run.run_id)
     return results, missing
 
 
@@ -2304,8 +2358,12 @@ def _handle_power(matrix: DesignMatrix, cfg: DOEConfig, args: argparse.Namespace
                            f"after the {n_params} parameters of the main-effects model "
                            "(saturated design). Add runs or replicates.")
 
-    if sigma is not None and sigma <= 0:
-        raise CommandError("--sigma must be greater than zero.")
+    # NaN passed as a sigma, and a negative or infinite delta as an effect:
+    # nan, inf and a power of alpha, all with status 0 (DOE-042).
+    if sigma is not None and not 0.0 < sigma < math.inf:
+        raise CommandError(f"--sigma must be greater than zero and finite, not {sigma:g}.")
+    if delta is not None and not 0.0 < delta < math.inf:
+        raise CommandError(f"--delta must be greater than zero and finite, not {delta:g}.")
 
     sigma_source = "given by --sigma"
     if sigma is None:

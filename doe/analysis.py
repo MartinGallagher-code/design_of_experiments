@@ -395,6 +395,38 @@ def analyze(
     )
 
 
+def _load_result_file(path: str, run_id: int) -> dict[str, object]:
+    """The responses in result file *path*: a JSON object, or an error that
+    names the file."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError(f"expected a JSON object of responses, not {data!r:.40}")
+    except ValueError as e:  # not JSON, not UTF-8, or not an object
+        raise ValueError(
+            f"Corrupt result file '{path}': {e}. "
+            f"Delete or fix this file and re-run the experiment for run {run_id}."
+        ) from None
+    return data
+
+
+def _response_values(
+    runs: list[ExperimentRun], all_data: dict[int, dict[str, object]],
+    resp_name: str, results_dir: str,
+) -> dict[int, float]:
+    """The response's value for each run that has one; ``null`` and blanks
+    are missing, and anything else that is not a finite number is an error
+    (``_coerce_response_value``)."""
+    values: dict[int, float] = {}
+    for run in runs:
+        value = _coerce_response_value(
+            all_data.get(run.run_id, {}), resp_name, run.run_id, results_dir)
+        if value is not None:
+            values[run.run_id] = value
+    return values
+
+
 def _load_all_results(runs: list[ExperimentRun], results_dir: str, partial: bool = False) -> dict[int, dict[str, object]]:
     """Load all run_{N}.json files.
 
@@ -411,14 +443,7 @@ def _load_all_results(runs: list[ExperimentRun], results_dir: str, partial: bool
         if not os.path.exists(path):
             missing.append(run.run_id)
             continue
-        with open(path) as f:
-            try:
-                result_data[run.run_id] = json.load(f)
-            except json.JSONDecodeError as e:
-                raise ValueError(
-                    f"Corrupt result file '{path}': {e}. "
-                    f"Delete or fix this file and re-run the experiment for run {run.run_id}."
-                ) from None
+        result_data[run.run_id] = _load_result_file(path, run.run_id)
 
     if missing and partial:
         n_completed = len(result_data)
@@ -1124,8 +1149,11 @@ def _anova_model_terms(
     quadratic: list[tuple[str, np.ndarray]] = []
     for fname in factor_names:
         raw = [r.factor_values[fname] for r in runs]
-        levels = sorted(set(raw), key=_numeric_sort_key)
         fac = factor_map.get(fname)
+        # Text levels in the config's order, as the main effects take them:
+        # a two-level factor's contrast is the second level minus the first,
+        # so Lenth's table gives the effect the same sign (DOE-042).
+        levels = _level_order(raw, fac)
         # Numeric unless declared categorical and run only at its declared
         # levels: a CCD or Box-Behnken run at centre or axial settings that
         # are not among a factor's declared levels has treated it as numeric.

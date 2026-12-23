@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import math
 import os
 import sys
 from typing import TYPE_CHECKING, Any, cast
@@ -301,7 +302,9 @@ def _parse_factors(raw: list[Any]) -> list[Factor]:
             # legacy array format: ["name", "val1", "val2", ...]
             if not item or len(item) < 2:
                 raise ValueError(f"Factor must have a name and at least one level: {item}")
-            factors.append(Factor(name=item[0], levels=list(item[1:])))
+            # Strings, as the object form makes them: a JSON number crashed
+            # every command that prints or passes on a level (DOE-042).
+            factors.append(Factor(name=item[0], levels=[str(lv) for lv in item[1:]]))
             try:
                 [float(lv) for lv in item[1:]]
             except (TypeError, ValueError):
@@ -347,15 +350,18 @@ def _factor_type(name: str, item: dict[str, Any], levels: list[Any]) -> str:
         # coded as if they were numbers, and optimize then recommended a
         # coded value such as -1 for a factor whose settings are words
         # (DOE-034 F28). Ordinal levels may be ordered labels.
+        # NaN and infinity are no ends for a range.
         try:
-            [float(lv) for lv in levels]
+            numeric = all(math.isfinite(float(lv)) for lv in levels)
         except (TypeError, ValueError):
+            numeric = False
+        if not numeric:
             raise ValueError(
                 f"Factor '{name}' is continuous (a numeric range) but its "
                 f"levels {[str(lv) for lv in levels]} are not all numbers. "
                 f"Use \"type\": \"categorical\" (or \"ordinal\" for ordered "
                 f"labels), or give numeric levels."
-            ) from None
+            )
     return str(ftype)
 
 
@@ -658,12 +664,15 @@ def _validate_config(cfg: DOEConfig, strict: bool = True) -> None:
                     f"Definitive Screening Design requires exactly 2 levels (low, high) per factor, "
                     f"but factor '{f.name}' has {len(f.levels)}: {f.levels}"
                 )
+            if f.type == "categorical":
+                continue  # held at one of its two levels, which may be words
             try:
                 float(f.levels[0])
                 float(f.levels[1])
             except ValueError:
                 raise ValueError(
-                    f"Definitive Screening Design requires numeric levels, "
+                    f"Definitive Screening Design requires numeric levels, unless "
+                    f"the factor's type is categorical, "
                     f"but factor '{f.name}' has non-numeric levels: {f.levels}"
                 )
 

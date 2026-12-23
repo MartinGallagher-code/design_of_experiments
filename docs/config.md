@@ -355,7 +355,8 @@ first response).
 
 Each `doe next-batch` checks the stopping rules first. When one is met it
 prints `Stopping recommended: <reason>` and generates nothing; that call is
-not a phase. A rule set to `0` is off.
+not a phase. A threshold set to `0` is off. `stopping_max_phases` must be 1 or
+more: it cannot be turned off, but may be as large as you like.
 
 | Key | Stops when |
 |-----|------------|

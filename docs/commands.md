@@ -370,7 +370,7 @@ renamed after `doe generate`: re-run it); a file that would be overwritten witho
 `--force` (`scaffold-config`, `scaffold-test`, `init`); `init` given both
 `--template` and `--factors`; `generate --replicate-center` below 0; an unknown template,
 factor, response or run ID; `trend` with fewer than two sessions; `power` on a saturated design, with
-`--sigma` zero or negative, `--alpha` not between 0 and 1, some results
+`--sigma` or `--delta` that is not a finite number above zero, `--alpha` not between 0 and 1, some results
 missing without `--partial` (the run IDs are named), or with no usable sigma estimate;
 `calibrate` with a `--params` name the simulator does not take (or missing
 one it needs), a name given twice, a bound that is not a finite number, a

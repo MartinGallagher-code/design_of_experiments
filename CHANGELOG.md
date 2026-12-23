@@ -5,6 +5,62 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0rc3] — 2026-12-23
+
+The faults found in 1.0.0rc2 while the doehelper book was moved to it
+(shared_tools ticket DOE-042), each with a test.
+
+### Fixed
+
+- **doehelper starts on Python 3.14.** It imported `Traversable` from
+  `importlib.abc`, where Python 3.14 no longer has it, so every `doe`
+  command ended in an `ImportError`. The name is only used for type
+  checking and is no longer imported when `doe` runs.
+- **The advice on missing results no longer costs you a batch.** After
+  `doe next-batch` or `doe augment`, `doe analyze` with runs missing said
+  to run `doe generate`, which would have replaced the saved design
+  without the runs those commands had added. It now says to run the runner
+  scripts you have, and not to generate again.
+- **Lenth's table gives an effect the sign the main effects give it.** A
+  factor whose levels are words was coded in alphabetical order there and
+  in `lenth_RESPONSE.csv`, not in the config's, so the two could disagree.
+  Sizes, p-values and verdicts were right.
+- A `null` or empty response in a result file counts as missing in
+  `doe optimize` and the HTML report too, as in `doe analyze`; they ended
+  in a traceback. A `NaN` is refused by name; `doe optimize` fitted it and
+  printed `nan` coefficients.
+- A result file that holds JSON but not an object (a list, a number) is a
+  corrupt file, named in the error, in every command that reads it; and so
+  is one that is not UTF-8. `doe compare`, `doe trend` and `doe calibrate`
+  pass over it, as they do other corrupt files.
+- Factors in the list form may have JSON numbers for levels
+  (`["x", 1, 2]`): `doe info` and `doe generate` ended in a traceback.
+- A `continuous` factor with a level of `nan` or `inf` is refused.
+- `definitive_screening` accepts a two-level `categorical` factor whose
+  levels are words; it built the design for one but refused the config.
+- `doe power` refuses a `--sigma` that is not a finite number and a
+  `--delta` that is not a finite number above zero.
+- `doe status` says to delete a corrupt result file before running the
+  runner script again, which skips a run whose file exists, and warns of
+  a completed run that has no usable value for a response.
+  `doe record --run all` offers a run whose file is corrupt.
+- `doe augment --format py` writes `run_experiments_augmented.py` by
+  default, not Python in a `.sh` file, and `doe augment` says how to run
+  the script.
+- `doe simulate --overwrite` says which runs it failed on still have their
+  earlier results.
+- `doe calibrate` names the parameter whose range is not made of numbers.
+- `doe serve --port 0` prints the port in use.
+- Output cut short by what reads it (`doe analyze ... | head`) no longer
+  prints `Error: [Errno 32] Broken pipe`. The exit status is still 1.
+- `doe scaffold-config`'s note on `lhs_samples` names every design that uses
+  it, and `docs/config.md` says that `stopping_max_phases` cannot be 0.
+- `docs/release-checklist.md` names the current candidate.
+
+### Changed
+
+- CI runs the tests on Python 3.13 and 3.14 as well.
+
 ## [1.0.0rc2] — 2026-12-17
 
 The next release candidate (shared_tools ticket ST-049). Nothing in `doe`

@@ -10,7 +10,7 @@ front page, `docs/` is the manual (MkDocs, on Read the Docs), and
 ## Checks
 
 What `.github/workflows/ci.yml` runs on every pull request and every push to
-`main` (the `test` job on Python 3.9-3.12, its repository-level gates on 3.12
+`main` (the `test` job on Python 3.9-3.14, its repository-level gates on 3.12
 only, and the `version` job):
 
 ```bash
