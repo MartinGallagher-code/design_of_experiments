@@ -16,7 +16,7 @@ only, and the `version` job):
 ```bash
 python -m pip install --upgrade pip setuptools
 pip install -e ".[dev]"
-pip-audit --skip-editable
+pip-audit --skip-editable --ignore-vuln CVE-2026-137940     # ci.yml says why
 reuse lint
 python -m compileall -q doe tests
 ruff check doe tests

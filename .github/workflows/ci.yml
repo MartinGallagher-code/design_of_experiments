@@ -49,7 +49,12 @@ jobs:
       - name: Check dependencies for vulnerabilities
         if: matrix.python-version == '3.12'
         run: |
-          pip-audit --skip-editable
+          # CVE-2026-137940: a crash in pillow's ImageMath, in 13.0.0 with no
+          # fixed release yet. pillow comes with matplotlib, and doe uses
+          # neither ImageMath nor images it did not draw. The owner accepted
+          # this one advisory on 2026-12-23: remove the option once a fixed
+          # pillow is out.
+          pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 
       - name: Check REUSE license compliance
         if: matrix.python-version == '3.12'

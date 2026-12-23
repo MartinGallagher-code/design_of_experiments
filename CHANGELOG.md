@@ -60,6 +60,9 @@ The faults found in 1.0.0rc2 while the doehelper book was moved to it
 ### Changed
 
 - CI runs the tests on Python 3.13 and 3.14 as well.
+- CI's dependency audit accepts one advisory, CVE-2026-137940 in pillow
+  13.0.0, until pillow has a fixed release: `doe` does not use the part at
+  fault.
 
 ## [1.0.0rc2] — 2026-12-17
 
