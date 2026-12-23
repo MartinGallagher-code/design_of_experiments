@@ -4,11 +4,11 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 
 from .levels import format_level, is_whole_number
 from .models import DesignMatrix, DOEConfig, ExperimentRun, Factor
-from .analysis import _load_all_results, _compute_main_effects
+from .analysis import _load_all_results, _compute_main_effects, _response_values
 from .constraints import feasibility_check
 from .mixture import (
     ScheffeModel, SimplexOptimum, component_span, fit_scheffe,
@@ -212,11 +212,7 @@ def recommend(
 
     for resp in target_responses:
         # Collect response values
-        responses: dict[int, float] = {}
-        for run in matrix.runs:
-            data = all_data.get(run.run_id, {})
-            if resp.name in data:
-                responses[run.run_id] = float(cast("str | float", data[resp.name]))
+        responses = _response_values(matrix.runs, all_data, resp.name, results_dir)
 
         if not responses:
             print(f"Warning: no data found for response '{resp.name}', skipping.")
@@ -602,7 +598,7 @@ def multi_objective(
         return
 
     if is_mixture_operation(cfg.operation):
-        _multi_objective_mixture(matrix, cfg, all_data)
+        _multi_objective_mixture(matrix, cfg, all_data, results_dir)
         return
 
     # Collect all response data and fit RSM models
@@ -612,11 +608,7 @@ def multi_objective(
     valid_runs_all = None
 
     for resp in cfg.responses:
-        responses = {}
-        for run in matrix.runs:
-            data = all_data.get(run.run_id, {})
-            if resp.name in data:
-                responses[run.run_id] = float(cast("str | float", data[resp.name]))
+        responses = _response_values(matrix.runs, all_data, resp.name, results_dir)
 
         if not responses:
             print(f"Warning: no data for response '{resp.name}', skipping.")
@@ -985,6 +977,7 @@ def _multi_objective_mixture(
     matrix: DesignMatrix,
     cfg: DOEConfig,
     all_data: dict[int, dict[str, Any]],
+    results_dir: str,
 ) -> None:
     """``doe optimize --multi`` for a mixture design.
 
@@ -1002,8 +995,7 @@ def _multi_objective_mixture(
     response_data: dict[str, dict[int, float]] = {}
     models = {}
     for resp in cfg.responses:
-        values = {run.run_id: float(cast("str | float", all_data[run.run_id][resp.name]))
-                  for run in matrix.runs if resp.name in all_data.get(run.run_id, {})}
+        values = _response_values(matrix.runs, all_data, resp.name, results_dir)
         valid = [r for r in matrix.runs if r.run_id in values]
         model = fit_scheffe(valid, values, names, response_name=resp.name,
                             model_form=scheffe_form(len(names), len(valid)))

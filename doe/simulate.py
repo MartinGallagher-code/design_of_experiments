@@ -91,6 +91,7 @@ def simulate(
     n_done = 0
     n_skipped = 0
     n_failed: list[int] = []
+    n_kept: list[int] = []  # failed runs whose earlier result is still there
 
     for run in matrix.runs:
         out_path = os.path.join(session_dir, f"run_{run.run_id}.json")
@@ -102,6 +103,8 @@ def simulate(
         except Exception as e:
             print(f"  Run {run.run_id} raised: {e}", file=sys.stderr)
             n_failed.append(run.run_id)
+            if os.path.exists(out_path):
+                n_kept.append(run.run_id)
             continue
         if not isinstance(result, dict):
             raise ValueError(
@@ -133,6 +136,9 @@ def simulate(
 
     print(f"Simulated {n_done} run(s); skipped {n_skipped} already-complete; "
           f"failed {len(n_failed)}{f' ({n_failed})' if n_failed else ''}.")
+    if n_kept:
+        print(f"Warning: the earlier results of run(s) {n_kept} are still in "
+              f"'{session_dir}'; they are not from this simulation.", file=sys.stderr)
     print(f"Results in: {session_dir}")
     if fail_on_error and n_failed:
         raise ValueError(f"the simulator raised for {len(n_failed)} run(s): "

@@ -43,7 +43,8 @@ def serve(root: str, host: str = "127.0.0.1", port: int = 8000) -> None:
             ) from None
         raise ValueError(f"cannot listen on {host}:{port}: {e.strerror or e}") from None
     with server as httpd:
-        print(f"Serving {abs_root} at http://{host}:{port}/  (Ctrl-C to stop)")
+        # The port in use: with --port 0 the system picked it.
+        print(f"Serving {abs_root} at http://{host}:{httpd.server_address[1]}/  (Ctrl-C to stop)")
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

@@ -10,13 +10,13 @@ front page, `docs/` is the manual (MkDocs, on Read the Docs), and
 ## Checks
 
 What `.github/workflows/ci.yml` runs on every pull request and every push to
-`main` (the `test` job on Python 3.9-3.12, its repository-level gates on 3.12
+`main` (the `test` job on Python 3.9-3.14, its repository-level gates on 3.12
 only, and the `version` job):
 
 ```bash
 python -m pip install --upgrade pip setuptools
 pip install -e ".[dev]"
-pip-audit --skip-editable
+pip-audit --skip-editable --ignore-vuln CVE-2026-137940     # ci.yml says why
 reuse lint
 python -m compileall -q doe tests
 ruff check doe tests

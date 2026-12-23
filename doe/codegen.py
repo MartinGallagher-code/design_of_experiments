@@ -271,7 +271,8 @@ def _blank_config_template() -> dict[str, Any]:
             "_help": (
                 "block_count: split the runs into N randomised blocks (1 = no blocking). "
                 "test_script: path to the script the runner calls (see 'doe scaffold-test'). "
-                "lhs_samples: only used by latin_hypercube (0 = auto). "
+                "lhs_samples: the number of runs of latin_hypercube and d_optimal (0 = auto); "
+                "a sweep uses it when sweep_points is 0. "
                 "sweep_points: only used by linear_sweep / log_sweep (0 = auto). "
                 "replicate_center: centre-point runs added per block (numeric factors only). "
                 "min_resolution: fractional_factorial's lowest acceptable resolution (0 = auto). "

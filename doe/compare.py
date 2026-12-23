@@ -205,9 +205,11 @@ def _load_results(runs: list[ExperimentRun], session_dir: str) -> dict[int, dict
             continue
         try:
             with open(path) as f:
-                out[run.run_id] = json.load(f)
-        except json.JSONDecodeError:
+                data = json.load(f)
+        except ValueError:  # not JSON, or not UTF-8
             continue
+        if isinstance(data, dict):
+            out[run.run_id] = data
     return out
 
 

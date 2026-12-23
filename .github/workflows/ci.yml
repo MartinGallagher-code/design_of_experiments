@@ -16,7 +16,7 @@ jobs:
       # signal from every other interpreter in the same run.
       fail-fast: false
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12"]
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
 
     steps:
       - uses: actions/checkout@v7
@@ -39,7 +39,7 @@ jobs:
           pip install -e ".[dev]"
 
       # The static and environment-level gates below check the repository, not
-      # the interpreter, so they run once on the newest supported version
+      # the interpreter, so they run once, on 3.12,
       # rather than once per matrix entry. Pinning them to 3.12 also keeps
       # them meaningful: on 3.9 (EOL since October 2025) pip can only resolve
       # the last 3.9-compatible release of each transitive dependency, and
@@ -49,7 +49,12 @@ jobs:
       - name: Check dependencies for vulnerabilities
         if: matrix.python-version == '3.12'
         run: |
-          pip-audit --skip-editable
+          # CVE-2026-137940: a crash in pillow's ImageMath, in 13.0.0 with no
+          # fixed release yet. pillow comes with matplotlib, and doe uses
+          # neither ImageMath nor images it did not draw. The owner accepted
+          # this one advisory on 2026-12-23: remove the option once a fixed
+          # pillow is out.
+          pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 
       - name: Check REUSE license compliance
         if: matrix.python-version == '3.12'

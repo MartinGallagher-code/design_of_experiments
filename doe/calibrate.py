@@ -280,22 +280,20 @@ def _residual_metrics(
 
 def parse_param_spec(spec: str) -> CalibrationParam:
     """Parse 'name:low:high' or 'name:initial:low:high'."""
-    parts = spec.split(":")
-    if len(parts) == 3:
-        name, low, high = parts
-        low_f, high_f = float(low), float(high)
-        initial = (low_f + high_f) / 2.0
-    elif len(parts) == 4:
-        name, initial_str, low, high = parts
-        low_f, high_f = float(low), float(high)
-        initial = float(initial_str)
-    else:
+    name, *numbers = spec.split(":")
+    if len(numbers) not in (2, 3):
         raise ValueError(
             f"Param spec must be 'name:low:high' or 'name:initial:low:high', "
             f"got {spec!r}"
         )
     if not name:
         raise ValueError(f"Param spec {spec!r} has no name")
+    try:
+        values = [float(v) for v in numbers]
+    except ValueError:
+        raise ValueError(f"Param {name!r} needs numbers, got {spec!r}") from None
+    low_f, high_f = values[-2:]
+    initial = values[0] if len(values) == 3 else (low_f + high_f) / 2.0
     # Infinite or NaN bounds made the starting value NaN, and the fit
     # reported NaN with status 0 (DOE-034 F32).
     if not (math.isfinite(low_f) and math.isfinite(high_f) and math.isfinite(initial)):
@@ -322,7 +320,9 @@ def load_observed(session_dir: str, runs: list[ExperimentRun]) -> dict[int, dict
         try:
             with open(path) as f:
                 payload = json.load(f)
-        except json.JSONDecodeError:
+        except ValueError:  # not JSON, or not UTF-8
+            continue
+        if not isinstance(payload, dict):
             continue
         coerced: dict[str, float] = {}
         for k, v in payload.items():

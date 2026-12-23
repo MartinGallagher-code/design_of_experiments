@@ -279,7 +279,7 @@ If omitted, defaults to a single response named `"response"`.
 | `latin_hypercube` | Space-filling design for continuous factors | Any factor types; continuous factors are interpolated |
 | `central_composite` | Response surface methodology (CCD) | Exactly 2 numeric levels per factor |
 | `box_behnken` | 3-level response surface design | At least 3 factors, exactly 2 numeric levels each |
-| `definitive_screening` | Modern 3-level screening design (Jones-Nachtsheim) built from a conference matrix: 2k+1 runs for an even k, 2k+3 for an odd k; main effects orthogonal to each other and to squares and 2FIs. A categorical factor has no middle, so it is kept at its two levels, and the centre run becomes two (one more run) | At least 3 factors, exactly 2 numeric levels each |
+| `definitive_screening` | Modern 3-level screening design (Jones-Nachtsheim) built from a conference matrix: 2k+1 runs for an even k, 2k+3 for an odd k; main effects orthogonal to each other and to squares and 2FIs. A categorical factor has no middle, so it is kept at its two levels, and the centre run becomes two (one more run) | At least 3 factors, exactly 2 levels each: numeric, unless the factor is categorical |
 | `taguchi` | Orthogonal array design; `doe analyze` adds Taguchi signal-to-noise ratios (smaller-, larger- or nominal-the-best, `sn_ratio`) and their response table to the main effects and ANOVA | Any factor types |
 | `d_optimal` | Algorithmically optimized design (Fedorov exchange) | Any factor types; set `lhs_samples` for desired run count |
 | `mixture_simplex_lattice` | Simplex-lattice for mixture/formulation experiments | Components that sum to 1 |
@@ -385,8 +385,8 @@ Computes statistical power for detecting effects of a given size. `delta` is the
 | Flag | Description |
 |------|-------------|
 | `--config` | Path to JSON config file (required) |
-| `--sigma` | Error standard deviation (estimated from results if omitted) |
-| `--delta` | Minimum detectable effect size (default: 2 * sigma) |
+| `--sigma` | Error standard deviation, greater than zero (estimated from results if omitted) |
+| `--delta` | Minimum detectable effect size, greater than zero (default: 2 * sigma) |
 | `--alpha` | Significance level (default: 0.05) |
 
 ### `augment` — Extend an existing design
@@ -404,7 +404,7 @@ term whenever the runs span more than one block.
 | `--alpha` | `star_points`: distance of each star point from the centre in coded units: `rotatable` ((2^k)^(1/4) over the k numeric factors; default), `face` (1) or a number |
 | `--out-of-range` | `star_points`: a star point below what its factor can take (below 0, or below 1 for positive whole numbers) is `refuse`d (default), `clamp`ed to the lowest level, or `allow`ed; both with a warning |
 | `--center` | Centre runs in the new block (default: 3 for `center_points`, 2 for `star_points`) |
-| `--output` | Output script path (default: `run_experiments_augmented.sh`) |
+| `--output` | Output script path (default: `run_experiments_augmented.sh`, or `run_experiments_augmented.py` with `--format py`) |
 | `--format` | Script format: `sh` or `py` (default: `sh`) |
 | `--seed` | Random seed for the new runs' order, which is randomised as one new block (and, for `d_optimal`, the starting subset); without one the order changes on each call |
 
@@ -550,7 +550,7 @@ design_of_experiments/
 ├── tests/                  # Test suite (pytest)
 ├── pyproject.toml          # Package metadata and build config
 └── .github/workflows/
-    ├── ci.yml              # CI pipeline (Python 3.9/3.10/3.11/3.12)
+    ├── ci.yml              # CI pipeline (Python 3.9 to 3.14)
     └── release.yml         # Tag, GitHub release and PyPI publish on a version bump
 ```
 
