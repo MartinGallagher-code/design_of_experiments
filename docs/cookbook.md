@@ -205,7 +205,13 @@ The runner is an `sbatch --array` script. Each array task's
 exactly the design's run IDs (`1-N` for a fresh design), so
 `sbatch --array=7 run_experiments.sh` runs run 7 again. With `--session PREFIX`, every
 array task of one submission writes to the same `results/PREFIX-job<ARRAY_JOB_ID>/`.
-To share a session across multiple submissions, name it yourself:
+Each task's output goes to `slurm-logs/run_<ARRAY_JOB_ID>_<RUN_ID>.out` and
+`.err`, in the directory `doe generate` creates beside the script. The script
+names it by its absolute path, so it can be submitted from any directory.
+Slurm opens these files before the script starts, and many releases do not
+create a missing directory, so if you delete `slurm-logs/`, create it again
+before you submit. To share a session across multiple submissions, name it
+yourself:
 
 ```bash
 TS=$(date +%Y%m%d-%H%M%S)

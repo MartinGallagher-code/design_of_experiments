@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0rc4] — 2026-12-23
+
+The next release candidate: a fault in the Slurm runner and the gaps found
+while the reference to doehelper was written from its source (shared_tools
+tickets DOE-043 and DOE-044).
+
+### Fixed
+
+- **A Slurm job's first submission no longer loses its output.** Slurm
+  opens the files `--output` and `--error` name before the script starts,
+  and many releases do not create their directory, but only the script
+  created `slurm-logs/`. `doe generate --executor slurm` now creates it
+  beside the script. The script names it by its absolute path, so the job
+  can be submitted from any directory; the path was relative to the
+  directory `sbatch` was run in. Read from Slurm's documentation and
+  source, not tried on a cluster.
+- `doe info` (and `doe generate --dry-run`) prints the alias structure of a
+  Plackett-Burman design, as `doe analyze` does.
+- The HTML report shows the ordinal trends `doe analyze` prints and, from
+  `doe analyze --knee`, the knee points with their plots.
+- The help of `--no-rsm` (`doe analyze` and `doe report`) says that it skips
+  cross-validation too, and the help of `--parallel` that N above 1 always
+  writes a Python runner, whatever `--format` says.
+- The note on `block_count` in the config `doe scaffold-config` writes said
+  it splits the runs into blocks. It repeats the whole design in each
+  block, and the note now says so.
+
 ## [1.0.0rc3] — 2026-12-23
 
 The faults found in 1.0.0rc2 while the doehelper book was moved to it

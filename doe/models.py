@@ -195,7 +195,7 @@ class ModelAdequacy:
     leverage_threshold: float = 0.0  # 2 * p / n
     high_leverage_run_ids: list[int] = field(default_factory=list)
     max_cooks_distance: float = 0.0
-    cooks_threshold: float = 0.0     # 4 / n
+    cooks_threshold: float = 0.0     # F(0.5, p, n - p); 4 / n when that cannot be computed
     high_influence_run_ids: list[int] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 

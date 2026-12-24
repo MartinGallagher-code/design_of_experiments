@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,7 +41,11 @@ def generate_script(
     submission script. ``slurm_options`` may include keys
     ``partition``, ``time``, ``cpus_per_task``, ``mem``,
     ``max_concurrent``, ``job_name``, ``log_dir``, and
-    ``extra_directives`` (a list of raw ``#SBATCH`` arguments).
+    ``extra_directives`` (a list of raw ``#SBATCH`` arguments). The log
+    directory (``slurm-logs`` beside the script by default) is created here,
+    and the script names it by its absolute path: Slurm opens the log files
+    before the script starts, relative to the directory the job was
+    submitted from (DOE-043).
     """
     if executor not in ("local", "slurm"):
         raise ValueError(
@@ -64,9 +69,10 @@ def generate_script(
     if executor == "slurm":
         opts = slurm_options or {}
         plan_name = str(cfg.metadata.get("name") or "doe")
-        log_dir = opts.get("log_dir") or os.path.join(
-            os.path.dirname(output_path) or ".", "slurm-logs",
-        )
+        log_dir = str(Path(
+            opts.get("log_dir") or Path(output_path).parent / "slurm-logs"
+        ).resolve())
+        os.makedirs(log_dir, exist_ok=True)
         context.update({
             "slurm_script_basename": os.path.basename(output_path),
             "slurm_job_name": opts.get("job_name", _slurm_safe_job_name(plan_name)),
@@ -151,6 +157,7 @@ def _jinja_env() -> Environment:
     env.filters["sh_var"] = _sh_var
     env.filters["shq"] = _shq
     env.filters["one_line"] = _one_line
+    env.filters["sbatch_path"] = _sbatch_path
     env.filters["py_doc"] = _py_doc
     return env
 
@@ -269,7 +276,8 @@ def _blank_config_template() -> dict[str, Any]:
             "min_resolution": 0,
             "whole_plot_replicates": 1,
             "_help": (
-                "block_count: split the runs into N randomised blocks (1 = no blocking). "
+                "block_count: repeat the whole design in each of N blocks, so N times "
+                "the runs (1 = no blocking). "
                 "test_script: path to the script the runner calls (see 'doe scaffold-test'). "
                 "lhs_samples: the number of runs of latin_hypercube and d_optimal (0 = auto); "
                 "a sweep uses it when sweep_points is 0. "
@@ -331,6 +339,18 @@ def _one_line(value: Any) -> str:
     """*value* with its line breaks turned into spaces, for a comment line
     (a newline would end the comment and start a command)."""
     return " ".join(str(value).splitlines())
+
+
+def _sbatch_path(directory: str, pattern: str) -> str:
+    """*directory*/*pattern* as the value of an ``#SBATCH --output``.
+
+    ``%`` is doubled in *directory*, since sbatch expands ``%A`` and the
+    like, and a value with anything but plain characters is put in double
+    quotes: a space would end it there and a ``#`` start a comment."""
+    value = _one_line(directory).replace("%", "%%") + "/" + pattern
+    if re.search(r"[^\w@%+=:,./-]", value):
+        value = '"' + re.sub(r'(["\\])', r"\\\1", value) + '"'
+    return value
 
 
 def _py_doc(value: Any) -> str:

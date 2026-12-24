@@ -198,9 +198,10 @@ from doe.report import generate_report
 
 # Generate an interactive HTML report: the design matrix comes first.
 # Optional keywords: filter_factors, include_paths, no_plots (draw and
-# embed no plots), and exclude_run_ids, fit_rsm and cv_folds, which are
-# passed to analyze() as `doe analyze`'s --filter-runs, --no-rsm and
-# --cv-folds set them. It returns the path it wrote.
+# embed no plots), and exclude_run_ids, fit_rsm, cv_folds and
+# detect_knee, which are passed to analyze() as `doe analyze`'s
+# --filter-runs, --no-rsm, --cv-folds and --knee set them. It returns
+# the path it wrote.
 report_path = generate_report(
     matrix,
     cfg,

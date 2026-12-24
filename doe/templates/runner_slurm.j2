@@ -10,10 +10,15 @@
 # Submit with:  sbatch {{ slurm_script_basename | one_line }}
 # Inspect with: squeue -u $USER  /  sacct -j <jobid>
 
+# Slurm opens the log files below before this script starts, and many
+# releases do not create their directory. doe created it with this script;
+# if it has gone since, create it again before submitting:
+#   mkdir -p {{ slurm_log_dir | shq | one_line }}
+
 #SBATCH --job-name={{ slurm_job_name | one_line }}
 #SBATCH --array={{ slurm_array }}{% if slurm_max_concurrent %}%{{ slurm_max_concurrent }}{% endif %}
-#SBATCH --output={{ slurm_log_dir | one_line }}/run_%A_%a.out
-#SBATCH --error={{ slurm_log_dir | one_line }}/run_%A_%a.err
+#SBATCH --output={{ slurm_log_dir | sbatch_path("run_%A_%a.out") }}
+#SBATCH --error={{ slurm_log_dir | sbatch_path("run_%A_%a.err") }}
 {% if slurm_time %}#SBATCH --time={{ slurm_time | one_line }}
 {% endif %}{% if slurm_partition %}#SBATCH --partition={{ slurm_partition | one_line }}
 {% endif %}{% if slurm_cpus_per_task %}#SBATCH --cpus-per-task={{ slurm_cpus_per_task }}
@@ -23,7 +28,6 @@
 set -uo pipefail
 BASE_OUT={{ base_out_directory | shq }}
 mkdir -p "$BASE_OUT"
-mkdir -p {{ slurm_log_dir | shq }}
 
 {% if session_prefix is not none -%}
 # All array tasks of one submission share one session directory, named

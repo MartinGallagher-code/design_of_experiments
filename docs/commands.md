@@ -17,7 +17,7 @@ for the canonical, always-up-to-date list.
 | Command           | What it does |
 |-------------------|--------------|
 | `doe generate`    | Render a runner script + persist `design_matrix.json`. |
-| `doe info`        | Print the design summary without writing files. |
+| `doe info`        | Print the design summary, with the alias structure of a fractional factorial or Plackett-Burman design, without writing files. |
 | `doe augment`     | Append fold-over / star / centre / D-optimal points to an existing design, in a new block (see below). |
 | `doe export-worksheet` | CSV / Markdown worksheet with one row per run for paper records. |
 | `doe export-data` | CSV / TSV of design + responses for spreadsheet analysis. |
@@ -28,8 +28,8 @@ for the canonical, always-up-to-date list.
 |------|--------|
 | `--seed N` | Deterministic randomisation: the same seed gives the same run order, and for `latin_hypercube` the same sample points. |
 | `--session [PREFIX]` | Each invocation writes results into a fresh `<out>/<PREFIX>-<TIMESTAMP>/` (`-2`, `-3`, ... added when a run in the same second already has that name) and updates `<out>/latest`. With `--executor slurm` every task of one submission shares `<out>/<PREFIX>-job<ARRAY_JOB_ID>/`. |
-| `--parallel N` | `ThreadPoolExecutor` runner with N concurrent workers. |
-| `--executor slurm` | Emit `sbatch --array` script. Plus `--slurm-partition`, `--slurm-time`, `--slurm-cpus-per-task`, `--slurm-mem`, `--slurm-max-concurrent`. |
+| `--parallel N` | `ThreadPoolExecutor` runner with N concurrent workers. N above 1 always writes a Python runner, whatever `--format` says; `--executor slurm` ignores N. |
+| `--executor slurm` | Emit `sbatch --array` script. Plus `--slurm-partition`, `--slurm-time`, `--slurm-cpus-per-task`, `--slurm-mem`, `--slurm-max-concurrent`. Creates `slurm-logs/` beside the script for the tasks' output, and names it in the script by its absolute path, so the job can be submitted from any directory. |
 | `--resolution N` | Fractional factorial: bump run count until at least Resolution N. |
 | `--replicate-center N` | Append N centre-point runs per block. |
 | `--format py` | Emit a Python runner instead of bash. |
@@ -121,8 +121,8 @@ have no results yet.
 
 | Command        | What it does |
 |----------------|--------------|
-| `doe analyze`  | Console summary + `report.html` (effects, ANOVA, interactions, Taguchi signal-to-noise ratios, model adequacy, stationary point, achieved power, cross-validation, alias structure). |
-| `doe report`   | Re-render the HTML report without the console summary. Takes `--no-rsm` and `--cv-folds K` as `doe analyze` does. |
+| `doe analyze`  | Console summary + `report.html` (effects, ANOVA, interactions, Taguchi signal-to-noise ratios, ordinal trends, model adequacy, stationary point, achieved power, cross-validation, alias structure). |
+| `doe report`   | Re-render the HTML report without the console summary. Takes `--no-rsm` and `--cv-folds K` as `doe analyze` does. It does not look for knee points: `doe analyze --knee` writes a report with them. |
 | `doe optimize` | Recommend the optimum factor settings (single or multi-response). |
 | `doe predict` | The fitted model's value at settings you name, or over a grid of two factors, each with a prediction or confidence interval; as a table or JSON. |
 | `doe power`    | Prospective power analysis from `--sigma` and `--delta` (or sigma estimated from the results: pure error when there are replicates, else the main-effects residual). The `Sigma` line says where sigma came from and with how many df; `df_error` is the error df of the design's main-effects F tests, which the power is for, whatever df sigma was estimated with. |
@@ -142,11 +142,11 @@ the verdicts do not change with the response's units.
 |------|--------|
 | `--results-dir DIR` | Override the default `out_directory`. Defaults to `<out>/latest` when present. When given, `report.html` is written into `DIR`, beside the results it was built from; otherwise into `processed_directory`, else `out_directory`, else `results/`. |
 | `--partial` | Skip missing run files instead of erroring. |
-| `--knee` | Run knee-point detection, and draw each knee found to `knee_<response>_<factor>.png` (unless `--no-plots`). |
+| `--knee` | Run knee-point detection, show what it finds in the HTML report too, and draw each knee found to `knee_<response>_<factor>.png` (unless `--no-plots`). |
 | `--no-rsm` | Skip the quadratic RSM refit and the model-adequacy / stationary-point / cross-validation sections. |
 | `--cv-folds K` | Override the cross-validation fold count (default `min(n, 5)`; pass `n` for LOO). The folds are drawn at random with the seed the design was generated with (`doe generate --seed`), else seed 0, so the same results always give the same figures; the seed is printed with them. When a fold's training runs cannot identify the model (a 3-factor central composite fold that holds out the runs a squared term needs), or are too few for its parameters, leave-one-out is used instead and a note says so; when leaving out a single run already loses the model, no R²<sub>cv</sub> is reported. `doe report` draws the same folds. |
 | `--no-plots` | Skip writing PNG diagnostic plots, in the HTML report too. |
-| `--no-report` | Skip writing the HTML report (which otherwise follows `--filter-runs`, `--no-rsm`, `--cv-folds` and `--no-plots`). |
+| `--no-report` | Skip writing the HTML report (which otherwise follows `--filter-runs`, `--knee`, `--no-rsm`, `--cv-folds` and `--no-plots`). |
 | `--csv DIR` | Also export every analysis table as CSV, one file per table and response: `main_effects_<r>.csv`, `anova_<r>.csv` (the rows as printed, Total last, aliased terms with blank figures), `interactions_<r>.csv`, `summary_stats_<r>.csv`, `ordinal_trends_<r>.csv`, `lenth_<r>.csv` (saturated designs), `model_adequacy_<r>.csv`, `achieved_power_<r>.csv`, `cross_validation_<r>.csv`, `stationary_point_<r>.csv`, and `alias_structure.csv`. A table the analysis did not produce has no file. |
 
 ### Mixture designs
